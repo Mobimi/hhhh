@@ -241,6 +241,7 @@ local cfg = {
     autoSkillKeys = { Z = true, X = true, C = false, V = false, F = false },
     autoSkillDelay = 0.4,
     autoBusoEnabled = true,
+    autoObservationEnabled = false,
     autoRaceV3Enabled = false,
     autoActiveV4Enabled = false,
 
@@ -340,6 +341,9 @@ local runtime = {
     dState = "",
     dTick = 0,
     lastDeath = 0,
+    lastV4Attempt = 0,
+    lastKenAttempt = 0,
+    kenLockUntil = 0,
 }
 
 local boneMobs = { "Reborn Skeleton", "Demonic Soul", "Posessed Mummy", "Living Zombie" }
@@ -1258,6 +1262,89 @@ local function pressKeyHold(keyEnum, holdSec)
 end
 
 --============================================================
+-- OBSERVATION (KEN) & EVENT-DRIVEN RACE V4
+--============================================================
+local function tryActivateObservation(c)
+    if not cfg.autoObservationEnabled then return end
+    c = c or getChar()
+    if not c or not c:IsDescendantOf(workspace) then return end
+    local hum = getHum(c)
+    if not hum or hum.Health <= 0 then return end
+    if not c:HasTag("Ken") or c:FindFirstChild("KenDisabled") then return end
+    local now = tick()
+    if now < runtime.kenLockUntil or now - runtime.lastKenAttempt < 1.2 then return end
+    local dodgesLeft = player:GetAttribute("KenDodgesLeft")
+    if dodgesLeft ~= nil and dodgesLeft <= 0 then return end
+
+    local okActive, isActive = pcall(function()
+        local ev = ReplicatedStorage:FindFirstChild("Events")
+        local fn = ev and ev:FindFirstChild("IsObservationActive")
+        return fn and fn:Invoke() or false
+    end)
+    if okActive and isActive then return end
+
+    runtime.lastKenAttempt = now
+    pcall(function()
+        local globalMod = ReplicatedStorage:FindFirstChild("Global")
+        local g = globalMod and require(globalMod)
+        if g and g.OM then
+            g.OM.radius = 0
+            g.OM:setActive(true)
+        end
+    end)
+    local commE = getCommE()
+    if commE then
+        pcall(function() commE:FireServer("Ken", true) end)
+    end
+    pcall(function()
+        local hud = player.PlayerGui:FindFirstChild("Main")
+        local btn = hud and hud:FindFirstChild("BoundActionKen", true)
+        if btn then btn:SetAttribute("Selected", true) end
+    end)
+end
+
+local function tryActivateRaceV4(c)
+    if not cfg.autoActiveV4Enabled then return end
+    c = c or getChar()
+    if not c or not c:IsDescendantOf(workspace) then return end
+    local hum = getHum(c)
+    if not hum or hum.Health <= 0 then return end
+    local now = tick()
+    if now - runtime.lastDeath < 2.5 or now - runtime.lastV4Attempt < 1.5 then return end
+
+    local energy = c:FindFirstChild("RaceEnergy")
+    local transformed = c:FindFirstChild("RaceTransformed")
+    if not energy or energy.Value < 1 then return end
+    if not transformed or transformed.Value then return end
+
+    local stun = c:FindFirstChild("Stun")
+    if stun and stun.Value > 0 then return end
+    local busy = c:FindFirstChild("Busy")
+    if busy and busy.Value then return end
+
+    runtime.lastV4Attempt = now
+    task.spawn(function()
+        local ev = ReplicatedStorage:FindFirstChild("Events")
+        local actV4 = ev and ev:FindFirstChild("ActivateRaceV4")
+        if actV4 and actV4:IsA("BindableEvent") then
+            pcall(function() actV4:Fire() end)
+        else
+            pressKeyHold(Enum.KeyCode.Y, 0.06)
+        end
+    end)
+end
+
+pcall(function()
+    local rem = getRemotes()
+    local disableKen = rem and rem:FindFirstChild("DisableKen")
+    if disableKen and disableKen:IsA("RemoteEvent") then
+        trackConn(disableKen.OnClientEvent:Connect(function()
+            runtime.kenLockUntil = tick() + 5.2
+        end))
+    end
+end)
+
+--============================================================
 -- CHARACTER EVENTS
 --============================================================
 local function attachCharacter(c)
@@ -1273,8 +1360,39 @@ local function attachCharacter(c)
     trackConn(c.AttributeChanged:Connect(function()
         refreshCharParts(c)
     end))
+    task.spawn(function()
+        local energy = c:WaitForChild("RaceEnergy", 10)
+        if energy and energy:IsA("NumberValue") then
+            trackConn(energy.Changed:Connect(function(val)
+                if val >= 1 and cfg.autoActiveV4Enabled then
+                    tryActivateRaceV4(c)
+                end
+            end))
+        end
+        local busy = c:FindFirstChild("Busy")
+        if busy and busy:IsA("BoolValue") then
+            trackConn(busy.Changed:Connect(function(val)
+                if not val and cfg.autoActiveV4Enabled then
+                    tryActivateRaceV4(c)
+                end
+            end))
+        end
+        local stun = c:FindFirstChild("Stun")
+        if stun and stun:IsA("NumberValue") then
+            trackConn(stun.Changed:Connect(function(val)
+                if val <= 0 and cfg.autoActiveV4Enabled then
+                    tryActivateRaceV4(c)
+                end
+            end))
+        end
+    end)
     if cfg.fastM1Enabled then
         task.defer(applyFastM1)
+    end
+    if cfg.autoObservationEnabled then
+        task.delay(1.2, function()
+            if state.alive then tryActivateObservation(c) end
+        end)
     end
 end
 
@@ -1470,14 +1588,21 @@ TabCombat:Toggle({
     Callback = function(v) cfg.autoBusoEnabled = v end,
 })
 TabCombat:Toggle({
+    Title = "Auto Observation (Haki Quan Sat)",
+    Desc = "Tu bat Ken khi con song, khong bi break va chua bat",
+    Value = cfg.autoObservationEnabled,
+    Callback = function(v) cfg.autoObservationEnabled = v if v then tryActivateObservation(getChar()) end end,
+})
+TabCombat:Toggle({
     Title = "Auto Race V3",
     Value = cfg.autoRaceV3Enabled,
     Callback = function(v) cfg.autoRaceV3Enabled = v end,
 })
 TabCombat:Toggle({
     Title = "Auto Active Race V4",
+    Desc = "Bat theo su kien day thanh RaceEnergy (tranh loi khi chet)",
     Value = cfg.autoActiveV4Enabled,
-    Callback = function(v) cfg.autoActiveV4Enabled = v end,
+    Callback = function(v) cfg.autoActiveV4Enabled = v if v then tryActivateRaceV4(getChar()) end end,
 })
 
 -- ---------------- TAB: FARM & BOSS ----------------
@@ -2579,6 +2704,12 @@ spawnLoop(0.5, function()
         local commF = getCommF()
         if commF then pcall(function() commF:InvokeServer("Buso") end) end
     end
+    if cfg.autoObservationEnabled and c then
+        tryActivateObservation(c)
+    end
+    if cfg.autoActiveV4Enabled and c then
+        tryActivateRaceV4(c)
+    end
 
     for tt, en in pairs(cfg.hitboxEnabled) do
         if en then expandHitbox(tt) end
@@ -2639,13 +2770,6 @@ spawnLoop(1.0, function()
     if cfg.autoUpgradeRaceEnabled then
         local commF = getCommF()
         if commF then pcall(function() commF:InvokeServer("UpgradeRace", "Buy") end) end
-    end
-    if cfg.autoActiveV4Enabled then
-        local c = getChar()
-        local bp = player:FindFirstChild("Backpack")
-        local awk = (c and c:FindFirstChild("Awakening")) or (bp and bp:FindFirstChild("Awakening"))
-        local rf = awk and awk:FindFirstChildWhichIsA("RemoteFunction", true)
-        if rf then pcall(function() rf:InvokeServer(true) end) end
     end
     if cfg.autoTradeBonesEnabled and now - last2s >= 2 then
         last2s = now
