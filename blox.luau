@@ -325,7 +325,8 @@ local runtime = {
     chestTarget = nil,
     touchedChests = setmetatable({}, { __mode = "k" }),
     lastLootTime = 0,
-    currentRaidIslandIdx = 1,
+    clearedRaidIslands = {},
+    raidIslandEmptySince = 0,
     autoBossTarget = nil,
     autoBoneTarget = nil,
     autoKatakuriTarget = nil,
@@ -344,6 +345,8 @@ local runtime = {
     lastV4Attempt = 0,
     lastKenAttempt = 0,
     kenLockUntil = 0,
+    bringAnchorPos = nil,
+    broughtMobs = setmetatable({}, { __mode = "k" }),
 }
 
 local boneMobs = { "Reborn Skeleton", "Demonic Soul", "Posessed Mummy", "Living Zombie" }
@@ -658,7 +661,7 @@ end
 local function performFruitAura()
     if not cfg.auraFruitEnabled then return end
     local now = tick()
-    if now - runtime.lastFruitAttack < cfg.auraFruitDelay then return end
+    if now - runtime.lastFruitAttack < math.max(cfg.auraFruitDelay, 0.035) then return end
 
     local ok, err = pcall(function()
         local c = getChar()
@@ -1230,25 +1233,101 @@ end
 --============================================================
 -- BRING MOB & AUTO SKILL
 --============================================================
-local function bringNearbyMobs(anchorPos)
-    if not cfg.bringMobEnabled or not anchorPos then return end
+local function releaseMob(model)
+    local saved = runtime.broughtMobs[model]
+    if not saved then return end
+    runtime.broughtMobs[model] = nil
+    if model and model.Parent then
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        if hum and hum.Health > 0 then
+            pcall(function()
+                hum.WalkSpeed = saved.walkSpeed
+                hum.JumpPower = saved.jumpPower
+            end)
+        end
+    end
+end
+
+local function releaseAllBroughtMobs()
+    runtime.bringAnchorPos = nil
+    local list = {}
+    for model in pairs(runtime.broughtMobs) do
+        table.insert(list, model)
+    end
+    for _, model in ipairs(list) do
+        releaseMob(model)
+    end
+end
+
+local function canControlMobPart(eHRP, playerHRP)
+    if isnetworkowner then
+        local ok, owned = pcall(isnetworkowner, eHRP)
+        if ok then return owned == true end
+    end
+    if playerHRP then
+        return (eHRP.Position - playerHRP.Position).Magnitude <= math.min(cfg.bringMobRadius, 240)
+    end
+    return false
+end
+
+local function bringNearbyMobs(targetPos, playerHRP)
+    if not cfg.bringMobEnabled or not targetPos then
+        if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
+            releaseAllBroughtMobs()
+        end
+        return
+    end
     local enemies = workspace:FindFirstChild("Enemies")
     if not enemies then return end
+
+    if not runtime.bringAnchorPos or (targetPos - runtime.bringAnchorPos).Magnitude > 35 then
+        runtime.bringAnchorPos = targetPos
+    end
+    local anchorPos = runtime.bringAnchorPos
+
     pcall(function()
         if sethiddenproperty then
             sethiddenproperty(player, "SimulationRadius", math.huge)
         end
     end)
+
+    local activeSet = {}
     for _, e in ipairs(enemies:GetChildren()) do
         if e:IsA("Model") and not e.Name:find("%[Boss%]") then
             local eHRP = e:FindFirstChild("HumanoidRootPart")
             local eHum = e:FindFirstChildOfClass("Humanoid")
-            if eHRP and eHum and eHum.Health > 0 and (eHRP.Position - anchorPos).Magnitude <= cfg.bringMobRadius then
-                eHRP.CFrame = CFrame.new(anchorPos)
-                eHRP.AssemblyLinearVelocity = Vector3.zero
-                eHRP.CanCollide = false
+            if eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
+                local distToAnchor = (eHRP.Position - anchorPos).Magnitude
+                if distToAnchor <= cfg.bringMobRadius and canControlMobPart(eHRP, playerHRP) then
+                    activeSet[e] = true
+                    if not runtime.broughtMobs[e] then
+                        runtime.broughtMobs[e] = {
+                            walkSpeed = eHum.WalkSpeed,
+                            jumpPower = eHum.JumpPower,
+                        }
+                    end
+                    eHum.WalkSpeed = 0
+                    eHum.JumpPower = 0
+                    eHRP.CanCollide = false
+                    eHRP.AssemblyLinearVelocity = Vector3.zero
+                    eHRP.AssemblyAngularVelocity = Vector3.zero
+                    if distToAnchor > 0.35 then
+                        eHRP.CFrame = CFrame.new(anchorPos)
+                    end
+                end
             end
         end
+    end
+
+    -- Auto-release any previously brought mob that died, left range, or lost network ownership
+    local toRelease = {}
+    for model in pairs(runtime.broughtMobs) do
+        if not activeSet[model] then
+            table.insert(toRelease, model)
+        end
+    end
+    for _, model in ipairs(toRelease) do
+        releaseMob(model)
     end
 end
 
@@ -1510,9 +1589,10 @@ TabCombat:Slider({
 })
 TabCombat:Slider({
     Title = "Aura Fruit Delay (giay)",
-    Value = { Min = 0.02, Max = 2.0, Default = 0.04 },
-    Step = 0.01,
-    Callback = function(v) cfg.auraFruitDelay = v end,
+    Desc = "Toi thieu 0.035s (thap hon server se drop don)",
+    Value = { Min = 0.035, Max = 2.0, Default = 0.04 },
+    Step = 0.005,
+    Callback = function(v) cfg.auraFruitDelay = math.max(v, 0.035) end,
 })
 TabCombat:Dropdown({
     Title = "Huong Ban M1 Trai",
@@ -1620,8 +1700,12 @@ TabFarm:Slider({
 })
 TabFarm:Toggle({
     Title = "Bring Mob (Gom Quai Khi Farm)",
+    Desc = "Giu quai mem (khong Anchor) chi khi client giu Network Ownership, tu nha khi ra xa",
     Value = cfg.bringMobEnabled,
-    Callback = function(v) cfg.bringMobEnabled = v end,
+    Callback = function(v)
+        cfg.bringMobEnabled = v
+        if not v then releaseAllBroughtMobs() end
+    end,
 })
 TabFarm:Slider({
     Title = "Pham Vi Gom Quai",
@@ -1717,10 +1801,12 @@ TabFarm:Button({
 
 TabFarm:Toggle({
     Title = "Auto Raid",
+    Desc = "Chi danh dao gan nhat, xong 5 dao bi da ve spawn tu ngung bay va tu danh lai khi vao tran moi",
     Value = cfg.autoRaidEnabled,
     Callback = function(v)
         cfg.autoRaidEnabled = v
-        runtime.currentRaidIslandIdx = 1
+        runtime.raidIslandEmptySince = 0
+        table.clear(runtime.clearedRaidIslands)
         if not v then runtime.autoRaidTarget = nil end
     end,
 })
@@ -2406,7 +2492,9 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
                     local yOff = isMob and runtime.safeHeight or 65
                     stepMoveTowards(hrp, tPart.Position + Vector3.new(0, yOff, 0), cfg.farmTweenSpeed, dt)
                     if isMob then
-                        bringNearbyMobs(tPart.Position)
+                        bringNearbyMobs(tPart.Position, hrp)
+                    elseif runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
+                        releaseAllBroughtMobs()
                     end
                     movedByHub = true
                 end
@@ -2414,9 +2502,14 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    if not movedByHub and not runtime.manualTrialGlide then
-        ensureAntiGravity(hrp, false)
-        setNoClip(false)
+    if not movedByHub then
+        if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
+            releaseAllBroughtMobs()
+        end
+        if not runtime.manualTrialGlide then
+            ensureAntiGravity(hrp, false)
+            setNoClip(false)
+        end
     end
 end))
 
@@ -2623,42 +2716,95 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
         runtime.autoKatakuriTarget = nil
     end
 
-    -- Auto Raid
+    -- Auto Raid (chi danh dao gan nhat; het 5 dao bi da ra spawn tu ngung bay, tu danh lai khi vao tran moi)
     if cfg.autoRaidEnabled then
-        local found, minDist = nil, math.huge
-        local enemies = workspace:FindFirstChild("Enemies")
         local raidMap = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("RaidMap")
-        if enemies then
-            for _, e in ipairs(enemies:GetChildren()) do
-                local hum = e:FindFirstChildOfClass("Humanoid")
-                local eHRP = e:FindFirstChild("HumanoidRootPart")
-                if hum and hum.Health > 0 and eHRP then
-                    local d = (myHRP.Position - eHRP.Position).Magnitude
-                    if d < minDist then minDist = d found = e end
+        local mainGui = player:FindFirstChild("PlayerGui") and player.PlayerGui:FindFirstChild("Main")
+        local topHud = mainGui and mainGui:FindFirstChild("TopHUDList")
+        local raidTimer = (topHud and topHud:FindFirstChild("RaidTimer")) or (mainGui and mainGui:FindFirstChild("Timer"))
+
+        local islands = {}
+        local nearestAnyDist = math.huge
+        if raidMap then
+            for idx = 1, 5 do
+                local isl = raidMap:FindFirstChild("RaidIsland" .. tostring(idx))
+                local part = isl and resolvePart(isl)
+                if part then
+                    local d = (myHRP.Position - part.Position).Magnitude
+                    if d < nearestAnyDist then nearestAnyDist = d end
+                    table.insert(islands, { idx = idx, part = part, dist = d })
                 end
             end
         end
-        if not found and raidMap then
-            local island = raidMap:FindFirstChild("RaidIsland" .. tostring(runtime.currentRaidIslandIdx))
-            if not island then
-                for idx = 1, 5 do
-                    local cand = raidMap:FindFirstChild("RaidIsland" .. tostring(idx))
-                    if cand then runtime.currentRaidIslandIdx = idx island = cand break end
-                end
-            end
-            if island then
-                local part = resolvePart(island)
-                if part and (myHRP.Position - part.Position).Magnitude < 100 then
-                    if raidMap:FindFirstChild("RaidIsland" .. tostring(runtime.currentRaidIslandIdx + 1)) then
-                        runtime.currentRaidIslandIdx += 1
+
+        local timerActive = (raidTimer ~= nil and raidTimer.Visible == true)
+        local inRaid = (#islands > 0) and (nearestAnyDist <= 4500) and (raidTimer == nil or timerActive)
+
+        if not inRaid then
+            runtime.autoRaidTarget = nil
+            runtime.raidIslandEmptySince = 0
+            table.clear(runtime.clearedRaidIslands)
+        else
+            local found, minDist = nil, math.huge
+            local enemies = workspace:FindFirstChild("Enemies")
+            if enemies then
+                for _, e in ipairs(enemies:GetChildren()) do
+                    local lower = e.Name:lower()
+                    if not (lower:find("shadow") or lower:find("blank")) then
+                        local hum = e:FindFirstChildOfClass("Humanoid")
+                        local eHRP = e:FindFirstChild("HumanoidRootPart")
+                        if hum and hum.Health > 0 and hum:GetState() ~= Enum.HumanoidStateType.Dead and eHRP then
+                            local d = (myHRP.Position - eHRP.Position).Magnitude
+                            if d <= 1500 and d < minDist then
+                                minDist = d
+                                found = e
+                            end
+                        end
                     end
                 end
-                found = part or island
             end
+
+            if found then
+                runtime.raidIslandEmptySince = 0
+            else
+                local nearestUncleared, nearestUnclearedDist = nil, math.huge
+                for _, info in ipairs(islands) do
+                    if not runtime.clearedRaidIslands[info.idx] and info.dist < nearestUnclearedDist then
+                        nearestUnclearedDist = info.dist
+                        nearestUncleared = info
+                    end
+                end
+
+                if nearestUncleared then
+                    if nearestUncleared.dist < 260 then
+                        if runtime.raidIslandEmptySince == 0 then
+                            runtime.raidIslandEmptySince = tick()
+                        elseif tick() - runtime.raidIslandEmptySince >= 1.2 then
+                            for i = 1, nearestUncleared.idx do
+                                runtime.clearedRaidIslands[i] = true
+                            end
+                            runtime.raidIslandEmptySince = 0
+                            nearestUncleared, nearestUnclearedDist = nil, math.huge
+                            for _, info in ipairs(islands) do
+                                if not runtime.clearedRaidIslands[info.idx] and info.dist < nearestUnclearedDist then
+                                    nearestUnclearedDist = info.dist
+                                    nearestUncleared = info
+                                end
+                            end
+                        end
+                    else
+                        runtime.raidIslandEmptySince = 0
+                    end
+                    found = nearestUncleared and nearestUncleared.part or nil
+                end
+            end
+
+            runtime.autoRaidTarget = found
         end
-        runtime.autoRaidTarget = found
     else
         runtime.autoRaidTarget = nil
+        runtime.raidIslandEmptySince = 0
+        table.clear(runtime.clearedRaidIslands)
     end
 
     -- Auto Equip while farming (unless Aura Fruit is actively holding fruit and autoEquipType isn't Blox Fruit)
@@ -2810,6 +2956,7 @@ _G.J4F_BF_CLEANUP = function()
     runtime.fruitConnection = nil
     ensureAntiGravity(getHRP(), false)
     setNoClip(false)
+    releaseAllBroughtMobs()
     for _, tt in ipairs({ "self", "others", "mob" }) do
         disableHitbox(tt)
     end
