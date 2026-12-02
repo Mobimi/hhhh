@@ -279,6 +279,7 @@ local cfg = {
     flyBoatSpeed = 250,
     flyBoatHeight = 135,
     flyBoatStyle = "Smooth Level",
+    flyBoatOffSeatMode = "Lo Lung Tai Cho (Server)",
 
     -- Hitbox
     currentHBT = "self",
@@ -318,7 +319,12 @@ local runtime = {
     currentBoat = nil,
     boatSeat = nil,
     boatTarget = nil,
+    boatHoverCFrame = nil,
+    boatHoverAtt = nil,
+    boatHoverVel = nil,
+    boatOrigBodyPos = setmetatable({}, { __mode = "k" }),
     boatParts = {},
+    boatOrigCollide = setmetatable({}, { __mode = "k" }),
     mirage = nil,
     kitsune = nil,
     prehistoric = nil,
@@ -327,6 +333,9 @@ local runtime = {
     lastLootTime = 0,
     clearedRaidIslands = {},
     raidIslandEmptySince = 0,
+    raidFoughtOnIsland = false,
+    lastRaidSeconds = 0,
+    raidLaneX = nil,
     autoBossTarget = nil,
     autoBoneTarget = nil,
     autoKatakuriTarget = nil,
@@ -1190,6 +1199,109 @@ end
 -- BOAT HELPERS
 --============================================================
 local boatStatusPara
+local function ensureBoatPhysics(seat, enabled)
+    if enabled then
+        if not seat or not seat.Parent then return end
+        local bp = seat:FindFirstChildOfClass("BodyPosition")
+        if bp then
+            if runtime.boatOrigBodyPos[bp] == nil then
+                runtime.boatOrigBodyPos[bp] = bp.MaxForce
+            end
+            bp.MaxForce = Vector3.zero
+        end
+        if not runtime.boatHoverAtt or runtime.boatHoverAtt.Parent ~= seat then
+            if runtime.boatHoverAtt then pcall(function() runtime.boatHoverAtt:Destroy() end) end
+            local att = Instance.new("Attachment")
+            att.Name = "J4F_BoatAtt"
+            att.Parent = seat
+            runtime.boatHoverAtt = att
+        end
+        if not runtime.boatHoverVel or runtime.boatHoverVel.Parent ~= seat then
+            if runtime.boatHoverVel then pcall(function() runtime.boatHoverVel:Destroy() end) end
+            local lv = Instance.new("LinearVelocity")
+            lv.Name = "J4F_BoatHover"
+            lv.Attachment0 = runtime.boatHoverAtt
+            lv.MaxForce = math.huge
+            lv.VectorVelocity = Vector3.zero
+            lv.RelativeTo = Enum.ActuatorRelativeTo.World
+            lv.Parent = seat
+            runtime.boatHoverVel = lv
+        end
+    else
+        if runtime.boatHoverVel then
+            pcall(function() runtime.boatHoverVel:Destroy() end)
+            runtime.boatHoverVel = nil
+        end
+        if runtime.boatHoverAtt then
+            pcall(function() runtime.boatHoverAtt:Destroy() end)
+            runtime.boatHoverAtt = nil
+        end
+        for bp, origForce in pairs(runtime.boatOrigBodyPos) do
+            if bp and bp.Parent then
+                pcall(function() bp.MaxForce = origForce end)
+            end
+            runtime.boatOrigBodyPos[bp] = nil
+        end
+    end
+end
+
+local function releaseBoat()
+    ensureBoatPhysics(runtime.boatSeat, false)
+    for _, v in ipairs(runtime.boatParts) do
+        if v and v.Parent then
+            v.Anchored = false
+            local orig = runtime.boatOrigCollide[v]
+            if orig ~= nil then
+                v.CanCollide = orig
+                runtime.boatOrigCollide[v] = nil
+            end
+        end
+    end
+    runtime.currentBoat = nil
+    runtime.boatSeat = nil
+    runtime.boatTarget = nil
+    runtime.boatHoverCFrame = nil
+    table.clear(runtime.boatParts)
+end
+
+local function findActiveBoat(hum, hrp)
+    local boats = workspace:FindFirstChild("Boats")
+    if hum and hum.SeatPart then
+        local sp = hum.SeatPart
+        if boats and sp:IsDescendantOf(boats) then
+            local model = sp:FindFirstAncestorOfClass("Model")
+            while model and model.Parent ~= boats do
+                model = model.Parent and model.Parent:FindFirstAncestorOfClass("Model")
+            end
+            if model then return model, sp end
+        end
+    end
+    if runtime.currentBoat and runtime.currentBoat.Parent then
+        local seat = runtime.boatSeat
+        if not seat or seat.Parent ~= runtime.currentBoat then
+            seat = runtime.currentBoat:FindFirstChildOfClass("VehicleSeat") or runtime.currentBoat:FindFirstChild("VehicleSeat", true)
+        end
+        return runtime.currentBoat, seat
+    end
+    if boats and hrp then
+        local closest, bestDist = nil, 150
+        for _, boat in ipairs(boats:GetChildren()) do
+            if boat:IsA("Model") then
+                local part = boat.PrimaryPart or boat:FindFirstChildWhichIsA("BasePart")
+                if part then
+                    local d = (part.Position - hrp.Position).Magnitude
+                    if d < bestDist then bestDist = d closest = boat end
+                end
+            end
+        end
+        if closest then
+            local seat = closest:FindFirstChildOfClass("VehicleSeat") or closest:FindFirstChild("VehicleSeat", true)
+            return closest, seat
+        end
+    end
+    return nil, nil
+end
+
 local function updateBoatSpeeds()
     local boats = workspace:FindFirstChild("Boats")
     if not boats then
@@ -1794,6 +1906,7 @@ TabFarm:Toggle({
     Callback = function(v)
         cfg.autoRaidEnabled = v
         runtime.raidIslandEmptySince = 0
+        runtime.raidLaneX = nil
         table.clear(runtime.clearedRaidIslands)
         if not v then runtime.autoRaidTarget = nil end
     end,
@@ -1961,41 +2074,13 @@ TabFruit:Slider({
 })
 local flyBoatToggle
 flyBoatToggle = TabFruit:Toggle({
-    Title = "Fly Boat (Bay Thuyen)",
+    Title = "Fly Boat (Bay Thuyen Pro)",
+    Desc = "Tu nhan thuyen khi ngoi lai, WASD theo camera, xuyen dao & tu neo khi dung day (chinh do cao bang thanh truot)",
     Value = false,
     Callback = function(v)
         cfg.flyBoatEnabled = v
-        if v then
-            local hrp = getHRP()
-            local boats = workspace:FindFirstChild("Boats")
-            local closest, bestDist = nil, math.huge
-            if boats and hrp then
-                for _, boat in ipairs(boats:GetChildren()) do
-                    if boat:IsA("Model") then
-                        local part = boat.PrimaryPart or boat:FindFirstChildWhichIsA("BasePart")
-                        if part then
-                            local d = (part.Position - hrp.Position).Magnitude
-                            if d < bestDist then bestDist = d closest = boat end
-                        end
-                    end
-                end
-            end
-            if closest then
-                runtime.currentBoat = closest
-                local part = closest.PrimaryPart or closest:FindFirstChildWhichIsA("BasePart")
-                runtime.boatTarget = part and part.Position or nil
-                runtime.boatSeat = nil
-                table.clear(runtime.boatParts)
-            else
-                cfg.flyBoatEnabled = false
-                if flyBoatToggle then pcall(function() flyBoatToggle:Set(false) end) end
-                notify("Fly Boat", "Khong tim thay thuyen nao gan ban!", "alert-circle")
-            end
-        else
-            runtime.currentBoat = nil
-            runtime.boatTarget = nil
-            runtime.boatSeat = nil
-            table.clear(runtime.boatParts)
+        if not v then
+            releaseBoat()
         end
     end,
 })
@@ -2015,7 +2100,20 @@ TabFruit:Dropdown({
     Title = "Kieu Bay Thuyen",
     Values = { "Smooth Level", "Follow Camera Look" },
     Value = "Smooth Level",
-    Callback = function(v) cfg.flyBoatStyle = v end,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then cfg.flyBoatStyle = s end
+    end,
+})
+TabFruit:Dropdown({
+    Title = "Khi Roi Ghe Thuyen",
+    Desc = "Giu Anchored=false + LinearVelocity de ben Server & nguoi khac thay thuyen van bay",
+    Values = { "Lo Lung Tai Cho (Server)", "Bay Theo Minh", "Ha Xuong Bien" },
+    Value = cfg.flyBoatOffSeatMode,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then cfg.flyBoatOffSeatMode = s end
+    end,
 })
 TabFruit:Button({
     Title = "Mua Marine Grand Brigade",
@@ -2412,47 +2510,154 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- 3. Fly Boat
-    if cfg.flyBoatEnabled and runtime.currentBoat and runtime.currentBoat.Parent then
-        if not runtime.boatSeat or runtime.boatSeat.Parent ~= runtime.currentBoat then
-            runtime.boatSeat = runtime.currentBoat:FindFirstChildOfClass("VehicleSeat") or runtime.currentBoat:FindFirstChild("VehicleSeat", true)
-        end
-        local seat = runtime.boatSeat
-        if seat and seat.Occupant then
-            if not runtime.boatTarget then runtime.boatTarget = hrp.Position end
-            if #runtime.boatParts == 0 then
-                for _, v in ipairs(runtime.currentBoat:GetDescendants()) do
-                    if v:IsA("BasePart") then table.insert(runtime.boatParts, v) end
+    -- 3. Fly Boat Pro (Server-synced off-seat hover/follow via Network Ownership + LinearVelocity, NO Anchored)
+    if cfg.flyBoatEnabled then
+        local boat, seat = findActiveBoat(hum, hrp)
+        if boat ~= runtime.currentBoat then
+            releaseBoat()
+            if boat and boat.Parent then
+                runtime.currentBoat = boat
+                runtime.boatSeat = seat
+                local p = seat or boat.PrimaryPart or boat:FindFirstChildWhichIsA("BasePart")
+                runtime.boatTarget = p and p.Position or nil
+                runtime.boatHoverCFrame = p and p.CFrame or nil
+                for _, v in ipairs(boat:GetDescendants()) do
+                    if v:IsA("BasePart") then
+                        table.insert(runtime.boatParts, v)
+                    end
                 end
-            end
-            local cam = workspace.CurrentCamera
-            local moveDir = Vector3.zero
-            if hum.MoveDirection.Magnitude > 0 and cam then
-                moveDir = cam.CFrame.LookVector
-            end
-            if moveDir.Magnitude > 0 then
-                runtime.boatTarget = runtime.boatTarget + (moveDir.Unit * cfg.flyBoatSpeed * dt)
-            end
-            for _, v in ipairs(runtime.boatParts) do
-                if v and v.Parent then
-                    v.Anchored = false
-                    v.AssemblyLinearVelocity = Vector3.zero
-                    v.AssemblyAngularVelocity = Vector3.zero
-                end
-            end
-            if cfg.flyBoatStyle == "Follow Camera Look" and cam then
-                hrp.CFrame = CFrame.lookAt(runtime.boatTarget, runtime.boatTarget + cam.CFrame.LookVector)
-            elseif cam then
-                runtime.boatTarget = Vector3.new(runtime.boatTarget.X, cfg.flyBoatHeight, runtime.boatTarget.Z)
-                local flatLook = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
-                if flatLook.Magnitude < 0.01 then flatLook = Vector3.new(0, 0, -1) end
-                hrp.CFrame = CFrame.lookAt(runtime.boatTarget, runtime.boatTarget + flatLook.Unit)
             end
         else
-            local p = runtime.currentBoat.PrimaryPart or runtime.currentBoat:FindFirstChildWhichIsA("BasePart")
-            if p then runtime.boatTarget = p.Position end
-            for _, v in ipairs(runtime.boatParts) do
-                if v and v.Parent and not v.Anchored then v.Anchored = true end
+            runtime.boatSeat = seat
+        end
+
+        if runtime.currentBoat and runtime.currentBoat.Parent and seat then
+            pcall(function()
+                if sethiddenproperty then
+                    sethiddenproperty(player, "SimulationRadius", math.huge)
+                    sethiddenproperty(player, "MaxSimulationRadius", math.huge)
+                end
+            end)
+
+            if seat.Occupant == hum then
+                ensureBoatPhysics(seat, true)
+                if not runtime.boatTarget then runtime.boatTarget = seat.Position end
+                local cam = workspace.CurrentCamera
+                local moveDir = Vector3.zero
+                local typing = UserInputService:GetFocusedTextBox() ~= nil
+
+                if cam then
+                    local look = cam.CFrame.LookVector
+                    local right = cam.CFrame.RightVector
+                    if cfg.flyBoatStyle ~= "Follow Camera Look" then
+                        look = Vector3.new(look.X, 0, look.Z)
+                        look = (look.Magnitude > 0.01) and look.Unit or Vector3.new(0, 0, -1)
+                        right = Vector3.new(right.X, 0, right.Z)
+                        right = (right.Magnitude > 0.01) and right.Unit or Vector3.new(1, 0, 0)
+                    end
+
+                    if not typing then
+                        if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveDir += look end
+                        if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveDir -= look end
+                        if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveDir += right end
+                        if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveDir -= right end
+                    end
+
+                    -- Mobile / Gamepad thumbstick fallback
+                    if moveDir.Magnitude < 0.01 and hum.MoveDirection.Magnitude > 0.05 then
+                        local md = hum.MoveDirection
+                        if cfg.flyBoatStyle == "Follow Camera Look" then
+                            local flatCam = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+                            local fwdAmt = (flatCam.Magnitude > 0.01) and md:Dot(flatCam.Unit) or 1
+                            moveDir = (fwdAmt >= -0.2) and cam.CFrame.LookVector or -cam.CFrame.LookVector
+                        else
+                            moveDir = Vector3.new(md.X, 0, md.Z)
+                        end
+                    end
+
+                    if moveDir.Magnitude > 0.01 then
+                        runtime.boatTarget = runtime.boatTarget + (moveDir.Unit * cfg.flyBoatSpeed * dt)
+                    end
+
+                    if cfg.flyBoatStyle ~= "Follow Camera Look" then
+                        local dy = cfg.flyBoatHeight - runtime.boatTarget.Y
+                        local maxVertStep = math.max(cfg.flyBoatSpeed * 0.85, 160) * dt
+                        local clampedDy = math.clamp(dy, -maxVertStep, maxVertStep)
+                        runtime.boatTarget = Vector3.new(runtime.boatTarget.X, runtime.boatTarget.Y + clampedDy, runtime.boatTarget.Z)
+                    end
+
+                    for _, v in ipairs(runtime.boatParts) do
+                        if v and v.Parent then
+                            if runtime.boatOrigCollide[v] == nil then
+                                runtime.boatOrigCollide[v] = v.CanCollide
+                            end
+                            v.Anchored = false
+                            v.CanCollide = false
+                            v.AssemblyLinearVelocity = Vector3.zero
+                            v.AssemblyAngularVelocity = Vector3.zero
+                        end
+                    end
+
+                    local desiredCF
+                    if cfg.flyBoatStyle == "Follow Camera Look" then
+                        desiredCF = CFrame.lookAt(runtime.boatTarget, runtime.boatTarget + cam.CFrame.LookVector)
+                    else
+                        local flatLook = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+                        if flatLook.Magnitude < 0.01 then flatLook = Vector3.new(0, 0, -1) end
+                        desiredCF = CFrame.lookAt(runtime.boatTarget, runtime.boatTarget + flatLook.Unit)
+                    end
+                    seat.CFrame = desiredCF
+                    runtime.boatHoverCFrame = desiredCF
+                    movedByHub = true
+                end
+            else
+                -- Da roi ghe lai: giu Anchored = false de replicate len Server & nguoi choi khac
+                if cfg.flyBoatOffSeatMode == "Ha Xuong Bien" then
+                    ensureBoatPhysics(seat, false)
+                    for _, v in ipairs(runtime.boatParts) do
+                        if v and v.Parent then
+                            v.Anchored = false
+                        end
+                    end
+                    runtime.boatTarget = seat.Position
+                    runtime.boatHoverCFrame = seat.CFrame
+                else
+                    ensureBoatPhysics(seat, true)
+                    for _, v in ipairs(runtime.boatParts) do
+                        if v and v.Parent then
+                            if runtime.boatOrigCollide[v] == nil then
+                                runtime.boatOrigCollide[v] = v.CanCollide
+                            end
+                            v.Anchored = false
+                            v.CanCollide = false
+                            v.AssemblyLinearVelocity = Vector3.zero
+                            v.AssemblyAngularVelocity = Vector3.zero
+                        end
+                    end
+
+                    local bob = Vector3.new(0, math.sin(tick() * 3) * 0.04, 0) -- chong Roblox physics sleep
+                    if cfg.flyBoatOffSeatMode == "Bay Theo Minh" then
+                        local goal = hrp.Position + Vector3.new(0, 35, 0)
+                        local cur = runtime.boatTarget or seat.Position
+                        local diff = goal - cur
+                        local dist = diff.Magnitude
+                        if dist > 0.5 then
+                            local step = math.min(math.max(cfg.flyBoatSpeed, 300) * dt, dist)
+                            cur = cur + (diff.Unit * step)
+                        end
+                        runtime.boatTarget = cur
+                        local flatLook = Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
+                        if flatLook.Magnitude < 0.01 then flatLook = Vector3.new(0, 0, -1) end
+                        local followCF = CFrame.lookAt(cur, cur + flatLook.Unit)
+                        runtime.boatHoverCFrame = followCF
+                        seat.CFrame = followCF + bob
+                    else
+                        local holdCF = runtime.boatHoverCFrame or seat.CFrame
+                        runtime.boatHoverCFrame = holdCF
+                        runtime.boatTarget = holdCF.Position
+                        seat.CFrame = holdCF + bob
+                    end
+                end
             end
         end
     end
@@ -2704,35 +2909,85 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
         runtime.autoKatakuriTarget = nil
     end
 
-    -- Auto Raid (chi danh dao gan nhat; het 5 dao bi da ra spawn tu ngung bay, tu danh lai khi vao tran moi)
+    -- Auto Raid (chi danh dao trong dung lane Raid cua minh; het 5 dao bi da ra spawn tu ngung bay, tu danh lai khi vao tran moi)
     if cfg.autoRaidEnabled then
         local raidMap = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("RaidMap")
         local mainGui = player:FindFirstChild("PlayerGui") and player.PlayerGui:FindFirstChild("Main")
         local topHud = mainGui and mainGui:FindFirstChild("TopHUDList")
         local raidTimer = (topHud and topHud:FindFirstChild("RaidTimer")) or (mainGui and mainGui:FindFirstChild("Timer"))
 
-        local islands = {}
+        local timerActive = (raidTimer ~= nil and raidTimer.Visible == true)
+        local raidSeconds = nil
+        if timerActive and raidTimer:IsA("TextLabel") then
+            local m, s = tostring(raidTimer.Text):match("(%d+):(%d+)")
+            if m and s then
+                raidSeconds = tonumber(m) * 60 + tonumber(s)
+            end
+        end
+
+        -- Quet TOAN BO children cua RaidMap (vi server co the co nhieu tran Raid song song cung ten RaidIsland1..5)
+        local allIslands = {}
         local nearestAnyDist = math.huge
+        local nearestAnyInfo = nil
         if raidMap then
-            for idx = 1, 5 do
-                local isl = raidMap:FindFirstChild("RaidIsland" .. tostring(idx))
-                local part = isl and resolvePart(isl)
-                if part then
-                    local d = (myHRP.Position - part.Position).Magnitude
-                    if d < nearestAnyDist then nearestAnyDist = d end
-                    table.insert(islands, { idx = idx, part = part, dist = d })
+            for _, ch in ipairs(raidMap:GetChildren()) do
+                local idx = tonumber(ch.Name:match("^RaidIsland(%d+)$"))
+                if idx and idx >= 1 and idx <= 5 then
+                    local part = resolvePart(ch)
+                    if part then
+                        local d = (myHRP.Position - part.Position).Magnitude
+                        local info = { idx = idx, part = part, dist = d, pos = part.Position }
+                        table.insert(allIslands, info)
+                        if d < nearestAnyDist then
+                            nearestAnyDist = d
+                            nearestAnyInfo = info
+                        end
+                    end
                 end
             end
         end
 
-        local timerActive = (raidTimer ~= nil and raidTimer.Visible == true)
-        local inRaid = (#islands > 0) and (nearestAnyDist <= 4500) and (raidTimer == nil or timerActive)
+        local inRaid = (#allIslands > 0) and (nearestAnyDist <= 2600) and (raidTimer == nil or timerActive)
 
         if not inRaid then
             runtime.autoRaidTarget = nil
             runtime.raidIslandEmptySince = 0
+            runtime.raidFoughtOnIsland = false
+            runtime.lastRaidSeconds = 0
+            runtime.raidLaneX = nil
             table.clear(runtime.clearedRaidIslands)
         else
+            -- Khoa truc X cua lane Raid hien tai va cap nhat theo dao dang dung (tranh lech X ~567 studs o Dao 5 Raid Bang)
+            if not runtime.raidLaneX and nearestAnyInfo then
+                runtime.raidLaneX = nearestAnyInfo.pos.X
+            elseif nearestAnyInfo and nearestAnyInfo.dist < 350 and math.abs(nearestAnyInfo.pos.X - runtime.raidLaneX) <= 950 then
+                runtime.raidLaneX = nearestAnyInfo.pos.X
+            end
+
+            -- Chi giu cac dao thuoc dung lane Raid cua ban than (|dX| <= 950 va trong tam 2600 studs; Raid nguoi khac lech > 1300 studs)
+            local islands = {}
+            local island1Dist = math.huge
+            for _, info in ipairs(allIslands) do
+                if (not runtime.raidLaneX or math.abs(info.pos.X - runtime.raidLaneX) <= 950) and info.dist <= 2600 then
+                    table.insert(islands, info)
+                    if info.idx == 1 and info.dist < island1Dist then
+                        island1Dist = info.dist
+                    end
+                end
+            end
+
+            -- Phat hien tran Raid moi (dong ho nhay tang lai hoac quay ve dao 1 sau khi da don dao 5)
+            if (raidSeconds and runtime.lastRaidSeconds > 0 and raidSeconds > runtime.lastRaidSeconds + 25)
+                or (island1Dist < 400 and runtime.clearedRaidIslands[5]) then
+                table.clear(runtime.clearedRaidIslands)
+                runtime.raidIslandEmptySince = 0
+                runtime.raidFoughtOnIsland = false
+                if nearestAnyInfo then runtime.raidLaneX = nearestAnyInfo.pos.X end
+            end
+            if raidSeconds then
+                runtime.lastRaidSeconds = raidSeconds
+            end
+
             local found, minDist = nil, math.huge
             local enemies = workspace:FindFirstChild("Enemies")
             if enemies then
@@ -2743,7 +2998,8 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
                         local eHRP = e:FindFirstChild("HumanoidRootPart")
                         if hum and hum.Health > 0 and hum:GetState() ~= Enum.HumanoidStateType.Dead and eHRP then
                             local d = (myHRP.Position - eHRP.Position).Magnitude
-                            if d <= 1500 and d < minDist then
+                            local sameLane = (not runtime.raidLaneX) or (math.abs(eHRP.Position.X - runtime.raidLaneX) <= 950)
+                            if sameLane and d <= 1200 and d < minDist then
                                 minDist = d
                                 found = e
                             end
@@ -2754,6 +3010,7 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
 
             if found then
                 runtime.raidIslandEmptySince = 0
+                runtime.raidFoughtOnIsland = true
             else
                 local nearestUncleared, nearestUnclearedDist = nil, math.huge
                 for _, info in ipairs(islands) do
@@ -2764,14 +3021,16 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
                 end
 
                 if nearestUncleared then
-                    if nearestUncleared.dist < 260 then
+                    if nearestUncleared.dist < 300 then
+                        local waitNeeded = runtime.raidFoughtOnIsland and 0.45 or 1.2
                         if runtime.raidIslandEmptySince == 0 then
                             runtime.raidIslandEmptySince = tick()
-                        elseif tick() - runtime.raidIslandEmptySince >= 1.2 then
+                        elseif tick() - runtime.raidIslandEmptySince >= waitNeeded then
                             for i = 1, nearestUncleared.idx do
                                 runtime.clearedRaidIslands[i] = true
                             end
                             runtime.raidIslandEmptySince = 0
+                            runtime.raidFoughtOnIsland = false
                             nearestUncleared, nearestUnclearedDist = nil, math.huge
                             for _, info in ipairs(islands) do
                                 if not runtime.clearedRaidIslands[info.idx] and info.dist < nearestUnclearedDist then
@@ -2792,6 +3051,9 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
     else
         runtime.autoRaidTarget = nil
         runtime.raidIslandEmptySince = 0
+        runtime.raidFoughtOnIsland = false
+        runtime.lastRaidSeconds = 0
+        runtime.raidLaneX = nil
         table.clear(runtime.clearedRaidIslands)
     end
 
@@ -2945,6 +3207,7 @@ _G.J4F_BF_CLEANUP = function()
     ensureAntiGravity(getHRP(), false)
     setNoClip(false)
     releaseAllBroughtMobs()
+    releaseBoat()
     for _, tt in ipairs({ "self", "others", "mob" }) do
         disableHitbox(tt)
     end
