@@ -249,7 +249,7 @@ local cfg = {
     farmHeight = 15,
     farmTweenSpeed = 360,
     bringMobEnabled = false,
-    bringMobRadius = 320,
+    bringMobRadius = 400,
     autoKatakuriEnabled = false,
     autoSpawnKatakuri = false,
     autoFarmBonesEnabled = false,
@@ -1259,18 +1259,7 @@ local function releaseAllBroughtMobs()
     end
 end
 
-local function canControlMobPart(eHRP, playerHRP)
-    if isnetworkowner then
-        local ok, owned = pcall(isnetworkowner, eHRP)
-        if ok then return owned == true end
-    end
-    if playerHRP then
-        return (eHRP.Position - playerHRP.Position).Magnitude <= math.min(cfg.bringMobRadius, 240)
-    end
-    return false
-end
-
-local function bringNearbyMobs(targetPos, playerHRP)
+local function bringNearbyMobs(targetPos)
     if not cfg.bringMobEnabled or not targetPos then
         if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
             releaseAllBroughtMobs()
@@ -1280,7 +1269,7 @@ local function bringNearbyMobs(targetPos, playerHRP)
     local enemies = workspace:FindFirstChild("Enemies")
     if not enemies then return end
 
-    if not runtime.bringAnchorPos or (targetPos - runtime.bringAnchorPos).Magnitude > 35 then
+    if not runtime.bringAnchorPos or (targetPos - runtime.bringAnchorPos).Magnitude > 40 then
         runtime.bringAnchorPos = targetPos
     end
     local anchorPos = runtime.bringAnchorPos
@@ -1288,17 +1277,18 @@ local function bringNearbyMobs(targetPos, playerHRP)
     pcall(function()
         if sethiddenproperty then
             sethiddenproperty(player, "SimulationRadius", math.huge)
+            sethiddenproperty(player, "MaxSimulationRadius", math.huge)
         end
     end)
 
     local activeSet = {}
     for _, e in ipairs(enemies:GetChildren()) do
-        if e:IsA("Model") and not e.Name:find("%[Boss%]") then
+        if e:IsA("Model") and not e.Name:find("%[Boss%]") and e.Name ~= "PropHitboxPlaceholder" then
             local eHRP = e:FindFirstChild("HumanoidRootPart")
             local eHum = e:FindFirstChildOfClass("Humanoid")
             if eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
                 local distToAnchor = (eHRP.Position - anchorPos).Magnitude
-                if distToAnchor <= cfg.bringMobRadius and canControlMobPart(eHRP, playerHRP) then
+                if distToAnchor <= cfg.bringMobRadius then
                     activeSet[e] = true
                     if not runtime.broughtMobs[e] then
                         runtime.broughtMobs[e] = {
@@ -1311,15 +1301,13 @@ local function bringNearbyMobs(targetPos, playerHRP)
                     eHRP.CanCollide = false
                     eHRP.AssemblyLinearVelocity = Vector3.zero
                     eHRP.AssemblyAngularVelocity = Vector3.zero
-                    if distToAnchor > 0.35 then
-                        eHRP.CFrame = CFrame.new(anchorPos)
-                    end
+                    eHRP.CFrame = CFrame.new(anchorPos)
                 end
             end
         end
     end
 
-    -- Auto-release any previously brought mob that died, left range, or lost network ownership
+    -- Auto-release any previously brought mob that died or left bringMobRadius
     local toRelease = {}
     for model in pairs(runtime.broughtMobs) do
         if not activeSet[model] then
@@ -1709,7 +1697,7 @@ TabFarm:Toggle({
 })
 TabFarm:Slider({
     Title = "Pham Vi Gom Quai",
-    Value = { Min = 80, Max = 500, Default = 320 },
+    Value = { Min = 80, Max = 600, Default = 400 },
     Step = 10,
     Callback = function(v) cfg.bringMobRadius = v end,
 })
@@ -2492,7 +2480,7 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
                     local yOff = isMob and runtime.safeHeight or 65
                     stepMoveTowards(hrp, tPart.Position + Vector3.new(0, yOff, 0), cfg.farmTweenSpeed, dt)
                     if isMob then
-                        bringNearbyMobs(tPart.Position, hrp)
+                        bringNearbyMobs(tPart.Position)
                     elseif runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
                         releaseAllBroughtMobs()
                     end
