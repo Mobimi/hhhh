@@ -1,4 +1,4 @@
--- J4F Blox Fruits Hub (WindUI Edition)
+-- J4F Blox Fruits Hub (Fluent Edition - Fast & Lightweight)
 -- Upgraded from blox.luau: fixed Fruit Aura (LeftClickRemote + CombatController),
 -- anti-rubberband LinearVelocity tweening, Bring Mob, Auto Skill, clean lifecycle cleanup.
 
@@ -22,7 +22,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local player = Players.LocalPlayer
-local isMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+local isMobile = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
 
 --============================================================
 -- LIFECYCLE / CLEANUP MANAGER
@@ -30,6 +30,7 @@ local isMobile = UserInputService.TouchEnabled and not UserInputService.Keyboard
 local state = {
     alive = true,
     connections = {},
+    charConnections = {},
     billboards = {},
     espBillboards = {},
     islandEspBillboards = {},
@@ -37,6 +38,7 @@ local state = {
     originalHitbox = setmetatable({}, { __mode = "k" }),
     tweenVelocity = nil,
     tweenAttachment = nil,
+    noclipActive = false,
     noclipTouched = setmetatable({}, { __mode = "k" }),
     lastFoamState = nil,
 }
@@ -44,6 +46,18 @@ local state = {
 local function trackConn(conn)
     if conn then table.insert(state.connections, conn) end
     return conn
+end
+
+local function trackCharConn(conn)
+    if conn then table.insert(state.charConnections, conn) end
+    return conn
+end
+
+local function clearCharConns()
+    for _, conn in ipairs(state.charConnections) do
+        pcall(function() conn:Disconnect() end)
+    end
+    table.clear(state.charConnections)
 end
 
 local function spawnLoop(interval, fn)
@@ -113,6 +127,7 @@ end
 -- ANTI-RUBBERBAND TWEEN / NOCLIP / FLY HELPERS
 --============================================================
 local function setNoClip(enabled)
+    state.noclipActive = (enabled == true)
     local c = getChar()
     if not c then return end
     if #charParts == 0 then refreshCharParts(c) end
@@ -134,6 +149,18 @@ local function setNoClip(enabled)
         end
     end
 end
+
+trackConn(RunService.Stepped:Connect(function()
+    if not state.alive or not state.noclipActive then return end
+    for _, p in ipairs(charParts) do
+        if p and p.Parent and p.CanCollide then
+            if state.noclipTouched[p] == nil then
+                state.noclipTouched[p] = true
+            end
+            p.CanCollide = false
+        end
+    end
+end))
 
 local function ensureAntiGravity(hrp, enabled)
     if not hrp or not hrp.Parent then return end
@@ -164,42 +191,108 @@ local function ensureAntiGravity(hrp, enabled)
             pcall(function() state.tweenAttachment:Destroy() end)
             state.tweenAttachment = nil
         end
+        pcall(function()
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+        end)
     end
 end
 
-local function stepMoveTowards(hrp, targetPos, speed, dt)
+local function getInstancePos(obj)
+    if not obj or not obj.Parent then return nil end
+    if obj:IsA("BasePart") then return obj.Position end
+    if obj:IsA("Model") then
+        local ok, cf = pcall(function() return obj:GetPivot() end)
+        if ok and cf then return cf.Position end
+        local p = resolvePart(obj)
+        return p and p.Position or nil
+    end
+    local p = resolvePart(obj)
+    return p and p.Position or nil
+end
+
+local function stepMoveTowards(hrp, targetPos, speed, dt, allowCloseBurst)
+    local hum = getHum(hrp and hrp.Parent)
+    if hum and hum.Sit then
+        hum.Sit = false
+    end
     setNoClip(true)
     ensureAntiGravity(hrp, true)
-    hrp.AssemblyLinearVelocity = Vector3.zero
-    hrp.AssemblyAngularVelocity = Vector3.zero
 
     local curPos = hrp.Position
     local diff = targetPos - curPos
     local dist = diff.Magnitude
-    if dist <= 0.5 then
+    local isFarmHover = (allowCloseBurst ~= false)
+
+    -- Da nam gon tren dau quai (<= 2 studs khi farm) hoac toi dich (<= 0.5) -> giu im tuyet doi, khong ghi CFrame gay ca giat
+    if dist <= 0.5 or (isFarmHover and dist <= 2.0) then
+        if state.tweenVelocity then state.tweenVelocity.VectorVelocity = Vector3.zero end
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+        return dist <= 0.5
+    end
+
+    local direction = diff.Unit
+    if direction.X ~= direction.X then return false end
+
+    local baseSpeed = speed or 325
+    local _, yaw = hrp.CFrame:ToEulerAnglesYXZ()
+    local uprightRot = CFrame.Angles(0, yaw, 0)
+
+    -- Dap dich chinh xac cho glideToPosition / dao / trial khi con <= 1.5 studs
+    if not isFarmHover and dist <= 1.5 then
+        if state.tweenVelocity then state.tweenVelocity.VectorVelocity = Vector3.zero end
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+        hrp.CFrame = CFrame.new(targetPos) * uprightRot
         return true
     end
 
-    local baseSpeed = speed or 360
-    local effectiveSpeed = (dist < 150) and math.max(baseSpeed, 1500) or baseSpeed
-    local moveDist = math.min(effectiveSpeed * dt, dist)
-    local direction = diff.Unit
-    if direction.X == direction.X then
-        hrp.CFrame = hrp.CFrame + (direction * moveDist)
+    -- Bam muot tren dau quai (2..12 studs) bang LinearVelocity giam chan theo khoang cach -> khong giat cuc
+    if dist <= 12 and state.tweenVelocity then
+        state.tweenVelocity.VectorVelocity = direction * math.min(dist * 14, baseSpeed)
+        hrp.AssemblyAngularVelocity = Vector3.zero
+        if hrp.CFrame.UpVector.Y < 0.98 then
+            hrp.CFrame = CFrame.new(curPos) * uprightRot
+        end
+        return false
     end
+
+    -- Bay xa (>= 150 hoac glide): LinearVelocity dong bo van toc that
+    local useCloseBurst = (isFarmHover and dist < 150)
+    if not useCloseBurst and state.tweenVelocity then
+        state.tweenVelocity.VectorVelocity = direction * baseSpeed
+        hrp.AssemblyAngularVelocity = Vector3.zero
+        if hrp.CFrame.UpVector.Y < 0.98 then
+            hrp.CFrame = CFrame.new(curPos) * uprightRot
+        end
+        return false
+    end
+
+    -- Tang toc tam gan (12..150 studs khi farm): CFrame step 1500 giu nguyen huong xoay yaw
+    if state.tweenVelocity then state.tweenVelocity.VectorVelocity = Vector3.zero end
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    hrp.AssemblyAngularVelocity = Vector3.zero
+    local stepDt = math.min(dt or 0.016, 0.05)
+    local moveDist = math.min(math.max(baseSpeed, 1500) * stepDt, dist)
+    hrp.CFrame = CFrame.new(curPos + (direction * moveDist)) * uprightRot
     return false
 end
 
-local function glideToPosition(targetPos, speed, stopCheck)
+local cfg
+
+local function glideToPosition(targetPos, speedOverride, stopCheck)
     local hrp = getHRP()
-    if not hrp then return false end
-    speed = speed or 360
+    local hum = getHum()
+    if not hrp or not hum or hum.Health <= 0 then return false end
     while state.alive and hrp and hrp.Parent do
         if stopCheck and stopCheck() then break end
         local dt = RunService.Heartbeat:Wait()
         hrp = getHRP()
-        if not hrp then break end
-        if stepMoveTowards(hrp, targetPos, speed, dt) then
+        hum = getHum()
+        if not hrp or not hum or hum.Health <= 0 then break end
+        local liveSpeed = speedOverride or (cfg and cfg.tweenSpeed) or 325
+        if stepMoveTowards(hrp, targetPos, liveSpeed, dt, false) then
             ensureAntiGravity(hrp, false)
             setNoClip(false)
             return true
@@ -213,7 +306,7 @@ end
 --============================================================
 -- CONFIGURATION STATE
 --============================================================
-local cfg = {
+cfg = {
     -- Combat / Aura Melee
     autoEquipEnabled = false,
     autoEquipType = "Melee",
@@ -221,7 +314,7 @@ local cfg = {
     auraTargetMobs = true,
     auraTargetPlayers = false,
     auraRadius = 1000,
-    auraDelay = 0.05,
+    auraDelay = 0.01,
     auraMode = "Unencode",
 
     -- Aura Fruit (Upgraded)
@@ -232,6 +325,11 @@ local cfg = {
     fruitAimMode = "Auto (Ngang + 3D)",
     fruitSelectedSkill = 1,
     fruitSweep360 = true,
+
+    -- Auto Shoot Gun (Legit CombatController + Isolated Mob Silent Aim)
+    autoShootGunEnabled = false,
+    autoEquipGun = false,
+    autoShootGunRange = 300,
 
     -- Fast M1 & Skills & Buffs
     fastM1Enabled = false,
@@ -245,9 +343,9 @@ local cfg = {
     autoRaceV3Enabled = false,
     autoActiveV4Enabled = false,
 
-    -- Farm & Bring Mob
+    -- Farm & Bring Mob & Global Tween
     farmHeight = 15,
-    farmTweenSpeed = 360,
+    tweenSpeed = 325,
     bringMobEnabled = false,
     bringMobRadius = 400,
     autoKatakuriEnabled = false,
@@ -262,7 +360,6 @@ local cfg = {
     autoDungeonEnabled = false,
 
     -- Secret Islands / Mirage / Trial
-    islandTweenSpeed = 360,
     islandTweenEnabled = { ["Mirage Island"] = false, ["Kitsune Island"] = false, ["Prehistoric Island"] = false },
     islandEspList = { ["Mirage Island"] = false, ["Kitsune Island"] = false, ["Prehistoric Island"] = false },
     autoChestMirage = false,
@@ -280,6 +377,7 @@ local cfg = {
     flyBoatHeight = 135,
     flyBoatStyle = "Smooth Level",
     flyBoatOffSeatMode = "Lo Lung Tai Cho (Server)",
+    selectedBoatName = "Guardian",
 
     -- Hitbox
     currentHBT = "self",
@@ -288,6 +386,24 @@ local cfg = {
     showHitbox = { self = false, others = false, mob = false },
     selectedBodyParts = { self = {}, others = {}, mob = {} },
     mobPath = "workspace.Enemies",
+
+    -- PvP (Silent Aim / Camera Lock / Sky-Evade / Spectate)
+    pvpAimEnabled = false,
+    pvpAimMode = "Silent Aim",
+    pvpTargetName = "Auto (Gan Chuot)",
+    pvpFovRadius = 220,
+    pvpShowFov = true,
+    pvpFovCenter = isMobile,
+    pvpPrediction = 0.12,
+    pvpCamSmooth = 0.35,
+    pvpIgnoreTeamAllies = true,
+    pvpIgnoreSafeZone = true,
+    pvpTargetMobs = false,
+    pvpSkyEvadeEnabled = false,
+    pvpEvadeHpPct = 30,
+    pvpReturnHpPct = 65,
+    pvpSpectateEnabled = false,
+    pvpAutoEnablePvp = false,
 
     -- Player & Utils & ESP
     tpEnabled = false,
@@ -316,6 +432,11 @@ local runtime = {
     hitRemoteDirect = nil,
     auraConnection = nil,
     fruitConnection = nil,
+    gunShootConnection = nil,
+    lastGunShootAttempt = 0,
+    gunGatlingStop = nil,
+    cachedCombatUtil = nil,
+    cachedCombatController = nil,
     currentBoat = nil,
     boatSeat = nil,
     boatTarget = nil,
@@ -325,11 +446,13 @@ local runtime = {
     boatOrigBodyPos = setmetatable({}, { __mode = "k" }),
     boatParts = {},
     boatOrigCollide = setmetatable({}, { __mode = "k" }),
+    boatReturnActive = false,
     mirage = nil,
     kitsune = nil,
     prehistoric = nil,
     chestTarget = nil,
     touchedChests = setmetatable({}, { __mode = "k" }),
+    chestTargetSince = 0,
     lastLootTime = 0,
     clearedRaidIslands = {},
     raidIslandEmptySince = 0,
@@ -346,6 +469,7 @@ local runtime = {
     hoppedServers = {},
     lastHopTime = 0,
     manualTrialGlide = false,
+    trialGlideToken = 0,
     safeHeight = 15,
     mobHitboxCache = { list = {}, lastScan = 0 },
     dState = "",
@@ -356,6 +480,17 @@ local runtime = {
     kenLockUntil = 0,
     bringAnchorPos = nil,
     broughtMobs = setmetatable({}, { __mode = "k" }),
+    lastSimRadiusSet = 0,
+    pvpLockedPlayer = nil,
+    pvpLastTargetScan = 0,
+    pvpCachedTarget = nil,
+    pvpCachedHRP = nil,
+    pvpCachedHum = nil,
+    pvpFovCircle = nil,
+    pvpEvading = false,
+    pvpEvadeReturnPos = nil,
+    pvpLastEnableTry = 0,
+    pvpStatusText = "",
 }
 
 local boneMobs = { "Reborn Skeleton", "Demonic Soul", "Posessed Mummy", "Living Zombie" }
@@ -368,70 +503,240 @@ for _, k in ipairs({ "self", "others", "mob" }) do
 end
 
 --============================================================
--- LOAD WINDUI
+-- LOAD FLUENT (LIGHTWEIGHT, FAST STARTUP, NO BLUR FREEZE)
 --============================================================
-local WindUI
+local Fluent
 do
     local ok, lib = pcall(function()
-        return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+        return loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
     end)
     if not ok or not lib then
         local ok2, lib2 = pcall(function()
-            return loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
+            return loadstring(game:HttpGet("https://raw.githubusercontent.com/dawid-scripts/Fluent/master/main.lua"))()
         end)
         lib = ok2 and lib2 or nil
     end
-    WindUI = lib
+    Fluent = lib
 end
 
-if not WindUI then
-    warn("[J4F] Khong the tai WindUI! Kiem tra ket noi mang hoac executor HttpGet.")
+if not Fluent then
+    warn("[J4F] Khong the tai Fluent UI! Kiem tra ket noi mang hoac executor HttpGet.")
     return
 end
 
-pcall(function() WindUI:SetNotificationLower(true) end)
-
-local Window = WindUI:CreateWindow({
+local Window = Fluent:CreateWindow({
     Title = "J4F Blox Fruits",
-    Icon = "swords",
-    Author = "WindUI Edition • Upgraded",
-    Folder = "J4F_BloxFruits",
-    Size = isMobile and UDim2.fromOffset(500, 360) or UDim2.fromOffset(620, 470),
-    MinSize = Vector2.new(460, 320),
-    MaxSize = Vector2.new(900, 620),
-    Transparent = true,
+    SubTitle = "Fluent Edition",
+    TabWidth = isMobile and 130 or 155,
+    Size = isMobile and UDim2.fromOffset(480, 340) or UDim2.fromOffset(580, 440),
+    Acrylic = false,
     Theme = "Dark",
-    Resizable = true,
-    SideBarWidth = 175,
-    HideSearchBar = false,
-    ScrollBarEnabled = true,
-    ToggleKey = Enum.KeyCode.RightControl,
-    User = {
-        Enabled = true,
-        Anonymous = false,
-    },
-    OpenButton = {
-        Title = "J4F Hub",
-        Icon = "swords",
-        CornerRadius = UDim.new(0, 14),
-        StrokeThickness = 2,
-        Color = ColorSequence.new(Color3.fromHex("#38BDF8"), Color3.fromHex("#818CF8")),
-        OnlyMobile = false,
-        Enabled = true,
-        Draggable = true,
-    },
+    MinimizeKey = Enum.KeyCode.RightControl,
 })
 _G.J4F_WINDOW = Window
 
-local function notify(title, content, icon, duration)
+-- Nut mo/an nhanh nhe (ho tro ca Mobile & PC)
+local toggleBtnGui
+pcall(function()
+    local parentGui = (gethui and gethui()) or game:GetService("CoreGui") or player:FindFirstChildOfClass("PlayerGui")
+    if parentGui then
+        local old = parentGui:FindFirstChild("J4F_TogglePill")
+        if old then old:Destroy() end
+        local sg = Instance.new("ScreenGui")
+        sg.Name = "J4F_TogglePill"
+        sg.ResetOnSpawn = false
+        sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        sg.Parent = parentGui
+
+        local btn = Instance.new("TextButton")
+        btn.Name = "ToggleBtn"
+        btn.Size = UDim2.fromOffset(74, 30)
+        btn.Position = UDim2.new(0, 14, 0.5, -15)
+        btn.BackgroundColor3 = Color3.fromRGB(24, 24, 32)
+        btn.TextColor3 = Color3.fromRGB(235, 240, 255)
+        btn.Font = Enum.Font.GothamBold
+        btn.TextSize = 12
+        btn.Text = "J4F Hub"
+        btn.AutoButtonColor = true
+        btn.Active = true
+        btn.Draggable = true
+        btn.Parent = sg
+
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 8)
+        corner.Parent = btn
+
+        local stroke = Instance.new("UIStroke")
+        stroke.Color = Color3.fromRGB(96, 165, 250)
+        stroke.Thickness = 1.5
+        stroke.Parent = btn
+
+        btn.MouseButton1Click:Connect(function()
+            pcall(function() Window:Minimize() end)
+        end)
+        toggleBtnGui = sg
+    end
+end)
+
+local function notify(title, content, _icon, duration)
     pcall(function()
-        WindUI:Notify({
-            Title = title,
-            Content = content,
-            Icon = icon or "info",
+        Fluent:Notify({
+            Title = tostring(title or "J4F"),
+            Content = tostring(content or ""),
             Duration = duration or 3,
         })
     end)
+end
+
+-- Adapter nhe cho Fluent + tu dong yield moi 12 control de execute khong bao gio dung game
+local uiElemCounter = 0
+local function nextUiId(prefix)
+    uiElemCounter += 1
+    if uiElemCounter % 12 == 0 then
+        task.wait()
+    end
+    return prefix .. "_" .. tostring(uiElemCounter)
+end
+
+local function wrapFluentTab(ftab)
+    local api = {}
+    function api:Paragraph(opts)
+        local p = ftab:AddParagraph({
+            Title = opts.Title or "",
+            Content = opts.Desc or opts.Content or "",
+        })
+        return {
+            SetDesc = function(_, text)
+                pcall(function()
+                    if p.SetDesc then p:SetDesc(tostring(text))
+                    elseif p.SetContent then p:SetContent(tostring(text)) end
+                end)
+            end,
+            Raw = p,
+        }
+    end
+    function api:Button(opts)
+        return ftab:AddButton({
+            Title = opts.Title or "Button",
+            Description = opts.Desc or "",
+            Callback = opts.Callback or function() end,
+        })
+    end
+    function api:Toggle(opts)
+        local elem = ftab:AddToggle(nextUiId("tog"), {
+            Title = opts.Title or "Toggle",
+            Description = opts.Desc or "",
+            Default = opts.Value == true,
+        })
+        local ready = false
+        if opts.Callback then
+            elem:OnChanged(function()
+                if ready then opts.Callback(elem.Value) end
+            end)
+        end
+        ready = true
+        return {
+            Set = function(_, v) pcall(function() elem:SetValue(v == true) end) end,
+            Raw = elem,
+        }
+    end
+    function api:Slider(opts)
+        local vtbl = opts.Value or {}
+        local step = opts.Step or 1
+        local rounding = (step < 1) and math.clamp(math.ceil(-math.log10(step)), 1, 3) or 0
+        local elem = ftab:AddSlider(nextUiId("sld"), {
+            Title = opts.Title or "Slider",
+            Description = opts.Desc or "",
+            Default = vtbl.Default or vtbl.Min or 0,
+            Min = vtbl.Min or 0,
+            Max = vtbl.Max or 100,
+            Rounding = rounding,
+        })
+        local ready = false
+        if opts.Callback then
+            elem:OnChanged(function(val)
+                if ready then opts.Callback(val) end
+            end)
+        end
+        ready = true
+        return {
+            Set = function(_, v) pcall(function() elem:SetValue(v) end) end,
+            Raw = elem,
+        }
+    end
+    function api:Dropdown(opts)
+        local vals = opts.Values or {}
+        local isMulti = opts.Multi == true
+        local defVal
+        if isMulti then
+            defVal = (type(opts.Value) == "table") and opts.Value or {}
+        else
+            defVal = 1
+            for i, v in ipairs(vals) do
+                if v == opts.Value then defVal = i break end
+            end
+        end
+        local elem = ftab:AddDropdown(nextUiId("dd"), {
+            Title = opts.Title or "Dropdown",
+            Description = opts.Desc or "",
+            Values = vals,
+            Multi = isMulti,
+            Default = defVal,
+        })
+        local ready = false
+        if opts.Callback then
+            elem:OnChanged(function(val)
+                if ready then opts.Callback(val) end
+            end)
+        end
+        ready = true
+        return {
+            Set = function(_, v) pcall(function() elem:SetValue(v) end) end,
+            Refresh = function(_, newVals) pcall(function() elem:SetValues(newVals) end) end,
+            SetValues = function(_, newVals) pcall(function() elem:SetValues(newVals) end) end,
+            Raw = elem,
+        }
+    end
+    function api:Input(opts)
+        local elem = ftab:AddInput(nextUiId("inp"), {
+            Title = opts.Title or "Input",
+            Description = opts.Desc or "",
+            Default = tostring(opts.Value or ""),
+            Placeholder = tostring(opts.Placeholder or ""),
+            Numeric = false,
+            Finished = false,
+        })
+        local ready = false
+        if opts.Callback then
+            elem:OnChanged(function()
+                if ready then opts.Callback(elem.Value) end
+            end)
+        end
+        ready = true
+        return {
+            Set = function(_, v) pcall(function() elem:SetValue(tostring(v or "")) end) end,
+            Raw = elem,
+        }
+    end
+    function api:Keybind(opts)
+        local elem = ftab:AddKeybind(nextUiId("key"), {
+            Title = opts.Title or "Keybind",
+            Description = opts.Desc or "",
+            Mode = "Toggle",
+            Default = tostring(opts.Value or "RightControl"),
+            ChangedCallback = function(newKey)
+                if opts.Callback then
+                    local keyName = (typeof(newKey) == "EnumItem") and newKey.Name or tostring(newKey)
+                    opts.Callback(keyName)
+                end
+            end,
+        })
+        return {
+            Set = function(_, v) pcall(function() elem:SetValue(tostring(v), "Toggle") end) end,
+            Raw = elem,
+        }
+    end
+    return api
 end
 
 --============================================================
@@ -461,31 +766,55 @@ local function encodeNetName(remoteName)
     return table.concat(out)
 end
 
-spawnLoop(5, function()
-    local folders = { "Util", "Remotes", "Assets", "Common", "FX" }
-    for _, fName in ipairs(folders) do
-        local f = ReplicatedStorage:FindFirstChild(fName)
-        if f then
-            for _, obj in ipairs(f:GetChildren()) do
-                if obj:IsA("RemoteEvent") and tonumber(obj.Name) and obj:GetAttribute("Id") then
-                    runtime.proxyRemote = obj
-                    break
+local function refreshSimRadius()
+    if not sethiddenproperty then return end
+    local now = tick()
+    if now - runtime.lastSimRadiusSet < 0.3 then return end
+    runtime.lastSimRadiusSet = now
+    pcall(function()
+        sethiddenproperty(player, "SimulationRadius", math.huge)
+        sethiddenproperty(player, "MaxSimulationRadius", math.huge)
+    end)
+end
+
+local function refreshCombatRemotes()
+    local needDirect = not (runtime.attackRemoteDirect and runtime.attackRemoteDirect.Parent and runtime.hitRemoteDirect and runtime.hitRemoteDirect.Parent)
+    local needEncode = (cfg.auraMode == "Encode") and (not (runtime.proxyRemote and runtime.proxyRemote.Parent) or not runtime.seedVal)
+    if not needDirect and not needEncode then return end
+
+    if needEncode and not (runtime.proxyRemote and runtime.proxyRemote.Parent) then
+        local folders = { "Util", "Remotes", "Assets", "Common", "FX" }
+        for _, fName in ipairs(folders) do
+            local f = ReplicatedStorage:FindFirstChild(fName)
+            if f then
+                for _, obj in ipairs(f:GetChildren()) do
+                    if obj:IsA("RemoteEvent") and tonumber(obj.Name) and obj:GetAttribute("Id") then
+                        runtime.proxyRemote = obj
+                        break
+                    end
                 end
             end
+            if runtime.proxyRemote and runtime.proxyRemote.Parent then break end
         end
-        if runtime.proxyRemote then break end
     end
+
     local netMod = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
     if netMod then
-        local sRem = netMod:FindFirstChild("seed")
-        if sRem and sRem:IsA("RemoteFunction") then
-            local okS, s = pcall(function() return sRem:InvokeServer() end)
-            if okS and s then runtime.seedVal = tonumber(s) end
+        if needDirect then
+            runtime.attackRemoteDirect = netMod:FindFirstChild("RE/RegisterAttack")
+            runtime.hitRemoteDirect = netMod:FindFirstChild("RE/RegisterHit")
         end
-        runtime.attackRemoteDirect = netMod:FindFirstChild("RE/RegisterAttack")
-        runtime.hitRemoteDirect = netMod:FindFirstChild("RE/RegisterHit")
+        if needEncode and not runtime.seedVal then
+            local sRem = netMod:FindFirstChild("seed")
+            if sRem and sRem:IsA("RemoteFunction") then
+                local okS, s = pcall(function() return sRem:InvokeServer() end)
+                if okS and s then runtime.seedVal = tonumber(s) end
+            end
+        end
     end
-end)
+end
+
+spawnLoop(5, refreshCombatRemotes)
 
 local function equipToolByType(toolTipName)
     local c = getChar()
@@ -578,7 +907,12 @@ local function getAuraTargets(maxRange, includeMobs, includePlayers)
                         if eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
                             local d = (myPos - eHRP.Position).Magnitude
                             if d <= maxRange then
-                                table.insert(targets, { model = e, part = eHRP, dist = d })
+                                local owned = false
+                                if isnetworkowner then
+                                    local okOwn, resOwn = pcall(isnetworkowner, eHRP)
+                                    owned = okOwn and resOwn == true
+                                end
+                                table.insert(targets, { model = e, part = eHRP, dist = d, owned = owned })
                             end
                         end
                     end
@@ -596,51 +930,89 @@ local function getAuraTargets(maxRange, includeMobs, includePlayers)
                 if pHRP and pHum and pHum.Health > 0 then
                     local d = (myPos - pHRP.Position).Magnitude
                     if d <= maxRange then
-                        table.insert(targets, { model = pChar, part = pHRP, dist = d })
+                        table.insert(targets, { model = pChar, part = pHRP, dist = d, owned = true })
                     end
                 end
             end
         end
     end
 
-    table.sort(targets, function(a, b) return a.dist < b.dist end)
+    -- Sap xep dung theo khoang cach gan nhat
+    table.sort(targets, function(a, b)
+        return a.dist < b.dist
+    end)
     return targets
+end
+
+local cachedSendHitsFn = nil
+local function getSendHitsToServer()
+    if cachedSendHitsFn ~= nil then return cachedSendHitsFn or nil end
+    local ok, fn = pcall(function()
+        local gMod = ReplicatedStorage:FindFirstChild("Global")
+        local g = gMod and require(gMod)
+        return g and type(g.SendHitsToServer) == "function" and g.SendHitsToServer or false
+    end)
+    cachedSendHitsFn = (ok and fn) or false
+    return cachedSendHitsFn or nil
 end
 
 local function fireCombatControllerHit(targets, weaponTool)
     if #targets == 0 then return false end
-    local multiTargets, firstPart = {}, nil
-    for i = 1, math.min(#targets, 12) do
+    local count = math.min(#targets, 25)
+    local primaryIdx = 1
+    for i = 1, count do
+        if targets[i].owned then
+            primaryIdx = i
+            break
+        end
+    end
+
+    local otherTargets, firstPart = {}, nil
+    local primaryTarget = targets[primaryIdx]
+    firstPart = primaryTarget and (getBodyPart(primaryTarget.model) or primaryTarget.part) or nil
+
+    for i = 1, count do
         local t = targets[i]
         local part = getBodyPart(t.model) or t.part
         if part then
-            if not firstPart then firstPart = part end
-            table.insert(multiTargets, { t.model, part })
+            if not firstPart then
+                firstPart = part
+            elseif i ~= primaryIdx then
+                table.insert(otherTargets, { t.model, part })
+            end
         end
     end
     if not firstPart then return false end
 
-    local hitToken = generateHitId()
     local attackDur = (weaponTool and 0.45) or 0
 
     if cfg.auraMode == "Encode" and runtime.proxyRemote and runtime.seedVal then
         local rId = tonumber(runtime.proxyRemote:GetAttribute("Id"))
         if rId then
+            local hitToken = generateHitId()
             local atkN = encodeNetName("RE/RegisterAttack")
             local hitN = encodeNetName("RE/RegisterHit")
             local arg2 = bit32.bxor(rId + 909090, runtime.seedVal * 2)
             pcall(function()
                 runtime.proxyRemote:FireServer(atkN, arg2, attackDur)
-                runtime.proxyRemote:FireServer(hitN, arg2, firstPart, multiTargets, nil, hitToken)
+                runtime.proxyRemote:FireServer(hitN, arg2, firstPart, otherTargets, nil, hitToken)
             end)
         end
     end
 
-    if runtime.attackRemoteDirect and runtime.hitRemoteDirect then
+    if runtime.attackRemoteDirect then
         pcall(function()
             runtime.attackRemoteDirect:FireServer(attackDur)
-            runtime.hitRemoteDirect:FireServer(firstPart, multiTargets, nil, hitToken)
         end)
+        local sendHits = getSendHitsToServer()
+        if sendHits then
+            pcall(sendHits, firstPart, otherTargets)
+        elseif runtime.hitRemoteDirect then
+            local hitToken = generateHitId()
+            pcall(function()
+                runtime.hitRemoteDirect:FireServer(firstPart, otherTargets, nil, hitToken)
+            end)
+        end
     end
     return true
 end
@@ -749,6 +1121,171 @@ local function performFruitAura()
     end
 end
 
+-- Silent rieng biet cho Tu Dong Ban Sung (tach hoan toan khoi Silent PvP)
+_G.J4F_GUN_FARM_SILENT = { active = false, pos = nil }
+
+local function ensureGunTargetHook()
+    local okCU, cu = pcall(function()
+        local mod = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("CombatUtil")
+        return mod and require(mod) or nil
+    end)
+    if okCU and type(cu) == "table" and type(cu.GetTargetPosition) == "function" then
+        if not _G.J4F_ORIG_GET_TARGET_POS then
+            _G.J4F_ORIG_GET_TARGET_POS = cu.GetTargetPosition
+        end
+        local origGetTargetPos = _G.J4F_ORIG_GET_TARGET_POS
+        cu.GetTargetPosition = function(self, originPos, aimPos, range, ...)
+            local gunFarm = _G.J4F_GUN_FARM_SILENT
+            if gunFarm and gunFarm.active and gunFarm.pos then
+                aimPos = gunFarm.pos
+            else
+                local st = _G.J4F_SILENT_STATE
+                if st and st.active and st.pos then
+                    aimPos = st.pos
+                end
+            end
+            return origGetTargetPos(self, originPos, aimPos, range, ...)
+        end
+        _G.J4F_GUN_SILENT_HOOKED = true
+    end
+end
+
+local function findNearestGunMob(myPos, maxRange)
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not enemies then return nil, nil end
+    local bestMob, bestHRP, bestDist = nil, nil, maxRange
+    for _, e in ipairs(enemies:GetChildren()) do
+        if e:IsA("Model") then
+            local lower = e.Name:lower()
+            if not (lower:find("shadow") or lower:find("blank")) then
+                local eHRP = e:FindFirstChild("HumanoidRootPart") or e.PrimaryPart
+                local eHum = e:FindFirstChildOfClass("Humanoid")
+                if eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
+                    local d = (myPos - eHRP.Position).Magnitude
+                    if d <= bestDist then
+                        bestDist = d
+                        bestMob = e
+                        bestHRP = eHRP
+                    end
+                end
+            end
+        end
+    end
+    return bestMob, bestHRP
+end
+
+local function getEquippedGun(c)
+    if not c then return nil end
+    for _, t in ipairs(c:GetChildren()) do
+        if t:IsA("Tool") and (t.ToolTip == "Gun" or t:GetAttribute("WeaponType") == "Gun") then
+            return t
+        end
+    end
+    return nil
+end
+
+local function performAutoShootGun()
+    if not cfg.autoShootGunEnabled then return end
+    local now = tick()
+    if now - runtime.lastGunShootAttempt < 0.12 then return end
+    runtime.lastGunShootAttempt = now
+
+    local c = getChar()
+    local hrp = getHRP(c)
+    local hum = getHum(c)
+    if not c or not hrp or not hum or hum.Health <= 0 then
+        if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
+        _G.J4F_GUN_FARM_SILENT.active = false
+        _G.J4F_GUN_FARM_SILENT.pos = nil
+        return
+    end
+
+    local gunTool = getEquippedGun(c)
+    if not gunTool then
+        if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
+        _G.J4F_GUN_FARM_SILENT.active = false
+        _G.J4F_GUN_FARM_SILENT.pos = nil
+        if cfg.autoEquipGun then
+            equipToolByType("Gun")
+        end
+        return
+    end
+
+    local mob, mobHRP = findNearestGunMob(hrp.Position, cfg.autoShootGunRange or 300)
+    if not mob or not mobHRP then
+        if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
+        _G.J4F_GUN_FARM_SILENT.active = false
+        _G.J4F_GUN_FARM_SILENT.pos = nil
+        return
+    end
+
+    local mobVel = mobHRP.AssemblyLinearVelocity
+    local aimPos = mobHRP.Position + Vector3.new(mobVel.X, math.clamp(mobVel.Y, -40, 40), mobVel.Z) * 0.08
+
+    -- Neu sung Gatling (vd Dragonstorm) dang giu ban -> chi cap nhat muc tieu Silent Quai rieng
+    if gunTool:GetAttribute("IsAutoShooting") then
+        _G.J4F_GUN_FARM_SILENT.active = true
+        _G.J4F_GUN_FARM_SILENT.pos = aimPos
+        return
+    end
+
+    local ptr = gunTool:FindFirstChild("LocalEquippedWeaponPointer")
+    if not ptr or not ptr.Value then return end
+    if not gunTool.Enabled or gunTool:GetAttribute("IsReloading_Client") then return end
+    local shotsLeft = gunTool:GetAttribute("LocalShotsLeft")
+    if shotsLeft ~= nil and shotsLeft < 1 then return end
+
+    if not runtime.cachedCombatUtil then
+        local ok, m = pcall(function() return require(ReplicatedStorage.Modules.CombatUtil) end)
+        if ok then runtime.cachedCombatUtil = m end
+    end
+    if not runtime.cachedCombatController then
+        local ok, m = pcall(function() return require(ReplicatedStorage.Controllers.CombatController) end)
+        if ok then runtime.cachedCombatController = m end
+    end
+    local cu, cc = runtime.cachedCombatUtil, runtime.cachedCombatController
+    if not cu or not cc or type(cc.Attack) ~= "function" then return end
+
+    local okCan, canAtk = pcall(function()
+        return cu:CanAttack(c, "Gun") and not cu:IsGunReloading(gunTool)
+    end)
+    if not okCan or not canAtk then return end
+
+    ensureGunTargetHook()
+
+    -- Fake input an toan (khong gui click chuot hay phim, khong gian doan luc dang chat)
+    local stateCallbacks = {}
+    local fakeInput = {
+        UserInputType = Enum.UserInputType.MouseButton1,
+        UserInputState = Enum.UserInputState.Begin,
+        GetPropertyChangedSignal = function(_, prop)
+            return {
+                Connect = function(_, cb)
+                    if prop == "UserInputState" then table.insert(stateCallbacks, cb) end
+                    return { Disconnect = function() end }
+                end,
+            }
+        end,
+    }
+    runtime.gunGatlingStop = function()
+        fakeInput.UserInputState = Enum.UserInputState.End
+        for _, cb in ipairs(stateCallbacks) do pcall(cb) end
+        table.clear(stateCallbacks)
+        runtime.gunGatlingStop = nil
+    end
+
+    _G.J4F_GUN_FARM_SILENT.active = true
+    _G.J4F_GUN_FARM_SILENT.pos = aimPos
+    pcall(function()
+        cc:Attack(gunTool, fakeInput)
+    end)
+    if not gunTool:GetAttribute("IsAutoShooting") then
+        _G.J4F_GUN_FARM_SILENT.active = false
+        _G.J4F_GUN_FARM_SILENT.pos = nil
+        runtime.gunGatlingStop = nil
+    end
+end
+
 local function applyFastM1()
     local c = getChar()
     if not c then return end
@@ -783,6 +1320,18 @@ local function syncCombatConnections()
         runtime.fruitConnection:Disconnect()
         runtime.fruitConnection = nil
         applyFastM1()
+    end
+
+    if cfg.autoShootGunEnabled and not runtime.gunShootConnection then
+        runtime.gunShootConnection = trackConn(RunService.Heartbeat:Connect(performAutoShootGun))
+    elseif not cfg.autoShootGunEnabled and runtime.gunShootConnection then
+        runtime.gunShootConnection:Disconnect()
+        runtime.gunShootConnection = nil
+        if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
+        if _G.J4F_GUN_FARM_SILENT then
+            _G.J4F_GUN_FARM_SILENT.active = false
+            _G.J4F_GUN_FARM_SILENT.pos = nil
+        end
     end
 end
 
@@ -920,15 +1469,18 @@ end
 -- ISLANDS, ESP & SERVER HOPPER
 --============================================================
 local islandPatterns = {
-    ["Mirage Island"] = { "MysticIsland", "MirageIsland", "mystic", "mirage" },
-    ["Kitsune Island"] = { "KitsuneIsland", "kitsune" },
-    ["Prehistoric Island"] = { "PrehistoricIsland", "Prehistoric", "prehistoric" },
+    ["Mirage Island"] = { "MysticIsland", "Mirage Island", "MirageIsland" },
+    ["Kitsune Island"] = { "KitsuneIsland", "Kitsune Island" },
+    ["Prehistoric Island"] = { "PrehistoricIsland", "Prehistoric Island" },
 }
 
 local function findIsland(islandName)
     local pats = islandPatterns[islandName]
     if not pats then return nil end
-    local locs = { workspace:FindFirstChild("Map"), workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("Locations"), workspace }
+    local locs = {
+        workspace:FindFirstChild("Map"),
+        workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("Locations"),
+    }
     for _, folder in ipairs(locs) do
         if folder then
             for _, v in ipairs(folder:GetChildren()) do
@@ -1302,6 +1854,177 @@ local function findActiveBoat(hum, hrp)
     return nil, nil
 end
 
+local function findOwnedBoat()
+    local boats = workspace:FindFirstChild("Boats")
+    if not boats then return nil, nil end
+    for _, boat in ipairs(boats:GetChildren()) do
+        if boat:IsA("Model") then
+            local owner = boat:FindFirstChild("Owner")
+            if owner and tostring(owner.Value) == player.Name then
+                local seat = boat:FindFirstChildOfClass("VehicleSeat") or boat:FindFirstChild("VehicleSeat", true)
+                return boat, seat
+            end
+        end
+    end
+    return nil, nil
+end
+
+local function resummonBoatAndReturn(flyBoatToggleRef)
+    if runtime.boatReturnActive then
+        runtime.boatReturnActive = false
+        notify("Boat Return", "Da huy quay ve mua thuyen.", "x-circle")
+        return
+    end
+    local hrp = getHRP()
+    if not hrp then return end
+
+    local savedPos = hrp.Position
+    local tikiDealerPos = Vector3.new(-16919, 12, 503)
+    runtime.boatReturnActive = true
+    releaseBoat()
+    notify("Boat Return", "Da luu vi tri! Dang reset ve Tiki mua " .. tostring(cfg.selectedBoatName) .. "...", "navigation")
+
+    task.spawn(function()
+        local function abort(msg)
+            runtime.boatReturnActive = false
+            ensureAntiGravity(getHRP(), false)
+            setNoClip(false)
+            if msg then notify("Boat Return", msg, "alert-circle") end
+        end
+
+        -- 1. Reset nhan vat ve spawn (neu dang o xa ben Tiki > 600 studs)
+        local curHRP = getHRP()
+        if curHRP and (curHRP.Position - tikiDealerPos).Magnitude > 600 then
+            local hum = getHum()
+            if hum and hum.Health > 0 then
+                hum.Health = 0
+            end
+            local newChar = player.CharacterAdded:Wait()
+            if not state.alive or not runtime.boatReturnActive then return abort() end
+            newChar:WaitForChild("HumanoidRootPart", 10)
+            newChar:WaitForChild("Humanoid", 10)
+            task.wait(0.8)
+        end
+
+        if not state.alive or not runtime.boatReturnActive then return abort() end
+
+        -- 2. Bay toi NPC ban thuyen o Tiki Outpost (neu spawn khong o sat ben)
+        curHRP = getHRP()
+        if not curHRP then return abort("Khong tim thay nhan vat sau khi hoi sinh!") end
+        if (curHRP.Position - tikiDealerPos).Magnitude > 40 then
+            local arrived = glideToPosition(tikiDealerPos, nil, function()
+                return not runtime.boatReturnActive
+            end)
+            if not arrived or not runtime.boatReturnActive then return abort() end
+        end
+
+        -- 3. Goi mua thuyen
+        local commF = getCommF()
+        if not commF then return abort("Khong tim thay CommF_!") end
+        pcall(function()
+            commF:InvokeServer("BuyBoat", cfg.selectedBoatName)
+        end)
+
+        -- Cho thuyen cua minh spawn (toi da 5s)
+        local myBoat, seat = nil, nil
+        local waitStart = tick()
+        while state.alive and runtime.boatReturnActive and tick() - waitStart < 5 do
+            myBoat, seat = findOwnedBoat()
+            if myBoat and seat then break end
+            task.wait(0.2)
+        end
+        if not myBoat or not seat then
+            return abort("Khong mua duoc thuyen '" .. tostring(cfg.selectedBoatName) .. "' (kiem tra tien/gamepass hoac ben Tiki)!")
+        end
+
+        -- 4. Ngoi len ghe lai
+        local hum = getHum()
+        curHRP = getHRP()
+        if not hum or not curHRP then return abort() end
+        local sitStart = tick()
+        while state.alive and runtime.boatReturnActive and seat.Parent and seat.Occupant ~= hum and tick() - sitStart < 4 do
+            curHRP.CFrame = seat.CFrame + Vector3.new(0, 2.5, 0)
+            pcall(function() seat:Sit(hum) end)
+            task.wait(0.15)
+        end
+        if seat.Occupant ~= hum then
+            return abort("Khong ngoi duoc len ghe lai thuyen!")
+        end
+
+        -- 5. Bay thuyen ve dung vi tri savedPos theo cfg.flyBoatSpeed & cfg.flyBoatHeight
+        local boatParts = {}
+        for _, v in ipairs(myBoat:GetDescendants()) do
+            if v:IsA("BasePart") then table.insert(boatParts, v) end
+        end
+        ensureBoatPhysics(seat, true)
+        local curPos = seat.Position
+        local targetDest = Vector3.new(savedPos.X, cfg.flyBoatHeight, savedPos.Z)
+        notify("Boat Return", string.format("Dang bay ve vi tri cu (Speed %d, Cao %d)...", cfg.flyBoatSpeed, cfg.flyBoatHeight), "compass")
+
+        while state.alive and runtime.boatReturnActive and myBoat.Parent and seat.Parent and seat.Occupant == hum do
+            local dt = RunService.Heartbeat:Wait()
+            refreshSimRadius()
+
+            -- Cap nhat do cao & toc do live theo 2 thanh truot cua user
+            targetDest = Vector3.new(savedPos.X, cfg.flyBoatHeight, savedPos.Z)
+            local speed = cfg.flyBoatSpeed or 250
+
+            -- Nang do cao muot truoc/trong khi bay
+            local dy = targetDest.Y - curPos.Y
+            local maxVert = math.max(speed * 0.85, 160) * dt
+            local nextY = curPos.Y + math.clamp(dy, -maxVert, maxVert)
+
+            local horizDiff = Vector3.new(targetDest.X - curPos.X, 0, targetDest.Z - curPos.Z)
+            local horizDist = horizDiff.Magnitude
+            local nextX, nextZ = curPos.X, curPos.Z
+            local lookDir = seat.CFrame.LookVector
+            if horizDist > 20 then
+                local step = math.min(speed * dt, horizDist)
+                local dir = horizDiff.Unit
+                nextX += dir.X * step
+                nextZ += dir.Z * step
+                lookDir = dir
+            end
+            curPos = Vector3.new(nextX, nextY, nextZ)
+
+            for _, v in ipairs(boatParts) do
+                if v and v.Parent then
+                    if runtime.boatOrigCollide[v] == nil then
+                        runtime.boatOrigCollide[v] = v.CanCollide
+                    end
+                    v.Anchored = false
+                    v.CanCollide = false
+                    v.AssemblyLinearVelocity = Vector3.zero
+                    v.AssemblyAngularVelocity = Vector3.zero
+                end
+            end
+
+            local flatLook = Vector3.new(lookDir.X, 0, lookDir.Z)
+            if flatLook.Magnitude < 0.01 then flatLook = Vector3.new(0, 0, -1) end
+            seat.CFrame = CFrame.lookAt(curPos, curPos + flatLook.Unit)
+
+            if horizDist <= 20 and math.abs(targetDest.Y - curPos.Y) <= 5 then
+                break
+            end
+        end
+
+        if runtime.boatReturnActive and myBoat.Parent and seat.Parent then
+            runtime.currentBoat = myBoat
+            runtime.boatSeat = seat
+            runtime.boatTarget = curPos
+            runtime.boatHoverCFrame = seat.CFrame
+            table.clear(runtime.boatParts)
+            for _, v in ipairs(boatParts) do table.insert(runtime.boatParts, v) end
+            cfg.flyBoatEnabled = true
+            if flyBoatToggleRef then pcall(function() flyBoatToggleRef:Set(true) end) end
+            notify("Boat Return", "Da bay thuyen ve dung cho cu!", "check-circle")
+        else
+            ensureBoatPhysics(seat, false)
+        end
+        runtime.boatReturnActive = false
+    end)
+end
+
 local function updateBoatSpeeds()
     local boats = workspace:FindFirstChild("Boats")
     if not boats then
@@ -1386,12 +2109,7 @@ local function bringNearbyMobs(targetPos)
     end
     local anchorPos = runtime.bringAnchorPos
 
-    pcall(function()
-        if sethiddenproperty then
-            sethiddenproperty(player, "SimulationRadius", math.huge)
-            sethiddenproperty(player, "MaxSimulationRadius", math.huge)
-        end
-    end)
+    refreshSimRadius()
 
     local activeSet = {}
     for _, e in ipairs(enemies:GetChildren()) do
@@ -1438,6 +2156,47 @@ local function pressKeyHold(keyEnum, holdSec)
             pcall(function() VirtualInputManager:SendKeyEvent(false, keyEnum, false, game) end)
         end)
     end)
+end
+
+local function castSkillNative(keyEnum, holdSec)
+    local okG, g = pcall(function()
+        local mod = ReplicatedStorage:FindFirstChild("Global")
+        return mod and require(mod) or nil
+    end)
+    if okG and g and type(g.casFunc) == "function" then
+        local changedCbs = {}
+        local fakeInput = {
+            KeyCode = keyEnum,
+            UserInputType = Enum.UserInputType.Keyboard,
+            UserInputState = Enum.UserInputState.Begin,
+            Changed = {
+                Connect = function(_, cb)
+                    local entry = { fn = cb, active = true }
+                    table.insert(changedCbs, entry)
+                    return {
+                        Disconnect = function() entry.active = false end,
+                    }
+                end,
+            },
+        }
+        task.spawn(function()
+            pcall(g.casFunc, "DevilFruit", Enum.UserInputState.Begin, fakeInput, keyEnum)
+        end)
+        task.delay(holdSec or 0.06, function()
+            fakeInput.UserInputState = Enum.UserInputState.End
+            for _, entry in ipairs(changedCbs) do
+                if entry.active then
+                    pcall(entry.fn, "UserInputState")
+                end
+            end
+            table.clear(changedCbs)
+        end)
+        return true
+    end
+    if UserInputService:GetFocusedTextBox() == nil then
+        pressKeyHold(keyEnum, holdSec)
+    end
+    return false
 end
 
 --============================================================
@@ -1527,22 +2286,25 @@ end)
 -- CHARACTER EVENTS
 --============================================================
 local function attachCharacter(c)
+    clearCharConns()
     refreshCharParts(c)
     local hum = c:WaitForChild("Humanoid", 10)
+    if not state.alive or player.Character ~= c then return end
     if hum then
-        trackConn(hum.Died:Connect(function()
+        trackCharConn(hum.Died:Connect(function()
             runtime.lastDeath = tick()
             ensureAntiGravity(nil, false)
             setNoClip(false)
         end))
     end
-    trackConn(c.AttributeChanged:Connect(function()
+    trackCharConn(c.AttributeChanged:Connect(function()
         refreshCharParts(c)
     end))
     task.spawn(function()
         local energy = c:WaitForChild("RaceEnergy", 10)
+        if not state.alive or player.Character ~= c then return end
         if energy and energy:IsA("NumberValue") then
-            trackConn(energy.Changed:Connect(function(val)
+            trackCharConn(energy.Changed:Connect(function(val)
                 if val >= 1 and cfg.autoActiveV4Enabled then
                     tryActivateRaceV4(c)
                 end
@@ -1550,7 +2312,7 @@ local function attachCharacter(c)
         end
         local busy = c:FindFirstChild("Busy")
         if busy and busy:IsA("BoolValue") then
-            trackConn(busy.Changed:Connect(function(val)
+            trackCharConn(busy.Changed:Connect(function(val)
                 if not val and cfg.autoActiveV4Enabled then
                     tryActivateRaceV4(c)
                 end
@@ -1558,7 +2320,7 @@ local function attachCharacter(c)
         end
         local stun = c:FindFirstChild("Stun")
         if stun and stun:IsA("NumberValue") then
-            trackConn(stun.Changed:Connect(function(val)
+            trackCharConn(stun.Changed:Connect(function(val)
                 if val <= 0 and cfg.autoActiveV4Enabled then
                     tryActivateRaceV4(c)
                 end
@@ -1581,15 +2343,251 @@ if player.Character then
 end
 
 --============================================================
--- BUILD WINDUI TABS & CONTROLS
+-- PVP ENGINE (SILENT AIM / CAMERA LOCK / SKY-EVADE / SPECTATE)
 --============================================================
-local TabCombat  = Window:Tab({ Title = "Combat & Aura", Icon = "swords" })
-local TabFarm    = Window:Tab({ Title = "Farm & Boss", Icon = "skull" })
-local TabIslands = Window:Tab({ Title = "Islands & Trial", Icon = "compass" })
-local TabFruit   = Window:Tab({ Title = "Fruit & Sea", Icon = "anchor" })
-local TabHitbox  = Window:Tab({ Title = "Hitbox", Icon = "box" })
-local TabUtils   = Window:Tab({ Title = "Player & Utils", Icon = "user" })
-local TabSettings = Window:Tab({ Title = "Settings", Icon = "settings" })
+local silentState = _G.J4F_SILENT_STATE or {}
+silentState.active = false
+silentState.pos = nil
+silentState.part = nil
+silentState.player = player
+_G.J4F_SILENT_STATE = silentState
+
+local function isPlayerAlly(other)
+    if not other or other == player then return true end
+    if player.Team and other.Team and player.Team == other.Team and player.Team.Name == "Marines" then
+        return true
+    end
+    local ok, allied = pcall(function()
+        local main = player.PlayerGui:FindFirstChild("Main")
+        local alliesFrame = main and main:FindFirstChild("Allies")
+        local container = alliesFrame and alliesFrame:FindFirstChild("Container")
+        local list = container and container:FindFirstChild("Allies")
+        return list and list:FindFirstChild(other.Name) ~= nil
+    end)
+    return ok and allied == true
+end
+
+local function isTargetInSafeZone(otherChar)
+    if not otherChar then return false end
+    if otherChar:FindFirstChildOfClass("ForceField") then return true end
+    if otherChar:GetAttribute("InSafeZone") == true then return true end
+    return false
+end
+
+local function getPredictedAimPos(part)
+    local vel = part.AssemblyLinearVelocity
+    if vel.Magnitude > 300 then
+        vel = vel.Unit * 300
+    end
+    return part.Position + (vel * (cfg.pvpPrediction or 0))
+end
+
+local function getPvpPlayerNames()
+    local list = { "Auto (Gan Chuot)" }
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= player then
+            table.insert(list, p.Name)
+        end
+    end
+    return list
+end
+
+local function isValidPvpPlayer(p)
+    if not p or p == player or not p.Character then return false, nil, nil end
+    if cfg.pvpIgnoreTeamAllies and isPlayerAlly(p) then return false, nil, nil end
+    local c = p.Character
+    if cfg.pvpIgnoreSafeZone and isTargetInSafeZone(c) then return false, nil, nil end
+    local pHRP = c:FindFirstChild("HumanoidRootPart")
+    local pHum = c:FindFirstChildOfClass("Humanoid")
+    if not pHRP or not pHum or pHum.Health <= 0 or pHum:GetState() == Enum.HumanoidStateType.Dead then
+        return false, nil, nil
+    end
+    return true, pHRP, pHum
+end
+
+local function findPvpTarget()
+    local cam = workspace.CurrentCamera
+    local myHRP = getHRP()
+    if not cam or not myHRP then return nil, nil, nil end
+
+    if cfg.pvpTargetName and cfg.pvpTargetName ~= "Auto (Gan Chuot)" then
+        local chosen = Players:FindFirstChild(cfg.pvpTargetName)
+        local ok, pHRP, pHum = isValidPvpPlayer(chosen)
+        if ok then return chosen, pHRP, pHum end
+        return nil, nil, nil
+    end
+
+    local refPoint
+    if cfg.pvpFovCenter then
+        refPoint = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
+    else
+        refPoint = UserInputService:GetMouseLocation()
+    end
+
+    local bestP, bestHRP, bestHum = nil, nil, nil
+    local bestScore = cfg.pvpFovRadius or 220
+
+    for _, p in ipairs(Players:GetPlayers()) do
+        local ok, pHRP, pHum = isValidPvpPlayer(p)
+        if ok then
+            local worldDist = (myHRP.Position - pHRP.Position).Magnitude
+            if worldDist <= 1200 then
+                local screenPos, onScreen = cam:WorldToViewportPoint(pHRP.Position)
+                if onScreen and screenPos.Z > 0 then
+                    local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - refPoint).Magnitude
+                    if screenDist <= bestScore then
+                        bestScore = screenDist
+                        bestP, bestHRP, bestHum = p, pHRP, pHum
+                    end
+                end
+            end
+        end
+    end
+
+    -- Tuy chon Aim ca Quai (de test Silent Aim hoac farm bang skill tay)
+    if not bestHRP and cfg.pvpTargetMobs then
+        local enemies = workspace:FindFirstChild("Enemies")
+        if enemies then
+            for _, e in ipairs(enemies:GetChildren()) do
+                if e:IsA("Model") then
+                    local lower = e.Name:lower()
+                    if not (lower:find("shadow") or lower:find("blank")) then
+                        local eHRP = e:FindFirstChild("HumanoidRootPart") or e.PrimaryPart
+                        local eHum = e:FindFirstChildOfClass("Humanoid")
+                        if eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
+                            local worldDist = (myHRP.Position - eHRP.Position).Magnitude
+                            if worldDist <= 1200 then
+                                local screenPos, onScreen = cam:WorldToViewportPoint(eHRP.Position)
+                                if onScreen and screenPos.Z > 0 then
+                                    local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - refPoint).Magnitude
+                                    if screenDist <= bestScore then
+                                        bestScore = screenDist
+                                        bestP, bestHRP, bestHum = e, eHRP, eHum
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return bestP, bestHRP, bestHum
+end
+
+-- Silent rieng biet cho Auto Skill (tach hoan toan khoi Silent PvP va Silent Gun)
+_G.J4F_SKILL_FARM_SILENT = { active = false, pos = nil, part = nil }
+
+-- Hook truc tiep ReplicatedStorage.Mouse (skill Z/X/C/V/F) + CombatUtil.GetTargetPosition (Gun M1 click ban thuong PC & Mobile)
+local function ensureSilentAimHook()
+    ensureGunTargetHook()
+
+    local ok, rsMouse = pcall(function()
+        local mod = ReplicatedStorage:FindFirstChild("Mouse")
+        return mod and require(mod) or nil
+    end)
+    if not ok or type(rsMouse) ~= "table" then return end
+    local mt = getmetatable(rsMouse)
+    if type(mt) ~= "table" then return end
+
+    if not _G.J4F_RS_MOUSE_REAL then
+        _G.J4F_RS_MOUSE_ORIG_INDEX = mt.__index
+        _G.J4F_RS_MOUSE_ORIG_NEWINDEX = mt.__newindex
+        _G.J4F_RS_MOUSE_REAL = {
+            hit = rawget(rsMouse, "Hit") or CFrame.new(),
+            target = rawget(rsMouse, "Target"),
+        }
+        rawset(rsMouse, "Hit", nil)
+        rawset(rsMouse, "Target", nil)
+    end
+
+    local origIndex = _G.J4F_RS_MOUSE_ORIG_INDEX
+    local origNewIndex = _G.J4F_RS_MOUSE_ORIG_NEWINDEX
+    local realState = _G.J4F_RS_MOUSE_REAL
+    local flip180 = CFrame.Angles(0, math.pi, 0)
+
+    mt.__index = function(self, key)
+        if key == "Hit" then
+            local sk = _G.J4F_SKILL_FARM_SILENT
+            local st = (sk and sk.active and sk.pos) and sk or _G.J4F_SILENT_STATE
+            if st and st.active and st.pos then
+                local cam = workspace.CurrentCamera
+                local camPos = cam and cam.CFrame.Position or (st.pos + Vector3.new(0, 5, 10))
+                return CFrame.new(st.pos, camPos) * flip180
+            end
+            return realState.hit
+        elseif key == "Target" then
+            local sk = _G.J4F_SKILL_FARM_SILENT
+            local st = (sk and sk.active and sk.part and sk.part.Parent) and sk or _G.J4F_SILENT_STATE
+            if st and st.active and st.part and st.part.Parent then
+                return st.part
+            end
+            return realState.target
+        end
+        if type(origIndex) == "function" then
+            return origIndex(self, key)
+        elseif type(origIndex) == "table" then
+            return origIndex[key]
+        end
+        return nil
+    end
+
+    mt.__newindex = function(self, key, val)
+        if key == "Hit" then
+            realState.hit = val
+            return
+        elseif key == "Target" then
+            realState.target = val
+            return
+        end
+        if type(origNewIndex) == "function" then
+            origNewIndex(self, key, val)
+        else
+            rawset(self, key, val)
+        end
+    end
+
+    _G.J4F_RS_MOUSE_HOOKED = true
+end
+
+local function restoreSpectateCamera()
+    local cam = workspace.CurrentCamera
+    local hum = getHum()
+    if cam and hum and cam.CameraSubject ~= hum then
+        pcall(function() cam.CameraSubject = hum end)
+    end
+end
+
+local function ensureFovCircle()
+    if not Drawing then return nil end
+    if not runtime.pvpFovCircle then
+        local ok, c = pcall(function()
+            local circle = Drawing.new("Circle")
+            circle.Thickness = 1.5
+            circle.NumSides = 64
+            circle.Filled = false
+            circle.Transparency = 0.85
+            circle.Color = Color3.fromRGB(96, 165, 250)
+            circle.Visible = false
+            return circle
+        end)
+        if ok then runtime.pvpFovCircle = c end
+    end
+    return runtime.pvpFovCircle
+end
+
+--============================================================
+-- BUILD FLUENT TABS & CONTROLS
+--============================================================
+local TabCombat   = wrapFluentTab(Window:AddTab({ Title = "Combat & Aura", Icon = "swords" }))
+local TabPvP      = wrapFluentTab(Window:AddTab({ Title = "PvP", Icon = "crosshair" }))
+local TabFarm     = wrapFluentTab(Window:AddTab({ Title = "Farm & Boss", Icon = "skull" }))
+local TabIslands  = wrapFluentTab(Window:AddTab({ Title = "Islands & Trial", Icon = "compass" }))
+local TabFruit    = wrapFluentTab(Window:AddTab({ Title = "Fruit & Sea", Icon = "anchor" }))
+local TabHitbox   = wrapFluentTab(Window:AddTab({ Title = "Hitbox", Icon = "box" }))
+local TabUtils    = wrapFluentTab(Window:AddTab({ Title = "Player & Utils", Icon = "user" }))
+local TabSettings = wrapFluentTab(Window:AddTab({ Title = "Settings", Icon = "settings" }))
 
 local function extractDropdownSingle(v)
     if type(v) == "table" then return v.Title and tostring(v.Title) or nil end
@@ -1660,7 +2658,7 @@ TabCombat:Slider({
 })
 TabCombat:Slider({
     Title = "Aura Melee Delay (giay)",
-    Value = { Min = 0.01, Max = 1.0, Default = 0.05 },
+    Value = { Min = 0.01, Max = 1.0, Default = 0.01 },
     Step = 0.01,
     Callback = function(v) cfg.auraDelay = v end,
 })
@@ -1668,7 +2666,13 @@ TabCombat:Dropdown({
     Title = "Melee Attack Mode",
     Values = { "Unencode (CombatUtil)", "Encode (Net Proxy XOR)" },
     Value = "Unencode (CombatUtil)",
-    Callback = function(v) local s = extractDropdownSingle(v) if s then cfg.auraMode = s:find("Encode") and "Encode" or "Unencode" end end,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then
+            cfg.auraMode = s:find("Encode") and "Encode" or "Unencode"
+            if cfg.auraMode == "Encode" then task.spawn(refreshCombatRemotes) end
+        end
+    end,
 })
 
 TabCombat:Toggle({
@@ -1719,6 +2723,28 @@ TabCombat:Dropdown({
 })
 
 TabCombat:Toggle({
+    Title = "Tu Dong Ban Sung (Farm Gun + Silent Quai)",
+    Desc = "Goi CombatController:Attack theo dung reload/cooldown sung (khong auto-click, chat thoai mai), tich hop Silent Quai rieng",
+    Value = cfg.autoShootGunEnabled,
+    Callback = function(v)
+        cfg.autoShootGunEnabled = v
+        if v then ensureGunTargetHook() end
+        syncCombatConnections()
+    end,
+})
+TabCombat:Toggle({
+    Title = "Tu Cam Sung Truoc Khi Ban",
+    Value = cfg.autoEquipGun,
+    Callback = function(v) cfg.autoEquipGun = v end,
+})
+TabCombat:Slider({
+    Title = "Tam Tu Dong Ban Sung",
+    Value = { Min = 50, Max = 600, Default = cfg.autoShootGunRange },
+    Step = 10,
+    Callback = function(v) cfg.autoShootGunRange = v end,
+})
+
+TabCombat:Toggle({
     Title = "Fast M1 (Tang Toc M1)",
     Value = cfg.fastM1Enabled,
     Callback = function(v) cfg.fastM1Enabled = v applyFastM1() end,
@@ -1738,8 +2764,18 @@ TabCombat:Slider({
 
 TabCombat:Toggle({
     Title = "Auto Skill Khi Co Quai Gan",
+    Desc = "Goi truc tiep Global.casFunc (fake input, vua chat vua tung chieu) + Silent Quai rieng",
     Value = cfg.autoSkillEnabled,
-    Callback = function(v) cfg.autoSkillEnabled = v end,
+    Callback = function(v)
+        cfg.autoSkillEnabled = v
+        if v then
+            ensureSilentAimHook()
+        elseif _G.J4F_SKILL_FARM_SILENT then
+            _G.J4F_SKILL_FARM_SILENT.active = false
+            _G.J4F_SKILL_FARM_SILENT.pos = nil
+            _G.J4F_SKILL_FARM_SILENT.part = nil
+        end
+    end,
 })
 TabCombat:Dropdown({
     Title = "Chon Phim Skill",
@@ -1785,6 +2821,149 @@ TabCombat:Toggle({
     Callback = function(v) cfg.autoActiveV4Enabled = v if v then tryActivateRaceV4(getChar()) end end,
 })
 
+-- ---------------- TAB: PVP ----------------
+local pvpStatusPara = TabPvP:Paragraph({
+    Title = "Trang Thai Muc Tieu PvP",
+    Desc = "Chua khoa muc tieu nao.",
+})
+TabPvP:Toggle({
+    Title = "Bat Aimbot / Target Lock",
+    Desc = "Ho tro ca Silent Aim (khong xoay cam) lan Camera Lock (xoay cam muot)",
+    Value = cfg.pvpAimEnabled,
+    Callback = function(v)
+        cfg.pvpAimEnabled = v
+        if v and cfg.pvpAimMode == "Silent Aim" then
+            ensureSilentAimHook()
+        elseif not v then
+            _G.J4F_SILENT_STATE.active = false
+            _G.J4F_SILENT_STATE.pos = nil
+        end
+    end,
+})
+TabPvP:Dropdown({
+    Title = "Che Do Aim",
+    Values = { "Silent Aim", "Camera Lock" },
+    Value = cfg.pvpAimMode,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then
+            cfg.pvpAimMode = s
+            if cfg.pvpAimEnabled and s == "Silent Aim" then
+                ensureSilentAimHook()
+            else
+                _G.J4F_SILENT_STATE.active = false
+                _G.J4F_SILENT_STATE.pos = nil
+            end
+        end
+    end,
+})
+local pvpTargetDropdown = TabPvP:Dropdown({
+    Title = "Chon Muc Tieu",
+    Values = getPvpPlayerNames(),
+    Value = cfg.pvpTargetName,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then
+            cfg.pvpTargetName = s
+            runtime.pvpLastTargetScan = 0
+        end
+    end,
+})
+TabPvP:Button({
+    Title = "Lam Moi Danh Sach Nguoi Choi",
+    Callback = function()
+        local fresh = getPvpPlayerNames()
+        if pvpTargetDropdown then pvpTargetDropdown:Refresh(fresh) end
+        notify("PvP", "Da cap nhat " .. math.max(#fresh - 1, 0) .. " nguoi choi.", nil, 2)
+    end,
+})
+TabPvP:Slider({
+    Title = "Ban Kinh Vong FOV",
+    Value = { Min = 60, Max = 800, Default = cfg.pvpFovRadius },
+    Step = 10,
+    Callback = function(v) cfg.pvpFovRadius = v end,
+})
+TabPvP:Toggle({
+    Title = "Hien Vong FOV",
+    Value = cfg.pvpShowFov,
+    Callback = function(v) cfg.pvpShowFov = v end,
+})
+TabPvP:Toggle({
+    Title = "Tam FOV Giua Man Hinh (Mobile)",
+    Desc = "Giu vong FOV o chinh giua man hinh thay vi theo con tro chuot",
+    Value = cfg.pvpFovCenter,
+    Callback = function(v) cfg.pvpFovCenter = v end,
+})
+TabPvP:Slider({
+    Title = "Du Doan Van Toc (Prediction)",
+    Desc = "Don dau huong chay doi thu (giay)",
+    Value = { Min = 0.00, Max = 0.30, Default = cfg.pvpPrediction },
+    Step = 0.01,
+    Callback = function(v) cfg.pvpPrediction = v end,
+})
+TabPvP:Slider({
+    Title = "Do Muot Camera Lock",
+    Desc = "0.1 = sieu muot, 1.0 = khoa cung tuc thi",
+    Value = { Min = 0.10, Max = 1.00, Default = cfg.pvpCamSmooth },
+    Step = 0.05,
+    Callback = function(v) cfg.pvpCamSmooth = v end,
+})
+TabPvP:Toggle({
+    Title = "Bo Qua Dong Minh / Team",
+    Value = cfg.pvpIgnoreTeamAllies,
+    Callback = function(v) cfg.pvpIgnoreTeamAllies = v end,
+})
+TabPvP:Toggle({
+    Title = "Bo Qua SafeZone / Bat Tu",
+    Value = cfg.pvpIgnoreSafeZone,
+    Callback = function(v) cfg.pvpIgnoreSafeZone = v end,
+})
+TabPvP:Toggle({
+    Title = "Aim Ca Quai (Test Silent / Farm Skill)",
+    Desc = "Bat len de khoa ca quai trong vong FOV neu khong co nguoi choi",
+    Value = cfg.pvpTargetMobs,
+    Callback = function(v) cfg.pvpTargetMobs = v end,
+})
+TabPvP:Toggle({
+    Title = "Sky-Evade (Tu Bay Ne Khi Mau Thap)",
+    Desc = "Tu bay vot len troi khi mau tut duoi nguong, cho hoi mau roi ha xuong",
+    Value = cfg.pvpSkyEvadeEnabled,
+    Callback = function(v)
+        cfg.pvpSkyEvadeEnabled = v
+        if not v then
+            runtime.pvpEvading = false
+            runtime.pvpEvadeReturnPos = nil
+        end
+    end,
+})
+TabPvP:Slider({
+    Title = "% HP Kich Hoat Sky-Evade",
+    Value = { Min = 10, Max = 60, Default = cfg.pvpEvadeHpPct },
+    Step = 5,
+    Callback = function(v) cfg.pvpEvadeHpPct = v end,
+})
+TabPvP:Slider({
+    Title = "% HP Quay Lai Danh Tiep",
+    Value = { Min = 40, Max = 95, Default = cfg.pvpReturnHpPct },
+    Step = 5,
+    Callback = function(v) cfg.pvpReturnHpPct = v end,
+})
+TabPvP:Toggle({
+    Title = "Spectate Muc Tieu",
+    Desc = "Xem goc nhin nguoi dang khoa trong PvP",
+    Value = cfg.pvpSpectateEnabled,
+    Callback = function(v)
+        cfg.pvpSpectateEnabled = v
+        if not v then restoreSpectateCamera() end
+    end,
+})
+TabPvP:Toggle({
+    Title = "Auto Enable PvP",
+    Desc = "Tu dong bat lai PvP neu dang bi tat",
+    Value = cfg.pvpAutoEnablePvp,
+    Callback = function(v) cfg.pvpAutoEnablePvp = v end,
+})
+
 -- ---------------- TAB: FARM & BOSS ----------------
 TabFarm:Slider({
     Title = "Do Cao Bay Tren Dau Quai",
@@ -1792,11 +2971,28 @@ TabFarm:Slider({
     Step = 1,
     Callback = function(v) cfg.farmHeight = v end,
 })
-TabFarm:Slider({
-    Title = "Toc Do Tween Farm",
-    Value = { Min = 150, Max = 600, Default = 360 },
+local farmTweenSlider, islandTweenSlider
+local syncingTweenSlider = false
+local function setUnifiedTweenSpeed(v, sourceSlider)
+    if syncingTweenSlider then return end
+    local n = tonumber(v)
+    if not n then return end
+    cfg.tweenSpeed = n
+    syncingTweenSlider = true
+    if farmTweenSlider and farmTweenSlider ~= sourceSlider and farmTweenSlider.Set then
+        pcall(function() farmTweenSlider:Set(n) end)
+    end
+    if islandTweenSlider and islandTweenSlider ~= sourceSlider and islandTweenSlider.Set then
+        pcall(function() islandTweenSlider:Set(n) end)
+    end
+    syncingTweenSlider = false
+end
+
+farmTweenSlider = TabFarm:Slider({
+    Title = "Toc Do Tween (Dung Chung Toan Hub)",
+    Value = { Min = 100, Max = 600, Default = cfg.tweenSpeed },
     Step = 10,
-    Callback = function(v) cfg.farmTweenSpeed = v end,
+    Callback = function(v) setUnifiedTweenSpeed(v, farmTweenSlider) end,
 })
 TabFarm:Toggle({
     Title = "Bring Mob (Gom Quai Khi Farm)",
@@ -1937,11 +3133,11 @@ TabIslands:Toggle({
     Callback = function(v) cfg.islandEspList["Prehistoric Island"] = v end,
 })
 
-TabIslands:Slider({
-    Title = "Island Tween Speed",
-    Value = { Min = 100, Max = 550, Default = 360 },
+islandTweenSlider = TabIslands:Slider({
+    Title = "Toc Do Tween (Dung Chung Toan Hub)",
+    Value = { Min = 100, Max = 600, Default = cfg.tweenSpeed },
     Step = 10,
-    Callback = function(v) cfg.islandTweenSpeed = v end,
+    Callback = function(v) setUnifiedTweenSpeed(v, islandTweenSlider) end,
 })
 TabIslands:Toggle({
     Title = "Tween Mirage Island",
@@ -1962,19 +3158,31 @@ TabIslands:Toggle({
 TabIslands:Toggle({
     Title = "Auto Chest Mirage (Fix do cao)",
     Value = false,
-    Callback = function(v) cfg.autoChestMirage = v end,
+    Callback = function(v)
+        cfg.autoChestMirage = v
+        if not v then
+            runtime.chestTarget = nil
+            runtime.chestTargetSince = 0
+        end
+    end,
 })
 TabIslands:Dropdown({
     Title = "Chest Style",
     Values = { "Tween", "TP" },
     Value = "Tween",
-    Callback = function(v) cfg.autoChestStyle = v end,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then cfg.autoChestStyle = s end
+    end,
 })
 TabIslands:Dropdown({
     Title = "Loai Ruong Mirage",
     Values = { "All", "Fragment", "Mirage" },
     Value = "All",
-    Callback = function(v) cfg.autoChestType = v end,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then cfg.autoChestType = s end
+    end,
 })
 
 TabIslands:Toggle({
@@ -1983,24 +3191,39 @@ TabIslands:Toggle({
     Callback = function(v) cfg.autoUpgradeRaceEnabled = v end,
 })
 
-local function startTrialGlide(targetPos, prePos)
+local function startTrialGlide(targetPos, portalPos)
+    runtime.trialGlideToken = (runtime.trialGlideToken or 0) + 1
+    local myToken = runtime.trialGlideToken
     runtime.manualTrialGlide = true
     task.spawn(function()
-        if prePos then
+        -- Neu co cong requestEntrance (hop le voi server) va gan dich hon vi tri hien tai -> dung cong truoc roi glide muot
+        if portalPos then
             local hrp = getHRP()
-            if hrp then hrp.CFrame = CFrame.new(prePos) task.wait(1.5) end
+            local commF = getCommF()
+            if hrp and commF then
+                local curDist = (hrp.Position - targetPos).Magnitude
+                local portalDist = (portalPos - targetPos).Magnitude
+                if curDist > portalDist + 1500 then
+                    pcall(function() commF:InvokeServer("requestEntrance", portalPos) end)
+                    task.wait(0.8)
+                end
+            end
         end
-        glideToPosition(targetPos, cfg.islandTweenSpeed, function() return not runtime.manualTrialGlide end)
-        runtime.manualTrialGlide = false
+        if not state.alive or runtime.trialGlideToken ~= myToken then return end
+        glideToPosition(targetPos, nil, function()
+            return not runtime.manualTrialGlide or runtime.trialGlideToken ~= myToken
+        end)
+        if runtime.trialGlideToken == myToken then
+            runtime.manualTrialGlide = false
+        end
     end)
 end
 
 TabIslands:Button({
     Title = "Bay Len Dinh Great Tree",
     Callback = function()
-        local map = workspace:FindFirstChild("Map")
-        local near = map and (map:FindFirstChild("Great Tree") or map:FindFirstChild("Ice Cream Island"))
-        startTrialGlide(Vector3.new(3035, 2281, -7328), near and nil or Vector3.new(-5027, 317, -3207))
+        -- Cong Castle on the Sea (-5075, 314, -3150) hoac glide thang neu da o gan Great Tree
+        startTrialGlide(Vector3.new(3035, 2281, -7328), Vector3.new(-5075.5, 314.5, -3150.0))
     end,
 })
 TabIslands:Button({
@@ -2018,6 +3241,7 @@ TabIslands:Button({
 TabIslands:Button({
     Title = "Dung Bay Thu Cong (Stop Glide)",
     Callback = function()
+        runtime.trialGlideToken = (runtime.trialGlideToken or 0) + 1
         runtime.manualTrialGlide = false
         ensureAntiGravity(getHRP(), false)
         setNoClip(false)
@@ -2115,6 +3339,22 @@ TabFruit:Dropdown({
         if s then cfg.flyBoatOffSeatMode = s end
     end,
 })
+TabFruit:Dropdown({
+    Title = "Chon Thuyen De Mua Lai",
+    Values = { "Guardian", "MarineGrandBrigade", "GrandBrigade", "Miracle", "The Sentinel", "Lantern", "Beast Hunter", "Sleigh" },
+    Value = cfg.selectedBoatName,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then cfg.selectedBoatName = s end
+    end,
+})
+TabFruit:Button({
+    Title = "Reset -> Mua Thuyen (Tiki) -> Bay Ve Cho Cu",
+    Desc = "Luu toa do hien tai, reset ve Tiki mua thuyen va bay nguoc ra dung Speed & Do Cao Fly Boat (bam lan nua de huy)",
+    Callback = function()
+        resummonBoatAndReturn(flyBoatToggle)
+    end,
+})
 TabFruit:Button({
     Title = "Mua Marine Grand Brigade",
     Callback = function()
@@ -2161,8 +3401,10 @@ TabHitbox:Dropdown({
     Values = { "Self", "Players", "Mobs" },
     Value = "Self",
     Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if not s then return end
         local map = { Self = "self", Players = "others", Mobs = "mob" }
-        cfg.currentHBT = map[v] or "self"
+        cfg.currentHBT = map[s] or "self"
         if hbToggleUi then pcall(function() hbToggleUi:Set(cfg.hitboxEnabled[cfg.currentHBT]) end) end
         if hbSizeUi then pcall(function() hbSizeUi:Set(cfg.hitboxSize[cfg.currentHBT]) end) end
         if hbShowUi then pcall(function() hbShowUi:Set(cfg.showHitbox[cfg.currentHBT]) end) end
@@ -2338,22 +3580,10 @@ TabUtils:Button({
 })
 
 -- ---------------- TAB: SETTINGS ----------------
-local themeList = { "Dark", "Light", "Rose", "Amber", "Emerald" }
+local themeList = { "Dark", "Darker", "Light", "Aqua", "Amethyst", "Rose" }
 pcall(function()
-    local available = WindUI:GetThemes()
-    if type(available) == "table" then
-        local collected = {}
-        for k, v in pairs(available) do
-            if type(k) == "number" and type(v) == "string" then
-                table.insert(collected, v)
-            elseif type(k) == "string" then
-                table.insert(collected, k)
-            end
-        end
-        if #collected > 0 then
-            table.sort(collected)
-            themeList = collected
-        end
+    if type(Fluent.Themes) == "table" and #Fluent.Themes > 0 then
+        themeList = Fluent.Themes
     end
 end)
 
@@ -2362,20 +3592,23 @@ TabSettings:Dropdown({
     Values = themeList,
     Value = "Dark",
     Callback = function(v)
-        pcall(function()
-            if WindUI.SetTheme then
-                WindUI:SetTheme(v)
-            elseif Window.SetTheme then
-                Window:SetTheme(v)
-            end
-        end)
+        local s = extractDropdownSingle(v)
+        if s then pcall(function() Fluent:SetTheme(s) end) end
+    end,
+})
+TabSettings:Toggle({
+    Title = "Hieu Ung Trong Suot (Transparency)",
+    Value = true,
+    Callback = function(v)
+        pcall(function() Fluent:ToggleTransparency(v) end)
     end,
 })
 TabSettings:Toggle({
     Title = "Hieu Ung Acrylic Blur",
+    Desc = "Mac dinh tat de mo hub sieu nhe",
     Value = false,
     Callback = function(v)
-        pcall(function() WindUI:ToggleAcrylic(v) end)
+        pcall(function() Fluent:ToggleAcrylic(v) end)
     end,
 })
 TabSettings:Keybind({
@@ -2383,18 +3616,10 @@ TabSettings:Keybind({
     Value = "RightControl",
     Callback = function(v)
         local kc = Enum.KeyCode[v]
-        if kc then pcall(function() Window:SetToggleKey(kc) end) end
-    end,
-})
-TabSettings:Input({
-    Title = "Custom OpenButton Icon ID",
-    Value = "",
-    Placeholder = "Nhap ID anh Roblox (vd: 84053545044369)",
-    Callback = function(v)
-        local idOnly = tostring(v):match("%d+")
-        if idOnly and Window.EditOpenButton then
+        if kc then
             pcall(function()
-                Window:EditOpenButton({ Icon = "rbxassetid://" .. idOnly })
+                Fluent.MinimizeKey = kc
+                Window.MinimizeKey = kc
             end)
         end
     end,
@@ -2438,7 +3663,7 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
 
     -- Water walk & anti water
     if cfg.waterWalkEnabled then
-        if cfg.antiWaterEnabled and hrp.Position.Y < cfg.antiWaterThreshold then
+        if cfg.antiWaterEnabled and not state.noclipActive and not runtime.manualTrialGlide and not runtime.boatReturnActive and hrp.Position.Y < cfg.antiWaterThreshold then
             hrp.AssemblyLinearVelocity = Vector3.new(hrp.AssemblyLinearVelocity.X, 0, hrp.AssemblyLinearVelocity.Z)
             hrp.CFrame = CFrame.new(hrp.Position.X, 1, hrp.Position.Z) * hrp.CFrame.Rotation
         end
@@ -2465,53 +3690,83 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
         hum.UseJumpPower = true
     end
 
-    local movedByHub = false
+    local movedByHub = (runtime.manualTrialGlide == true) or (runtime.boatReturnActive == true)
 
-    -- 1. Island Tween
-    for name, enabled in pairs(cfg.islandTweenEnabled) do
-        if enabled then
-            local obj = (name == "Mirage Island" and runtime.mirage) or (name == "Kitsune Island" and runtime.kitsune) or (name == "Prehistoric Island" and runtime.prehistoric)
-            local posPart = obj and resolvePart(obj)
-            if posPart then
-                stepMoveTowards(hrp, posPart.Position + Vector3.new(0, 220, 0), cfg.islandTweenSpeed, dt)
-                movedByHub = true
-                break
+    -- 0. PvP Sky-Evade (tu bay vot len troi khi mau tut duoi nguong, uu tien cao nhat)
+    if not movedByHub and cfg.pvpSkyEvadeEnabled and hum.Health > 0 and hum.MaxHealth > 0 then
+        local hpPct = (hum.Health / hum.MaxHealth) * 100
+        if not runtime.pvpEvading and hpPct <= cfg.pvpEvadeHpPct then
+            runtime.pvpEvading = true
+            runtime.pvpEvadeReturnPos = hrp.Position
+        elseif runtime.pvpEvading and hpPct >= math.max(cfg.pvpReturnHpPct, cfg.pvpEvadeHpPct + 10) then
+            runtime.pvpEvading = false
+            runtime.pvpEvadeReturnPos = nil
+        end
+        if runtime.pvpEvading then
+            local basePos = runtime.pvpEvadeReturnPos or hrp.Position
+            local safeY = math.max(basePos.Y + 320, 350)
+            stepMoveTowards(hrp, Vector3.new(hrp.Position.X, safeY, hrp.Position.Z), cfg.tweenSpeed, dt, false)
+            movedByHub = true
+        end
+    elseif runtime.pvpEvading then
+        runtime.pvpEvading = false
+        runtime.pvpEvadeReturnPos = nil
+    end
+
+    -- 1. Island Tween (khong spike 1500 studs/s de tranh rubberband; uu tien nhuong cho manualTrialGlide)
+    if not movedByHub then
+        for name, enabled in pairs(cfg.islandTweenEnabled) do
+            if enabled then
+                local obj = (name == "Mirage Island" and runtime.mirage) or (name == "Kitsune Island" and runtime.kitsune) or (name == "Prehistoric Island" and runtime.prehistoric)
+                local islandPos = getInstancePos(obj)
+                if islandPos then
+                    stepMoveTowards(hrp, islandPos + Vector3.new(0, 220, 0), cfg.tweenSpeed, dt, false)
+                    movedByHub = true
+                    break
+                end
             end
         end
     end
 
-    -- 2. Auto Chest Mirage (Fixed: cruise safely over island then drop directly to chest Y+3)
+    -- 2. Auto Chest Mirage (an toan ca Part lan Model, khong spike 1500, chong kẹt ruong 6s)
     if not movedByHub and cfg.autoChestMirage and runtime.mirage then
-        local miragePos = runtime.mirage:GetModelCFrame().Position
-        local horizDist = (Vector2.new(hrp.Position.X, hrp.Position.Z) - Vector2.new(miragePos.X, miragePos.Z)).Magnitude
-        if horizDist > 1500 then
-            stepMoveTowards(hrp, miragePos + Vector3.new(0, 180, 0), cfg.islandTweenSpeed, dt)
-            movedByHub = true
-        elseif runtime.chestTarget and runtime.chestTarget.Parent then
-            local chestPos = runtime.chestTarget.Position
-            if cfg.autoChestStyle == "TP" then
-                if tick() - runtime.lastLootTime >= 1.2 then
-                    hrp.CFrame = CFrame.new(chestPos + Vector3.new(0, 2, 0))
+        local miragePos = getInstancePos(runtime.mirage)
+        if miragePos then
+            local horizDist = (Vector2.new(hrp.Position.X, hrp.Position.Z) - Vector2.new(miragePos.X, miragePos.Z)).Magnitude
+            if horizDist > 1500 then
+                stepMoveTowards(hrp, miragePos + Vector3.new(0, 180, 0), cfg.tweenSpeed, dt, false)
+                movedByHub = true
+            elseif runtime.chestTarget and runtime.chestTarget.Parent then
+                local chestPos = runtime.chestTarget.Position
+                if runtime.chestTargetSince > 0 and tick() - runtime.chestTargetSince > 6 then
                     runtime.touchedChests[runtime.chestTarget.Parent] = true
                     runtime.chestTarget = nil
-                    runtime.lastLootTime = tick()
+                    runtime.chestTargetSince = 0
+                elseif cfg.autoChestStyle == "TP" then
+                    if tick() - runtime.lastLootTime >= 1.2 then
+                        hrp.CFrame = CFrame.new(chestPos + Vector3.new(0, 2, 0))
+                        runtime.touchedChests[runtime.chestTarget.Parent] = true
+                        runtime.chestTarget = nil
+                        runtime.chestTargetSince = 0
+                        runtime.lastLootTime = tick()
+                    end
+                    movedByHub = true
+                else
+                    local hDist = (Vector2.new(hrp.Position.X, hrp.Position.Z) - Vector2.new(chestPos.X, chestPos.Z)).Magnitude
+                    local dest = (hDist > 35) and Vector3.new(chestPos.X, chestPos.Y + 35, chestPos.Z) or (chestPos + Vector3.new(0, 2, 0))
+                    if stepMoveTowards(hrp, dest, cfg.tweenSpeed, dt, false) and hDist <= 35 then
+                        runtime.touchedChests[runtime.chestTarget.Parent] = true
+                        runtime.chestTarget = nil
+                        runtime.chestTargetSince = 0
+                    end
+                    movedByHub = true
                 end
-                movedByHub = true
-            else
-                local hDist = (Vector2.new(hrp.Position.X, hrp.Position.Z) - Vector2.new(chestPos.X, chestPos.Z)).Magnitude
-                local hoverY = math.max(chestPos.Y + 45, hrp.Position.Y)
-                local dest = (hDist > 40) and Vector3.new(chestPos.X, hoverY, chestPos.Z) or (chestPos + Vector3.new(0, 2, 0))
-                if stepMoveTowards(hrp, dest, cfg.islandTweenSpeed, dt) and hDist <= 40 then
-                    runtime.touchedChests[runtime.chestTarget.Parent] = true
-                    runtime.chestTarget = nil
-                end
-                movedByHub = true
             end
         end
     end
 
     -- 3. Fly Boat Pro (Server-synced off-seat hover/follow via Network Ownership + LinearVelocity, NO Anchored)
-    if cfg.flyBoatEnabled then
+    if cfg.flyBoatEnabled and not runtime.boatReturnActive then
         local boat, seat = findActiveBoat(hum, hrp)
         if boat ~= runtime.currentBoat then
             releaseBoat()
@@ -2532,12 +3787,7 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
         end
 
         if runtime.currentBoat and runtime.currentBoat.Parent and seat then
-            pcall(function()
-                if sethiddenproperty then
-                    sethiddenproperty(player, "SimulationRadius", math.huge)
-                    sethiddenproperty(player, "MaxSimulationRadius", math.huge)
-                end
-            end)
+            refreshSimRadius()
 
             if seat.Occupant == hum then
                 ensureBoatPhysics(seat, true)
@@ -2683,7 +3933,7 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
                 if tPart then
                     local isMob = farmTarget:IsA("Model") and tHum ~= nil
                     local yOff = isMob and runtime.safeHeight or 65
-                    stepMoveTowards(hrp, tPart.Position + Vector3.new(0, yOff, 0), cfg.farmTweenSpeed, dt)
+                    stepMoveTowards(hrp, tPart.Position + Vector3.new(0, yOff, 0), cfg.tweenSpeed, dt)
                     if isMob then
                         bringNearbyMobs(tPart.Position)
                     elseif runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
@@ -2699,7 +3949,7 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
         if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
             releaseAllBroughtMobs()
         end
-        if not runtime.manualTrialGlide then
+        if not runtime.manualTrialGlide and not runtime.boatReturnActive then
             ensureAntiGravity(hrp, false)
             setNoClip(false)
         end
@@ -2779,36 +4029,35 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
         end
 
         local found, minDist = nil, math.huge
-        local enemies = workspace:FindFirstChild("Enemies")
-        if enemies then
-            for _, e in ipairs(enemies:GetChildren()) do
-                local clean = e.Name:gsub("%[.-%]", ""):match("^%s*(.-)%s*$")
-                local full = (clean and runtime.masterBossList[clean]) or (e.Name:find("%[Boss%]") and e.Name)
-                if full and (not cfg.customBossEnabled or cfg.selectedBosses[full]) then
-                    local hum = e:FindFirstChildOfClass("Humanoid")
-                    local eHRP = e:FindFirstChild("HumanoidRootPart")
-                    if hum and hum.Health > 0 and eHRP then
-                        local d = (myHRP.Position - eHRP.Position).Magnitude
-                        if d < minDist then minDist = d found = e end
+        local function scanBossContainer(container)
+            if not container then return end
+            for _, e in ipairs(container:GetChildren()) do
+                if e:IsA("Model") then
+                    local clean = e.Name:gsub("%[.-%]", ""):match("^%s*(.-)%s*$")
+                    local full = (clean and runtime.masterBossList[clean]) or (e.Name:find("%[Boss%]") and e.Name)
+                    if full and (not cfg.customBossEnabled or cfg.selectedBosses[full]) then
+                        local hum = e:FindFirstChildOfClass("Humanoid")
+                        local eHRP = e:FindFirstChild("HumanoidRootPart")
+                        if hum and hum.Health > 0 and eHRP then
+                            local d = (myHRP.Position - eHRP.Position).Magnitude
+                            if d < minDist then minDist = d found = e end
+                        end
                     end
                 end
             end
         end
+        scanBossContainer(workspace:FindFirstChild("Enemies"))
+        if not found then
+            scanBossContainer(ReplicatedStorage)
+        end
+
         if found then
             runtime.autoBossTarget = found
             runtime.lastBossDeadTime = 0
         else
-            local spawnFound, minSDist = nil, math.huge
-            if spawns then
-                for _, s in ipairs(spawns:GetChildren()) do
-                    if s.Name:find("%[Boss%]") and (not cfg.customBossEnabled or cfg.selectedBosses[s.Name]) then
-                        local d = (myHRP.Position - s.Position).Magnitude
-                        if d < minSDist then minSDist = d spawnFound = s end
-                    end
-                end
-            end
-            runtime.autoBossTarget = spawnFound
-            if not spawnFound and cfg.autoBossHopEnabled then
+            -- Het boss song -> tha tu do (khong treo bay tren EnemySpawns) va cho Auto Hop chay dung
+            runtime.autoBossTarget = nil
+            if cfg.autoBossHopEnabled then
                 if runtime.lastBossDeadTime == 0 then runtime.lastBossDeadTime = tick() end
                 if tick() - runtime.lastBossDeadTime > 5 then
                     runtime.lastBossDeadTime = 0
@@ -2818,6 +4067,7 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
         end
     else
         runtime.autoBossTarget = nil
+        runtime.lastBossDeadTime = 0
     end
 
     -- Auto Bones
@@ -2842,14 +4092,17 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
         end
         if not found then
             local spawns = workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("EnemySpawns")
+            local spawnFound, minSDist = nil, math.huge
             if spawns then
                 for _, s in ipairs(spawns:GetChildren()) do
                     if isBoneMob(s.Name) then
                         local d = (myHRP.Position - s.Position).Magnitude
-                        if d < minDist then minDist = d found = s end
+                        if d < minSDist then minSDist = d spawnFound = s end
                     end
                 end
             end
+            -- Chi bay toi bai neu dang o xa (> 300 studs); da o bai roi ma het quai -> tha tu do cho hoi sinh
+            found = (spawnFound and minSDist > 300) and spawnFound or nil
         end
         runtime.autoBoneTarget = found
     else
@@ -2863,17 +4116,26 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
         local map = workspace:FindFirstChild("Map")
         local mirror = map and map:FindFirstChild("MirrorDimension")
         local function findExact(name)
-            if not enemies then return nil end
-            for _, e in ipairs(enemies:GetChildren()) do
-                if e.Name:find(name) then
-                    local hum = e:FindFirstChildOfClass("Humanoid")
-                    if hum and hum.Health > 0 and e:FindFirstChild("HumanoidRootPart") then return e end
+            for _, cont in ipairs({ enemies, ReplicatedStorage }) do
+                if cont then
+                    for _, e in ipairs(cont:GetChildren()) do
+                        if e:IsA("Model") and e.Name:find(name) then
+                            local hum = e:FindFirstChildOfClass("Humanoid")
+                            if hum and hum.Health > 0 and e:FindFirstChild("HumanoidRootPart") then return e end
+                        end
+                    end
                 end
             end
             return nil
         end
         if mirror then
-            found = findExact("Cake Prince") or findExact("Dough King") or resolvePart(mirror)
+            found = findExact("Cake Prince") or findExact("Dough King")
+            if not found then
+                local mPart = resolvePart(mirror)
+                if mPart and (myHRP.Position - mPart.Position).Magnitude > 250 then
+                    found = mPart
+                end
+            end
         else
             local minDist = math.huge
             local function isCakeMob(n)
@@ -2894,14 +4156,16 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
             end
             if not found then
                 local spawns = workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("EnemySpawns")
+                local spawnFound, minSDist = nil, math.huge
                 if spawns then
                     for _, s in ipairs(spawns:GetChildren()) do
                         if isCakeMob(s.Name) then
                             local d = (myHRP.Position - s.Position).Magnitude
-                            if d < minDist then minDist = d found = s end
+                            if d < minSDist then minSDist = d spawnFound = s end
                         end
                     end
                 end
+                found = (spawnFound and minSDist > 300) and spawnFound or nil
             end
         end
         runtime.autoKatakuriTarget = found
@@ -3073,14 +4337,34 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
         end
     end
 
-    -- Auto Skill trigger
+    -- Auto Skill trigger (fake input qua Global.casFunc -> vua chat vua dung chieu + Silent Quai rieng)
     if cfg.autoSkillEnabled and (tick() - runtime.lastSkillCast >= cfg.autoSkillDelay) then
-        local nearby = getAuraTargets(95, cfg.auraTargetMobs, cfg.auraTargetPlayers)
+        local nearby = getAuraTargets(120, cfg.auraTargetMobs, cfg.auraTargetPlayers)
         if #nearby > 0 then
+            local tgt = nearby[1]
+            local tPart = tgt and tgt.part
+            if tPart and tPart.Parent then
+                ensureSilentAimHook()
+                local vel = tPart.AssemblyLinearVelocity
+                _G.J4F_SKILL_FARM_SILENT.active = true
+                _G.J4F_SKILL_FARM_SILENT.pos = tPart.Position + Vector3.new(vel.X, math.clamp(vel.Y, -40, 40), vel.Z) * 0.08
+                _G.J4F_SKILL_FARM_SILENT.part = tPart
+
+                runtime.skillSilentToken = (runtime.skillSilentToken or 0) + 1
+                local myTok = runtime.skillSilentToken
+                task.delay(0.25, function()
+                    if runtime.skillSilentToken == myTok and _G.J4F_SKILL_FARM_SILENT then
+                        _G.J4F_SKILL_FARM_SILENT.active = false
+                        _G.J4F_SKILL_FARM_SILENT.pos = nil
+                        _G.J4F_SKILL_FARM_SILENT.part = nil
+                    end
+                end)
+            end
+
             runtime.lastSkillCast = tick()
             for keyName, keyEnum in pairs(keyNameMap) do
                 if cfg.autoSkillKeys[keyName] then
-                    pressKeyHold(keyEnum, 0.05)
+                    castSkillNative(keyEnum, 0.06)
                 end
             end
         end
@@ -3112,7 +4396,6 @@ spawnLoop(0.5, function()
     end
 
     updateBoatSpeeds()
-    updateFruitESP()
 
     local needIslands = cfg.autoChestMirage or cfg.islandTweenEnabled["Mirage Island"] or cfg.islandEspList["Mirage Island"]
     local needKitsune = cfg.islandTweenEnabled["Kitsune Island"] or cfg.islandEspList["Kitsune Island"]
@@ -3122,30 +4405,48 @@ spawnLoop(0.5, function()
     if needPre then runtime.prehistoric = findIsland("Prehistoric Island") end
     updateIslandESP()
 
-    if cfg.autoChestMirage and runtime.mirage then
+    if cfg.autoChestMirage and runtime.mirage and hrp then
         local chestFolder = workspace:FindFirstChild("ChestModels")
         if chestFolder then
-            runtime.chestTarget = nil
+            local bestChest, bestDist = nil, math.huge
             for _, chest in ipairs(chestFolder:GetChildren()) do
                 if not runtime.touchedChests[chest] then
                     local n = chest.Name:lower()
                     if cfg.autoChestType == "All" or (cfg.autoChestType == "Fragment" and n:find("fragment")) or (cfg.autoChestType == "Mirage" and n:find("mirage")) then
                         local p = resolvePart(chest)
-                        if p then runtime.chestTarget = p break end
+                        if p then
+                            local d = (hrp.Position - p.Position).Magnitude
+                            if d < bestDist then
+                                bestDist = d
+                                bestChest = p
+                            end
+                        end
                     end
                 end
+            end
+            if bestChest ~= runtime.chestTarget then
+                runtime.chestTarget = bestChest
+                runtime.chestTargetSince = bestChest and tick() or 0
             end
             if #chestFolder:GetChildren() == 0 then
                 table.clear(runtime.touchedChests)
             end
         end
+    else
+        runtime.chestTarget = nil
+        runtime.chestTargetSince = 0
     end
 end)
 
--- Slow 1s Loop (Katakuri Spawner, Race V3/V4, Bones Trade, Fruit Store/Random)
+-- Slow 1s Loop (Katakuri Spawner, Race V3/V4, Bones Trade, Fruit Store/Random, Fruit ESP, UI Unload)
 local last2s, last10s = 0, 0
 spawnLoop(1.0, function()
+    if Fluent and Fluent.Unloaded and state.alive then
+        if _G.J4F_BF_CLEANUP then pcall(_G.J4F_BF_CLEANUP) end
+        return
+    end
     local now = tick()
+    updateFruitESP()
     if cfg.autoSpawnKatakuri then
         local commF = getCommF()
         if commF then
@@ -3177,10 +4478,113 @@ spawnLoop(1.0, function()
         local commF = getCommF()
         if commF then pcall(function() commF:InvokeServer("Cousin", "Buy", "DLCBoxData") end) end
     end
+    if cfg.pvpAutoEnablePvp and now - runtime.pvpLastEnableTry >= 3 then
+        local main = player:FindFirstChild("PlayerGui") and player.PlayerGui:FindFirstChild("Main")
+        local bottom = main and main:FindFirstChild("BottomHUDList")
+        local pvpDis = (bottom and bottom:FindFirstChild("PvpDisabled")) or (main and main:FindFirstChild("PvpDisabled"))
+        if pvpDis and pvpDis:IsA("GuiObject") and pvpDis.Visible then
+            runtime.pvpLastEnableTry = now
+            local commF = getCommF()
+            if commF then pcall(function() commF:InvokeServer("EnablePvp") end) end
+        end
+    end
     if now % 1200 < 1.2 then
         table.clear(runtime.hoppedServers)
     end
 end)
+
+-- PvP RenderStepped Loop (FOV Circle + Silent Aim State + Camera Lock + Spectate)
+trackConn(RunService.RenderStepped:Connect(function()
+    if not state.alive then return end
+    local needTarget = cfg.pvpAimEnabled or cfg.pvpSpectateEnabled
+    local tPlayer, tHRP, tHum = nil, nil, nil
+    if needTarget then
+        local now = tick()
+        local cachedValid = runtime.pvpCachedHRP and runtime.pvpCachedHRP.Parent
+            and runtime.pvpCachedHum and runtime.pvpCachedHum.Parent and runtime.pvpCachedHum.Health > 0
+        if not cachedValid or now - runtime.pvpLastTargetScan >= 0.08 then
+            runtime.pvpCachedTarget, runtime.pvpCachedHRP, runtime.pvpCachedHum = findPvpTarget()
+            runtime.pvpLastTargetScan = now
+        end
+        tPlayer, tHRP, tHum = runtime.pvpCachedTarget, runtime.pvpCachedHRP, runtime.pvpCachedHum
+    else
+        runtime.pvpCachedTarget = nil
+        runtime.pvpCachedHRP = nil
+        runtime.pvpCachedHum = nil
+        runtime.pvpLastTargetScan = 0
+    end
+    runtime.pvpLockedPlayer = tPlayer
+
+    -- Update FOV circle
+    local fov = runtime.pvpFovCircle
+    if cfg.pvpAimEnabled and cfg.pvpShowFov and cfg.pvpTargetName == "Auto (Gan Chuot)" then
+        fov = ensureFovCircle()
+        if fov then
+            local cam = workspace.CurrentCamera
+            local center = (cfg.pvpFovCenter and cam) and Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5) or UserInputService:GetMouseLocation()
+            fov.Position = center
+            fov.Radius = cfg.pvpFovRadius or 220
+            fov.Color = tPlayer and Color3.fromRGB(248, 113, 113) or Color3.fromRGB(96, 165, 250)
+            fov.Visible = true
+        end
+    elseif fov then
+        fov.Visible = false
+    end
+
+    -- Silent Aim vs Camera Lock
+    if cfg.pvpAimEnabled and tPlayer and tHRP then
+        local predPos = getPredictedAimPos(tHRP)
+        if cfg.pvpAimMode == "Silent Aim" then
+            ensureSilentAimHook()
+            _G.J4F_SILENT_STATE.active = true
+            _G.J4F_SILENT_STATE.pos = predPos
+            _G.J4F_SILENT_STATE.part = tHRP
+        else
+            _G.J4F_SILENT_STATE.active = false
+            _G.J4F_SILENT_STATE.pos = nil
+            _G.J4F_SILENT_STATE.part = nil
+            local cam = workspace.CurrentCamera
+            if cam and not cfg.pvpSpectateEnabled then
+                local goalCF = CFrame.lookAt(cam.CFrame.Position, predPos)
+                cam.CFrame = cam.CFrame:Lerp(goalCF, math.clamp(cfg.pvpCamSmooth or 0.35, 0.05, 1))
+            end
+        end
+    else
+        _G.J4F_SILENT_STATE.active = false
+        _G.J4F_SILENT_STATE.pos = nil
+        _G.J4F_SILENT_STATE.part = nil
+    end
+
+    -- Spectate
+    if cfg.pvpSpectateEnabled and tHum and tHum.Parent then
+        local cam = workspace.CurrentCamera
+        if cam and cam.CameraSubject ~= tHum then
+            pcall(function() cam.CameraSubject = tHum end)
+        end
+    elseif not cfg.pvpSpectateEnabled then
+        local cam = workspace.CurrentCamera
+        local myHum = getHum()
+        if cam and myHum and cam.CameraSubject ~= myHum and cam.CameraSubject and cam.CameraSubject:IsA("Humanoid") then
+            pcall(function() cam.CameraSubject = myHum end)
+        end
+    end
+
+    -- Cap nhat trang thai muc tieu tren UI (chi ghi khi thay doi chuoi)
+    local statusStr
+    if tPlayer and tHRP and tHum then
+        local myHRP = getHRP()
+        local dist = myHRP and math.floor((myHRP.Position - tHRP.Position).Magnitude) or 0
+        statusStr = string.format("[%s] %s | HP: %d/%d | %dm", cfg.pvpAimMode, tPlayer.Name, math.floor(tHum.Health), math.floor(tHum.MaxHealth), dist)
+    elseif runtime.pvpEvading then
+        statusStr = "Dang Sky-Evade ne don cho hoi mau..."
+    else
+        statusStr = "Chua khoa muc tieu nao."
+    end
+    if statusStr ~= runtime.pvpStatusText then
+        runtime.pvpStatusText = statusStr
+        pcall(function() pvpStatusPara:SetDesc(statusStr) end)
+    end
+end))
 
 trackConn(player.Idled:Connect(function()
     if cfg.antiAfkEnabled and workspace.CurrentCamera then
@@ -3198,12 +4602,40 @@ end))
 _G.J4F_BF_CLEANUP = function()
     state.alive = false
     runtime.manualTrialGlide = false
+    runtime.boatReturnActive = false
+    runtime.pvpEvading = false
+    runtime.pvpCachedTarget = nil
+    runtime.pvpCachedHRP = nil
+    runtime.pvpCachedHum = nil
+    runtime.pvpLastTargetScan = 0
+    if _G.J4F_SILENT_STATE then
+        _G.J4F_SILENT_STATE.active = false
+        _G.J4F_SILENT_STATE.pos = nil
+        _G.J4F_SILENT_STATE.part = nil
+    end
+    if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
+    if _G.J4F_GUN_FARM_SILENT then
+        _G.J4F_GUN_FARM_SILENT.active = false
+        _G.J4F_GUN_FARM_SILENT.pos = nil
+    end
+    if _G.J4F_SKILL_FARM_SILENT then
+        _G.J4F_SKILL_FARM_SILENT.active = false
+        _G.J4F_SKILL_FARM_SILENT.pos = nil
+        _G.J4F_SKILL_FARM_SILENT.part = nil
+    end
+    if runtime.pvpFovCircle then
+        pcall(function() runtime.pvpFovCircle:Remove() end)
+        runtime.pvpFovCircle = nil
+    end
+    restoreSpectateCamera()
+    clearCharConns()
     for _, conn in ipairs(state.connections) do
         pcall(function() conn:Disconnect() end)
     end
     table.clear(state.connections)
     runtime.auraConnection = nil
     runtime.fruitConnection = nil
+    runtime.gunShootConnection = nil
     ensureAntiGravity(getHRP(), false)
     setNoClip(false)
     releaseAllBroughtMobs()
@@ -3225,20 +4657,14 @@ _G.J4F_BF_CLEANUP = function()
             c:SetAttribute("SkyjumpBoost", nil)
         end)
     end
-    if _G.J4F_WINDOW then
-        pcall(function() _G.J4F_WINDOW:Destroy() end)
-        _G.J4F_WINDOW = nil
+    if toggleBtnGui then
+        pcall(function() toggleBtnGui:Destroy() end)
+        toggleBtnGui = nil
     end
-end
-
-if Window.OnDestroy then
-    pcall(function()
-        Window:OnDestroy(function()
-            if state.alive and _G.J4F_BF_CLEANUP then
-                pcall(_G.J4F_BF_CLEANUP)
-            end
-        end)
-    end)
+    if Fluent and not Fluent.Unloaded then
+        pcall(function() Fluent:Destroy() end)
+    end
+    _G.J4F_WINDOW = nil
 end
 
 if STATE and STATE.onCleanup then
@@ -3252,4 +4678,4 @@ end
 _G.J4F_DIAG = { cfg = cfg, runtime = runtime, state = state }
 pcall(function() Window:SelectTab(1) end)
 syncCombatConnections()
-notify("J4F Blox Fruits", "Da tai WindUI Hub! Aura Fruit & Tween da duoc nang cap.", "sparkles", 4)
+notify("J4F Blox Fruits", "Da tai Fluent Hub sieu nhe! Moi tinh nang da san sang.", nil, 4)
