@@ -6,6 +6,10 @@ if _G.J4F_BF_CLEANUP then
     pcall(_G.J4F_BF_CLEANUP)
     _G.J4F_BF_CLEANUP = nil
 end
+if _G.J4F_BF_CLEANUP_V2 then
+    pcall(_G.J4F_BF_CLEANUP_V2)
+    _G.J4F_BF_CLEANUP_V2 = nil
+end
 if _G.J4F_WINDOW then
     pcall(function() _G.J4F_WINDOW:Destroy() end)
     _G.J4F_WINDOW = nil
@@ -18,6 +22,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
 local Lighting = game:GetService("Lighting")
+local Stats = game:GetService("Stats")
 local VirtualUser = game:GetService("VirtualUser")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 
@@ -41,7 +46,15 @@ local state = {
     noclipActive = false,
     noclipTouched = setmetatable({}, { __mode = "k" }),
     lastFoamState = nil,
+    fpsBoost = {
+        active = false,
+        origGlobalShadows = nil,
+        origEffects = setmetatable({}, { __mode = "k" }),
+        descConn = nil,
+    },
 }
+
+local cleanupSelf
 
 local function trackConn(conn)
     if conn then table.insert(state.connections, conn) end
@@ -127,11 +140,15 @@ end
 -- ANTI-RUBBERBAND TWEEN / NOCLIP / FLY HELPERS
 --============================================================
 local function setNoClip(enabled)
-    state.noclipActive = (enabled == true)
+    local nextActive = (enabled == true)
+    if not nextActive and not state.noclipActive and next(state.noclipTouched) == nil then
+        return
+    end
+    state.noclipActive = nextActive
     local c = getChar()
     if not c then return end
     if #charParts == 0 then refreshCharParts(c) end
-    if enabled then
+    if nextActive then
         for _, p in ipairs(charParts) do
             if p and p.Parent then
                 if state.noclipTouched[p] == nil then
@@ -163,8 +180,8 @@ trackConn(RunService.Stepped:Connect(function()
 end))
 
 local function ensureAntiGravity(hrp, enabled)
-    if not hrp or not hrp.Parent then return end
     if enabled then
+        if not hrp or not hrp.Parent then return end
         if not state.tweenAttachment or state.tweenAttachment.Parent ~= hrp then
             if state.tweenAttachment then pcall(function() state.tweenAttachment:Destroy() end) end
             state.tweenAttachment = Instance.new("Attachment")
@@ -183,6 +200,7 @@ local function ensureAntiGravity(hrp, enabled)
             state.tweenVelocity = lv
         end
     else
+        local hadAntiGrav = (state.tweenVelocity ~= nil) or (state.tweenAttachment ~= nil)
         if state.tweenVelocity then
             pcall(function() state.tweenVelocity:Destroy() end)
             state.tweenVelocity = nil
@@ -191,10 +209,12 @@ local function ensureAntiGravity(hrp, enabled)
             pcall(function() state.tweenAttachment:Destroy() end)
             state.tweenAttachment = nil
         end
-        pcall(function()
-            hrp.AssemblyLinearVelocity = Vector3.zero
-            hrp.AssemblyAngularVelocity = Vector3.zero
-        end)
+        if hadAntiGrav and hrp and hrp.Parent then
+            pcall(function()
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
+            end)
+        end
     end
 end
 
@@ -419,6 +439,18 @@ cfg = {
     espEnabled = false,
     espShowText = true,
     espShowBar = true,
+    hopRegion = "All Regions",
+    hopSortMode = "Lowest Player (It Nguoi Nhat)",
+    hopAutoReexec = true,
+
+    -- UI & Config & Visual Performance
+    uiTheme = "Dark",
+    uiTransparency = true,
+    uiAcrylic = false,
+    uiMinimizeKey = "RightControl",
+    autoLoadConfig = true,
+    autoLoadFarmToggles = false,
+    fpsBoostEnabled = false,
 }
 
 local runtime = {
@@ -468,6 +500,13 @@ local runtime = {
     lastBossDeadTime = 0,
     hoppedServers = {},
     lastHopTime = 0,
+    hopInProgress = false,
+    hopQueue = {},
+    hopQueueIndex = 0,
+    hopReexecQueued = false,
+    hopScannedServers = {},
+    hopLastScanTime = 0,
+    hopScanning = false,
     manualTrialGlide = false,
     trialGlideToken = 0,
     safeHeight = 15,
@@ -491,6 +530,11 @@ local runtime = {
     pvpEvadeReturnPos = nil,
     pvpLastEnableTry = 0,
     pvpStatusText = "",
+    pvpIdleCleaned = false,
+    lastBoatStatusDesc = "",
+    fruitStoreFailAt = {},
+    lastServerStatusText = "",
+    lastFarmStatusText = "",
 }
 
 local boneMobs = { "Reborn Skeleton", "Demonic Soul", "Posessed Mummy", "Living Zombie" }
@@ -501,6 +545,212 @@ for _, k in ipairs({ "self", "others", "mob" }) do
         cfg.selectedBodyParts[k][p] = false
     end
 end
+
+--============================================================
+-- CONFIG MANAGER (SAVE / AUTO-LOAD: j4f_bf_config.json)
+--============================================================
+local cfgMgr = {}
+cfgMgr.FILE = "j4f_bf_config.json"
+
+function cfgMgr.deepCopy(v)
+    if type(v) ~= "table" then return v end
+    local out = {}
+    for k, val in pairs(v) do
+        out[k] = cfgMgr.deepCopy(val)
+    end
+    return out
+end
+
+function cfgMgr.resolveKeyCode(name, fallback)
+    if type(name) == "string" and name ~= "" then
+        local ok, kc = pcall(function() return Enum.KeyCode[name] end)
+        if ok and kc then return kc end
+    end
+    return fallback or Enum.KeyCode.RightControl
+end
+
+function cfgMgr.boolMapToArray(map, orderedKeys)
+    local out = {}
+    if type(map) ~= "table" then return out end
+    if orderedKeys then
+        for _, k in ipairs(orderedKeys) do
+            if map[k] == true then table.insert(out, k) end
+        end
+    else
+        for k, v in pairs(map) do
+            if v == true then table.insert(out, tostring(k)) end
+        end
+        table.sort(out)
+    end
+    return out
+end
+
+function cfgMgr.boolMapActiveCopy(map)
+    local out = {}
+    if type(map) ~= "table" then return out end
+    for k, v in pairs(map) do
+        if v == true then out[k] = true end
+    end
+    return out
+end
+
+cfgMgr.defaults = cfgMgr.deepCopy(cfg)
+
+cfgMgr.PREF_KEYS = {
+    -- Meta & UI
+    "autoLoadConfig", "autoLoadFarmToggles",
+    "uiTheme", "uiTransparency", "uiAcrylic", "uiMinimizeKey", "fpsBoostEnabled",
+    -- Combat prefs
+    "autoEquipEnabled", "autoEquipType",
+    "auraTargetMobs", "auraTargetPlayers", "auraRadius", "auraDelay", "auraMode",
+    "autoEquipFruit", "auraFruitRadius", "auraFruitDelay", "fruitAimMode", "fruitSelectedSkill", "fruitSweep360",
+    "autoEquipGun", "autoShootGunRange",
+    "fastMeleeMultiplier", "fastFruitMultiplier",
+    "autoSkillKeys", "autoSkillDelay",
+    "autoBusoEnabled", "autoObservationEnabled", "autoRaceV3Enabled", "autoActiveV4Enabled",
+    -- Farm & Island prefs
+    "farmHeight", "tweenSpeed", "bringMobEnabled", "bringMobRadius",
+    "autoSpawnKatakuri", "autoTradeBonesEnabled", "autoBossHopEnabled", "customBossEnabled", "selectedBosses",
+    "islandEspList", "autoChestStyle", "autoChestType", "autoUpgradeRaceEnabled",
+    -- Fruit & Sea prefs
+    "autoStoreFruitEnabled", "autoRandomFruitEnabled", "fruitEspEnabled",
+    "boatSpeed", "flyBoatSpeed", "flyBoatHeight", "flyBoatStyle", "flyBoatOffSeatMode", "selectedBoatName",
+    -- Hitbox prefs
+    "hitboxSize", "showHitbox", "selectedBodyParts", "mobPath",
+    -- PvP prefs
+    "pvpAimMode", "pvpFovRadius", "pvpShowFov", "pvpFovCenter", "pvpPrediction", "pvpCamSmooth",
+    "pvpIgnoreTeamAllies", "pvpIgnoreSafeZone", "pvpTargetMobs", "pvpEvadeHpPct", "pvpReturnHpPct", "pvpAutoEnablePvp",
+    -- Player, Utils & Hopper prefs
+    "tpSpeed", "waterWalkEnabled", "antiWaterEnabled", "antiWaterThreshold",
+    "jumpHeightValue", "dashLengthValue", "antiAfkEnabled",
+    "espEnabled", "espShowText", "espShowBar",
+    "hopRegion", "hopSortMode", "hopAutoReexec",
+}
+
+cfgMgr.FARM_TOGGLE_KEYS = {
+    "auraEnabled", "auraFruitEnabled", "autoShootGunEnabled", "fastM1Enabled", "autoSkillEnabled",
+    "autoKatakuriEnabled", "autoFarmBonesEnabled", "autoBossEnabled", "autoRaidEnabled", "autoDungeonEnabled",
+    "islandTweenEnabled", "autoChestMirage",
+    "flyBoatEnabled", "hitboxEnabled", "pvpAimEnabled", "pvpSkyEvadeEnabled", "pvpSpectateEnabled",
+    "tpEnabled", "infinityJumpEnabled", "jumpHeightEnabled",
+}
+
+local function applyConfigKey(key, rawVal)
+    local defVal = cfgMgr.defaults[key]
+    if defVal == nil or rawVal == nil then return end
+    if key == "selectedBosses" then
+        if type(rawVal) == "table" then
+            table.clear(cfg.selectedBosses)
+            for k, v in pairs(rawVal) do
+                if type(k) == "string" and v == true then
+                    cfg.selectedBosses[k] = true
+                end
+            end
+        end
+    elseif key == "selectedBodyParts" then
+        if type(rawVal) == "table" then
+            for grp, grpDef in pairs(defVal) do
+                if type(rawVal[grp]) == "table" and type(cfg.selectedBodyParts[grp]) == "table" then
+                    for partName in pairs(grpDef) do
+                        if type(rawVal[grp][partName]) == "boolean" then
+                            cfg.selectedBodyParts[grp][partName] = rawVal[grp][partName]
+                        end
+                    end
+                end
+            end
+        end
+    elseif type(defVal) == "table" then
+        if type(rawVal) == "table" and type(cfg[key]) == "table" then
+            for subKey, subDef in pairs(defVal) do
+                if type(rawVal[subKey]) == type(subDef) then
+                    cfg[key][subKey] = rawVal[subKey]
+                end
+            end
+        end
+    elseif type(rawVal) == type(defVal) then
+        cfg[key] = rawVal
+    end
+end
+
+function cfgMgr.save()
+    if type(writefile) ~= "function" then return false, "Executor khong ho tro writefile" end
+    local payload = {}
+    for _, key in ipairs(cfgMgr.PREF_KEYS) do
+        payload[key] = cfgMgr.deepCopy(cfg[key])
+    end
+    for _, key in ipairs(cfgMgr.FARM_TOGGLE_KEYS) do
+        payload[key] = cfgMgr.deepCopy(cfg[key])
+    end
+    local okE, encoded = pcall(function() return HttpService:JSONEncode(payload) end)
+    if not okE or type(encoded) ~= "string" then
+        return false, "Loi encode JSON"
+    end
+    local okW, errW = pcall(writefile, cfgMgr.FILE, encoded)
+    if not okW then
+        return false, tostring(errW)
+    end
+    return true
+end
+
+function cfgMgr.load(forceLoad)
+    if type(isfile) ~= "function" or type(readfile) ~= "function" then
+        return false, "Executor khong ho tro doc file"
+    end
+    local okEx, exists = pcall(isfile, cfgMgr.FILE)
+    if not okEx or not exists then
+        return false, "Chua co file config"
+    end
+    local okR, raw = pcall(readfile, cfgMgr.FILE)
+    if not okR or type(raw) ~= "string" or raw == "" then
+        return false, "File config rong"
+    end
+    local okJ, data = pcall(function() return HttpService:JSONDecode(raw) end)
+    if not okJ or type(data) ~= "table" then
+        return false, "File config khong hop le"
+    end
+
+    if type(data.autoLoadConfig) == "boolean" then
+        cfg.autoLoadConfig = data.autoLoadConfig
+    end
+    if type(data.autoLoadFarmToggles) == "boolean" then
+        cfg.autoLoadFarmToggles = data.autoLoadFarmToggles
+    end
+    if not forceLoad and not cfg.autoLoadConfig then
+        return false, "Auto-load dang tat"
+    end
+
+    -- Backward-compat fallback if hopMode key exists
+    if data.hopSortMode == nil and type(data.hopMode) == "string" then
+        data.hopSortMode = data.hopMode
+    end
+
+    for _, key in ipairs(cfgMgr.PREF_KEYS) do
+        applyConfigKey(key, data[key])
+    end
+
+    if cfg.autoLoadFarmToggles then
+        for _, key in ipairs(cfgMgr.FARM_TOGGLE_KEYS) do
+            applyConfigKey(key, data[key])
+        end
+    end
+    return true
+end
+
+function cfgMgr.reset()
+    for key, defVal in pairs(cfgMgr.defaults) do
+        if type(defVal) == "table" and type(cfg[key]) == "table" then
+            table.clear(cfg[key])
+            for sk, sv in pairs(defVal) do
+                cfg[key][sk] = cfgMgr.deepCopy(sv)
+            end
+        else
+            cfg[key] = cfgMgr.deepCopy(defVal)
+        end
+    end
+end
+
+-- Auto-load config truoc khi tao Window & UI controls
+cfgMgr.load(false)
 
 --============================================================
 -- LOAD FLUENT (LIGHTWEIGHT, FAST STARTUP, NO BLUR FREEZE)
@@ -529,11 +779,14 @@ local Window = Fluent:CreateWindow({
     SubTitle = "Fluent Edition",
     TabWidth = isMobile and 130 or 155,
     Size = isMobile and UDim2.fromOffset(480, 340) or UDim2.fromOffset(580, 440),
-    Acrylic = false,
-    Theme = "Dark",
-    MinimizeKey = Enum.KeyCode.RightControl,
+    Acrylic = cfg.uiAcrylic == true,
+    Theme = cfg.uiTheme or "Dark",
+    MinimizeKey = cfgMgr.resolveKeyCode(cfg.uiMinimizeKey, Enum.KeyCode.RightControl),
 })
 _G.J4F_WINDOW = Window
+if cfg.uiTransparency == false then
+    pcall(function() Fluent:ToggleTransparency(false) end)
+end
 
 -- Nut mo/an nhanh nhe (ho tro ca Mobile & PC)
 local toggleBtnGui
@@ -589,6 +842,22 @@ local function notify(title, content, _icon, duration)
 end
 
 -- Adapter nhe cho Fluent + tu dong yield moi 12 control de execute khong bao gio dung game
+local uiRefs = {
+    syncFns = {},
+    syncing = false,
+    islandTweenToggles = {},
+}
+function uiRefs.regSync(fn)
+    table.insert(uiRefs.syncFns, fn)
+end
+function uiRefs.syncAll()
+    uiRefs.syncing = true
+    for _, fn in ipairs(uiRefs.syncFns) do
+        pcall(fn)
+    end
+    uiRefs.syncing = false
+end
+
 local uiElemCounter = 0
 local function nextUiId(prefix)
     uiElemCounter += 1
@@ -631,7 +900,7 @@ local function wrapFluentTab(ftab)
         local ready = false
         if opts.Callback then
             elem:OnChanged(function()
-                if ready then opts.Callback(elem.Value) end
+                if ready and not uiRefs.syncing then opts.Callback(elem.Value) end
             end)
         end
         ready = true
@@ -655,7 +924,7 @@ local function wrapFluentTab(ftab)
         local ready = false
         if opts.Callback then
             elem:OnChanged(function(val)
-                if ready then opts.Callback(val) end
+                if ready and not uiRefs.syncing then opts.Callback(val) end
             end)
         end
         ready = true
@@ -686,7 +955,7 @@ local function wrapFluentTab(ftab)
         local ready = false
         if opts.Callback then
             elem:OnChanged(function(val)
-                if ready then opts.Callback(val) end
+                if ready and not uiRefs.syncing then opts.Callback(val) end
             end)
         end
         ready = true
@@ -709,7 +978,7 @@ local function wrapFluentTab(ftab)
         local ready = false
         if opts.Callback then
             elem:OnChanged(function()
-                if ready then opts.Callback(elem.Value) end
+                if ready and not uiRefs.syncing then opts.Callback(elem.Value) end
             end)
         end
         ready = true
@@ -725,7 +994,7 @@ local function wrapFluentTab(ftab)
             Mode = "Toggle",
             Default = tostring(opts.Value or "RightControl"),
             ChangedCallback = function(newKey)
-                if opts.Callback then
+                if opts.Callback and not uiRefs.syncing then
                     local keyName = (typeof(newKey) == "EnumItem") and newKey.Name or tostring(newKey)
                     opts.Callback(keyName)
                 end
@@ -768,7 +1037,7 @@ end
 
 local function refreshSimRadius()
     if not sethiddenproperty then return end
-    local now = tick()
+    local now = os.clock()
     if now - runtime.lastSimRadiusSet < 0.3 then return end
     runtime.lastSimRadiusSet = now
     pcall(function()
@@ -880,9 +1149,10 @@ local function findFruitTool(equipIfNeeded)
     return nil, nil
 end
 
+local BODY_PARTS = { "RightUpperArm", "RightFoot", "RightHand", "LeftUpperArm", "HumanoidRootPart", "Torso", "UpperTorso" }
+
 local function getBodyPart(model)
-    local parts = { "RightUpperArm", "RightFoot", "RightHand", "LeftUpperArm", "HumanoidRootPart", "Torso", "UpperTorso" }
-    for _, name in ipairs(parts) do
+    for _, name in ipairs(BODY_PARTS) do
         local p = model:FindFirstChild(name)
         if p and p:IsA("BasePart") then return p end
     end
@@ -1019,7 +1289,7 @@ end
 
 local function performMeleeAura()
     if not cfg.auraEnabled then return end
-    local now = tick()
+    local now = os.clock()
     if now - runtime.lastHitTime < cfg.auraDelay then return end
     runtime.lastHitTime = now
 
@@ -1041,7 +1311,7 @@ end
 
 local function performFruitAura()
     if not cfg.auraFruitEnabled then return end
-    local now = tick()
+    local now = os.clock()
     if now - runtime.lastFruitAttack < math.max(cfg.auraFruitDelay, 0.035) then return end
 
     local ok, err = pcall(function()
@@ -1186,7 +1456,7 @@ end
 
 local function performAutoShootGun()
     if not cfg.autoShootGunEnabled then return end
-    local now = tick()
+    local now = os.clock()
     if now - runtime.lastGunShootAttempt < 0.12 then return end
     runtime.lastGunShootAttempt = now
 
@@ -1289,43 +1559,50 @@ end
 local function applyFastM1()
     local c = getChar()
     if not c then return end
+    local atkVal, fruitCdVal
     if cfg.fastM1Enabled then
         -- Verified in ReplicatedStorage.Modules.FruitM1Speed:
         -- math.clamp(1 - (FruitTAPCooldown or 0), 0.05, 1)
         local fruitCdAttr = math.clamp(1 - (1 / math.max(cfg.fastFruitMultiplier, 1)), 0, 0.95)
         if cfg.fastFruitMultiplier >= 5 then fruitCdAttr = 0.95 end
-        c:SetAttribute("AttackSpeedMultiplier", cfg.fastMeleeMultiplier)
-        c:SetAttribute("FruitTAPCooldown", fruitCdAttr)
+        atkVal = cfg.fastMeleeMultiplier
+        fruitCdVal = fruitCdAttr
     elseif cfg.auraFruitEnabled then
-        c:SetAttribute("AttackSpeedMultiplier", 1)
-        c:SetAttribute("FruitTAPCooldown", 0.95)
+        atkVal = 1
+        fruitCdVal = 0.95
     else
-        c:SetAttribute("AttackSpeedMultiplier", 1)
-        c:SetAttribute("FruitTAPCooldown", 0)
+        atkVal = 1
+        fruitCdVal = 0
+    end
+    if c:GetAttribute("AttackSpeedMultiplier") ~= atkVal then
+        c:SetAttribute("AttackSpeedMultiplier", atkVal)
+    end
+    if c:GetAttribute("FruitTAPCooldown") ~= fruitCdVal then
+        c:SetAttribute("FruitTAPCooldown", fruitCdVal)
     end
 end
 
 local function syncCombatConnections()
     if cfg.auraEnabled and not runtime.auraConnection then
-        runtime.auraConnection = trackConn(RunService.Heartbeat:Connect(performMeleeAura))
+        runtime.auraConnection = RunService.Heartbeat:Connect(performMeleeAura)
     elseif not cfg.auraEnabled and runtime.auraConnection then
-        runtime.auraConnection:Disconnect()
+        pcall(function() runtime.auraConnection:Disconnect() end)
         runtime.auraConnection = nil
     end
 
     if cfg.auraFruitEnabled and not runtime.fruitConnection then
-        runtime.fruitConnection = trackConn(RunService.Heartbeat:Connect(performFruitAura))
+        runtime.fruitConnection = RunService.Heartbeat:Connect(performFruitAura)
         applyFastM1()
     elseif not cfg.auraFruitEnabled and runtime.fruitConnection then
-        runtime.fruitConnection:Disconnect()
+        pcall(function() runtime.fruitConnection:Disconnect() end)
         runtime.fruitConnection = nil
         applyFastM1()
     end
 
     if cfg.autoShootGunEnabled and not runtime.gunShootConnection then
-        runtime.gunShootConnection = trackConn(RunService.Heartbeat:Connect(performAutoShootGun))
+        runtime.gunShootConnection = RunService.Heartbeat:Connect(performAutoShootGun)
     elseif not cfg.autoShootGunEnabled and runtime.gunShootConnection then
-        runtime.gunShootConnection:Disconnect()
+        pcall(function() runtime.gunShootConnection:Disconnect() end)
         runtime.gunShootConnection = nil
         if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
         if _G.J4F_GUN_FARM_SILENT then
@@ -1390,22 +1667,32 @@ local function disableHitbox(tt)
             end
         end
     elseif tt == "mob" then
-        pcall(function()
-            local root = game
-            for seg in string.gmatch(cfg.mobPath, "[^%.]+") do
-                root = root:FindFirstChild(seg)
-                if not root then break end
+        local playerChars = {}
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr.Character then
+                playerChars[plr.Character] = true
             end
-            if not root then root = workspace:FindFirstChild("Enemies") or workspace end
-            for _, d in ipairs(root:GetDescendants()) do
-                if d:IsA("Model") then
-                    for n, _ in pairs(cfg.selectedBodyParts.mob) do
-                        local pt = d:FindFirstChild(n)
-                        if pt then restoreHitboxPart(pt) end
+        end
+        local toRestore = {}
+        for p in pairs(state.originalHitbox) do
+            if p and p.Parent then
+                local isPlayerPart = false
+                for ch in pairs(playerChars) do
+                    if p:IsDescendantOf(ch) then
+                        isPlayerPart = true
+                        break
                     end
                 end
+                if not isPlayerPart then
+                    table.insert(toRestore, p)
+                end
+            else
+                state.originalHitbox[p] = nil
             end
-        end)
+        end
+        for _, p in ipairs(toRestore) do
+            restoreHitboxPart(p)
+        end
     end
 end
 
@@ -1436,8 +1723,9 @@ local function expandHitbox(tt)
             end
         end
     elseif tt == "mob" then
-        if tick() - runtime.mobHitboxCache.lastScan > (isMobile and 2 or 1.2) then
-            runtime.mobHitboxCache.lastScan = tick()
+        local now = os.clock()
+        if now - runtime.mobHitboxCache.lastScan > (isMobile and 2 or 1.2) then
+            runtime.mobHitboxCache.lastScan = now
             table.clear(runtime.mobHitboxCache.list)
             pcall(function()
                 local folder = workspace:FindFirstChild("Enemies") or workspace
@@ -1497,6 +1785,7 @@ local function findIsland(islandName)
 end
 
 local function clearBillboardMap(tbl)
+    if next(tbl) == nil then return end
     for k, bb in pairs(tbl) do
         if bb and bb.Parent then pcall(function() bb:Destroy() end) end
         tbl[k] = nil
@@ -1673,77 +1962,386 @@ local function updateFruitESP()
 end
 
 --============================================================
--- SERVER HOPPER
+-- SERVER HOPPER PRO (__ServerBrowser: REGION + LOWEST PLAYER / HIGH BOUNTY)
 --============================================================
+local HOP_HISTORY_FILE = "j4f_bf_hop_history.json"
+local HOP_HISTORY_TTL = 1200 -- 20 phut
+local HUB_LOADSTRING_URL = "https://raw.githubusercontent.com/Mobimi/hhhh/main/blox.luau"
+
 local hopStatusPara
+local hopRegionDropdown
 local function setHopStatus(msg)
     if hopStatusPara then
         pcall(function() hopStatusPara:SetDesc(msg) end)
     end
 end
 
-local function executeHop()
-    local now = tick()
-    if now - runtime.lastHopTime < 10 then
-        setHopStatus("Cho " .. math.ceil(10 - (now - runtime.lastHopTime)) .. "s truoc khi hop tiep...")
+local function formatBountyShort(b)
+    b = tonumber(b) or 0
+    if b >= 1e6 then
+        return string.format("%.1fM", b / 1e6)
+    elseif b >= 1e3 then
+        return string.format("%.0fK", b / 1e3)
+    end
+    return tostring(math.floor(b))
+end
+
+local function extractRegionCountry(regionStr)
+    local s = tostring(regionStr or "Unknown")
+    local country = s:match("^([^,]+)") or s
+    return country:match("^%s*(.-)%s*$") or "Unknown"
+end
+
+local function pruneHopHistory()
+    local nowSec = os.time()
+    for id, ts in pairs(runtime.hoppedServers) do
+        if type(ts) ~= "number" or (nowSec - ts) > HOP_HISTORY_TTL then
+            runtime.hoppedServers[id] = nil
+        end
+    end
+end
+
+local function loadHopHistory()
+    if type(isfile) ~= "function" or type(readfile) ~= "function" then return end
+    local ok, exists = pcall(isfile, HOP_HISTORY_FILE)
+    if not ok or not exists then return end
+    local okR, raw = pcall(readfile, HOP_HISTORY_FILE)
+    if not okR or type(raw) ~= "string" or raw == "" then return end
+    local okJ, data = pcall(function() return HttpService:JSONDecode(raw) end)
+    if okJ and type(data) == "table" then
+        local nowSec = os.time()
+        for id, ts in pairs(data) do
+            if type(id) == "string" and type(ts) == "number" and (nowSec - ts) <= HOP_HISTORY_TTL then
+                runtime.hoppedServers[id] = ts
+            end
+        end
+    end
+end
+
+local function saveHopHistory()
+    pruneHopHistory()
+    if type(writefile) ~= "function" then return end
+    local okE, encoded = pcall(function() return HttpService:JSONEncode(runtime.hoppedServers) end)
+    if okE and encoded then
+        pcall(writefile, HOP_HISTORY_FILE, encoded)
+    end
+end
+
+loadHopHistory()
+
+local function queueHubOnTeleport()
+    if not cfg.hopAutoReexec or runtime.hopReexecQueued then return end
+    local qFn = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+    if type(qFn) ~= "function" then return end
+    runtime.hopReexecQueued = true
+    local loader = string.format(
+        'if not game:IsLoaded() then game.Loaded:Wait() end; task.wait(1.5); loadstring(game:HttpGet("%s"))()',
+        HUB_LOADSTRING_URL
+    )
+    pcall(qFn, loader)
+end
+
+local asiaRegionPriority = {
+    ["Singapore"] = 1,
+    ["Vietnam"] = 2,
+    ["Hong Kong"] = 3,
+    ["Malaysia"] = 4,
+    ["Indonesia"] = 5,
+    ["Japan"] = 6,
+    ["Taiwan"] = 7,
+    ["South Korea"] = 8,
+    ["Thailand"] = 9,
+    ["India"] = 10,
+}
+
+local function scanServerBrowser(bucketsToScan)
+    if runtime.hopScanning then
+        while runtime.hopScanning and state.alive do task.wait(0.05) end
+        return runtime.hopScannedServers
+    end
+    runtime.hopScanning = true
+    local sb = ReplicatedStorage:FindFirstChild("__ServerBrowser")
+    local maxP = Players.MaxPlayers or 12
+    local merged = {}
+    local list = {}
+    local regionCounts = {}
+
+    if sb and sb:IsA("RemoteFunction") then
+        local countBuckets = bucketsToScan or 40
+        local done = 0
+        for i = 1, countBuckets do
+            task.delay((i - 1) * 0.015, function()
+                local ok, res = pcall(function() return sb:InvokeServer(i) end)
+                if ok and type(res) == "table" then
+                    for jobId, info in pairs(res) do
+                        if type(jobId) == "string" and type(info) == "table" and not merged[jobId] then
+                            merged[jobId] = true
+                            local cnt = tonumber(info.Count) or 0
+                            local bounty = tonumber(info.Bounty) or 0
+                            local reg = tostring(info.Region or "Unknown")
+                            local country = extractRegionCountry(reg)
+                            local lastUpd = tonumber(info.__LastUpdate) or 0
+                            table.insert(list, {
+                                id = jobId,
+                                playing = cnt,
+                                maxPlayers = maxP,
+                                bounty = bounty,
+                                region = reg,
+                                country = country,
+                                lastUpdate = lastUpd,
+                            })
+                            if cnt >= 1 and cnt < maxP and country ~= "???" then
+                                regionCounts[country] = (regionCounts[country] or 0) + 1
+                            end
+                        end
+                    end
+                end
+                done += 1
+            end)
+        end
+        local t0 = os.clock()
+        while state.alive and done < countBuckets and os.clock() - t0 < 8 do
+            task.wait(0.05)
+        end
+    end
+
+    runtime.hopScannedServers = list
+    runtime.hopLastScanTime = os.clock()
+    runtime.hopScanning = false
+
+    -- Cap nhat Dropdown Region (uu tien khu vuc gan VN len dau)
+    local regionNames = {}
+    for cName in pairs(regionCounts) do
+        table.insert(regionNames, cName)
+    end
+    table.sort(regionNames, function(a, b)
+        local pa = asiaRegionPriority[a] or 99
+        local pb = asiaRegionPriority[b] or 99
+        if pa ~= pb then return pa < pb end
+        return (regionCounts[a] or 0) > (regionCounts[b] or 0)
+    end)
+
+    local dropdownValues = { "All Regions" }
+    local matchedLabel = (cfg.hopRegion == "All Regions") and "All Regions" or nil
+    for _, cName in ipairs(regionNames) do
+        local label = string.format("%s (%d)", cName, regionCounts[cName])
+        table.insert(dropdownValues, label)
+        if not matchedLabel and cfg.hopRegion and cName:lower() == tostring(cfg.hopRegion):lower() then
+            matchedLabel = label
+        end
+    end
+    if not matchedLabel and type(cfg.hopRegion) == "string" and cfg.hopRegion ~= "" and cfg.hopRegion ~= "All Regions" then
+        table.insert(dropdownValues, cfg.hopRegion)
+        matchedLabel = cfg.hopRegion
+    end
+    if hopRegionDropdown then
+        local prevSync = uiRefs.syncing
+        uiRefs.syncing = true
+        pcall(function() hopRegionDropdown:Refresh(dropdownValues) end)
+        if matchedLabel then
+            pcall(function() hopRegionDropdown:Set(matchedLabel) end)
+        end
+        uiRefs.syncing = prevSync
+    end
+
+    return list, #regionNames
+end
+
+local function filterAndSortServers(sortModeOverride)
+    pruneHopHistory()
+    local sortMode = sortModeOverride or cfg.hopSortMode or "Lowest Player (It Nguoi Nhat)"
+    local wantRegion = cfg.hopRegion or "All Regions"
+    local maxP = Players.MaxPlayers or 12
+    local candidates = {}
+
+    for _, s in ipairs(runtime.hopScannedServers) do
+        if s.id ~= game.JobId and not runtime.hoppedServers[s.id]
+            and s.playing >= 1 and s.playing < (s.maxPlayers or maxP) then
+            local regionOk = (wantRegion == "All Regions")
+                or (s.country:lower() == wantRegion:lower())
+                or (s.region:lower():find(wantRegion:lower(), 1, true) ~= nil)
+            if regionOk then
+                table.insert(candidates, s)
+            end
+        end
+    end
+
+    if sortMode:find("Bounty") then
+        table.sort(candidates, function(a, b)
+            if a.bounty ~= b.bounty then return a.bounty > b.bounty end
+            return a.playing < b.playing
+        end)
+    else
+        table.sort(candidates, function(a, b)
+            if a.playing ~= b.playing then return a.playing < b.playing end
+            return a.lastUpdate > b.lastUpdate
+        end)
+    end
+
+    local out = {}
+    for i = 1, math.min(#candidates, 12) do
+        out[i] = candidates[i]
+    end
+    return out
+end
+
+local function invokeServerTeleport(jobId)
+    local sb = ReplicatedStorage:FindFirstChild("__ServerBrowser")
+    if sb and sb:IsA("RemoteFunction") then
+        local ok, res = pcall(function()
+            return sb:InvokeServer("teleport", jobId)
+        end)
+        return ok, res, "ServerBrowser"
+    end
+    local ok, err = pcall(function()
+        TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, player)
+    end)
+    return ok, err, "TeleportService"
+end
+
+local function tryNextHopCandidate()
+    if not runtime.hopInProgress then return end
+    local c = getChar()
+    if c and c:GetAttribute("InCombat") then
+        runtime.hopInProgress = false
+        runtime.hopReexecQueued = false
+        setHopStatus("Dang bi InCombat — het combat roi bam Hop lai nha!")
         return
     end
-    runtime.lastHopTime = now
-    setHopStatus("Dang quet server it nguoi...")
+
+    runtime.hopQueueIndex += 1
+    local target = runtime.hopQueue[runtime.hopQueueIndex]
+    if not target or runtime.hopQueueIndex > 8 then
+        runtime.hopInProgress = false
+        runtime.hopReexecQueued = false
+        setHopStatus("Da thu het cac server kha dung trong khu vuc nay. Hay Scan lai roi thu!")
+        return
+    end
+
+    runtime.hopAttemptToken = (runtime.hopAttemptToken or 0) + 1
+    local myAttempt = runtime.hopAttemptToken
+
+    runtime.hoppedServers[target.id] = os.time()
+    saveHopHistory()
+    setHopStatus(string.format(
+        "Dang vao #%d/%d: %s | %d/%d nguoi | Bounty %s...",
+        runtime.hopQueueIndex,
+        math.min(#runtime.hopQueue, 8),
+        target.country,
+        target.playing,
+        target.maxPlayers,
+        formatBountyShort(target.bounty)
+    ))
+    queueHubOnTeleport()
+
     task.spawn(function()
-        local cursor = ""
-        local candidates = {}
-        for _ = 1, 15 do
-            local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s", game.PlaceId, cursor ~= "" and ("&cursor=" .. cursor) or "")
-            local ok, raw = pcall(function() return game:HttpGet(url) end)
-            if not ok or not raw then break end
-            local okJ, parsed = pcall(function() return HttpService:JSONDecode(raw) end)
-            if not okJ or not parsed or not parsed.data then break end
-            for _, s in ipairs(parsed.data) do
-                if s.id ~= game.JobId and not table.find(runtime.hoppedServers, s.id) and (s.playing or 0) < (s.maxPlayers or 12) - 1 then
-                    table.insert(candidates, s)
-                end
-            end
-            if #candidates >= 8 or not parsed.nextPageCursor then break end
-            cursor = parsed.nextPageCursor
+        local ok = invokeServerTeleport(target.id)
+        if not ok and runtime.hopInProgress and runtime.hopAttemptToken == myAttempt then
+            setHopStatus("Loi goi teleport #" .. runtime.hopQueueIndex .. ", chuyen server ke...")
+            task.delay(0.7, tryNextHopCandidate)
         end
-        table.sort(candidates, function(a, b) return (a.playing or 99) < (b.playing or 99) end)
-        if #candidates > 0 then
-            local target = candidates[1]
-            table.insert(runtime.hoppedServers, target.id)
-            setHopStatus(string.format("Tim thay server (%d/%d) - dang vao...", target.playing or 0, target.maxPlayers or 12))
-            task.wait(0.4)
-            pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, target.id, player) end)
-        else
-            setHopStatus("Khong tim thay server phu hop (thu lai sau vai giay).")
+    end)
+
+    task.delay(7, function()
+        if state.alive and runtime.hopInProgress and runtime.hopAttemptToken == myAttempt then
+            setHopStatus("Server #" .. runtime.hopQueueIndex .. " khong phan hoi -> thu server ke...")
+            tryNextHopCandidate()
         end
     end)
 end
 
-local function hopToOldServer(mode)
-    setHopStatus("Dang tim server " .. mode .. "...")
+trackConn(TeleportService.TeleportInitFailed:Connect(function(failedPlayer, teleportResult)
+    if not state.alive or failedPlayer ~= player or not runtime.hopInProgress then return end
+    runtime.hopAttemptToken = (runtime.hopAttemptToken or 0) + 1
+    setHopStatus(string.format(
+        "Server #%d that bai (%s) -> dang thu server ke...",
+        runtime.hopQueueIndex,
+        tostring(teleportResult and teleportResult.Name or "Fail")
+    ))
+    task.delay(0.7, tryNextHopCandidate)
+end))
+
+local function triggerScanRegions()
+    setHopStatus("Dang quet danh sach server & Region tu __ServerBrowser...")
     task.spawn(function()
-        local maxPop = (mode == "4h") and 3 or 5
-        local cursor = ""
-        for _ = 1, 12 do
-            local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s", game.PlaceId, cursor ~= "" and ("&cursor=" .. cursor) or "")
-            local ok, raw = pcall(function() return game:HttpGet(url) end)
-            if not ok or not raw then break end
-            local okJ, parsed = pcall(function() return HttpService:JSONDecode(raw) end)
-            if not okJ or not parsed or not parsed.data then break end
-            for _, s in ipairs(parsed.data) do
-                if s.id ~= game.JobId and not table.find(runtime.hoppedServers, s.id) and (s.playing or 99) <= maxPop then
-                    table.insert(runtime.hoppedServers, s.id)
-                    setHopStatus(string.format("Da thay server %s (%d/%d), dang teleport...", mode, s.playing or 0, s.maxPlayers or 12))
-                    task.wait(0.4)
-                    pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, s.id, player) end)
-                    return
-                end
-            end
-            if not parsed.nextPageCursor then break end
-            cursor = parsed.nextPageCursor
+        local list, regionCount = scanServerBrowser(40)
+        if not state.alive then return end
+        if #list == 0 then
+            setHopStatus("Khong lay duoc danh sach server tu __ServerBrowser (thu lai sau vai giay).")
+        else
+            setHopStatus(string.format(
+                "Da quet %d server (%d khu vuc)! Chon Region + Kieu Hop roi bam Hop Server.",
+                #list,
+                regionCount or 0
+            ))
         end
-        setHopStatus("Khong thay server " .. mode .. " luc nay.")
+    end)
+end
+
+local function startServerHop(sortModeOverride)
+    if runtime.hopInProgress then
+        runtime.hopInProgress = false
+        runtime.hopReexecQueued = false
+        setHopStatus("Da huy tien trinh Hop Server.")
+        return
+    end
+    local now = os.clock()
+    if runtime.lastHopTime > 0 and now - runtime.lastHopTime < 3 then
+        setHopStatus("Cho " .. math.ceil(3 - (now - runtime.lastHopTime)) .. "s truoc khi hop tiep...")
+        return
+    end
+    runtime.lastHopTime = now
+    runtime.hopInProgress = true
+    runtime.hopReexecQueued = false
+    runtime.hopQueue = {}
+    runtime.hopQueueIndex = 0
+    if cfg.autoLoadConfig then
+        cfgMgr.save()
+    end
+    if game.JobId and game.JobId ~= "" then
+        runtime.hoppedServers[game.JobId] = os.time()
+        saveHopHistory()
+    end
+
+    task.spawn(function()
+        -- Tu dong scan neu chua scan hoac danh sach da cu > 45s
+        if #runtime.hopScannedServers == 0 or (os.clock() - runtime.hopLastScanTime > 45) then
+            setHopStatus("Dang quet server (" .. tostring(cfg.hopRegion) .. ")...")
+            scanServerBrowser(40)
+            if not state.alive or not runtime.hopInProgress then return end
+        end
+
+        local list = filterAndSortServers(sortModeOverride)
+        if #list == 0 then
+            runtime.hopInProgress = false
+            setHopStatus("Khong tim thay server phu hop o " .. tostring(cfg.hopRegion) .. " (bam Scan lai hoac doi Region).")
+            return
+        end
+        runtime.hopQueue = list
+        runtime.hopQueueIndex = 0
+        tryNextHopCandidate()
+    end)
+end
+
+local function executeHop()
+    startServerHop("Lowest Player (It Nguoi Nhat)")
+end
+
+local function rejoinCurrentServer()
+    runtime.hopInProgress = false
+    runtime.hopReexecQueued = false
+    local c = getChar()
+    if c and c:GetAttribute("InCombat") then
+        setHopStatus("Dang bi InCombat — het combat roi bam Rejoin nha!")
+        return
+    end
+    setHopStatus("Dang Rejoin lai server hien tai...")
+    queueHubOnTeleport()
+    task.spawn(function()
+        local ok = invokeServerTeleport(game.JobId)
+        if not ok then
+            setHopStatus("Rejoin that bai, vui long thu lai.")
+        end
     end)
 end
 
@@ -1927,8 +2525,8 @@ local function resummonBoatAndReturn(flyBoatToggleRef)
 
         -- Cho thuyen cua minh spawn (toi da 5s)
         local myBoat, seat = nil, nil
-        local waitStart = tick()
-        while state.alive and runtime.boatReturnActive and tick() - waitStart < 5 do
+        local waitStart = os.clock()
+        while state.alive and runtime.boatReturnActive and os.clock() - waitStart < 5 do
             myBoat, seat = findOwnedBoat()
             if myBoat and seat then break end
             task.wait(0.2)
@@ -1941,8 +2539,8 @@ local function resummonBoatAndReturn(flyBoatToggleRef)
         local hum = getHum()
         curHRP = getHRP()
         if not hum or not curHRP then return abort() end
-        local sitStart = tick()
-        while state.alive and runtime.boatReturnActive and seat.Parent and seat.Occupant ~= hum and tick() - sitStart < 4 do
+        local sitStart = os.clock()
+        while state.alive and runtime.boatReturnActive and seat.Parent and seat.Occupant ~= hum and os.clock() - sitStart < 4 do
             curHRP.CFrame = seat.CFrame + Vector3.new(0, 2.5, 0)
             pcall(function() seat:Sit(hum) end)
             task.wait(0.15)
@@ -2028,37 +2626,53 @@ end
 local function updateBoatSpeeds()
     local boats = workspace:FindFirstChild("Boats")
     if not boats then
-        if boatStatusPara then pcall(function() boatStatusPara:SetDesc("Khong thay folder Boats") end) end
+        local desc = "Khong thay folder Boats"
+        if boatStatusPara and desc ~= runtime.lastBoatStatusDesc then
+            runtime.lastBoatStatusDesc = desc
+            pcall(function() boatStatusPara:SetDesc(desc) end)
+        end
         return
     end
     local count = 0
     for _, b in ipairs(boats:GetChildren()) do
         local vs = b:FindFirstChildOfClass("VehicleSeat") or b:FindFirstChild("VehicleSeat", true)
         if vs and vs:IsA("VehicleSeat") then
-            vs.MaxSpeed = cfg.boatSpeed
+            if vs.MaxSpeed ~= cfg.boatSpeed then
+                vs.MaxSpeed = cfg.boatSpeed
+            end
             count += 1
         end
     end
-    if boatStatusPara then
-        pcall(function()
-            boatStatusPara:SetDesc(count > 0 and ("Dang tang toc " .. count .. " thuyen (" .. cfg.boatSpeed .. ")") or "Chua co thuyen nao trong map")
-        end)
+    local desc = count > 0 and ("Dang tang toc " .. count .. " thuyen (" .. cfg.boatSpeed .. ")") or "Chua co thuyen nao trong map"
+    if boatStatusPara and desc ~= runtime.lastBoatStatusDesc then
+        runtime.lastBoatStatusDesc = desc
+        pcall(function() boatStatusPara:SetDesc(desc) end)
     end
 end
 
-local function storeAllFruits()
+local function storeAllFruits(ignoreCooldown)
     local commF = getCommF()
     local c = getChar()
     if not commF or not c then return 0 end
+    local now = os.clock()
     local items, stored = {}, 0
     local bp = player:FindFirstChild("Backpack")
     if bp then for _, v in ipairs(bp:GetChildren()) do table.insert(items, v) end end
     for _, v in ipairs(c:GetChildren()) do table.insert(items, v) end
     for _, v in ipairs(items) do
         if v:IsA("Tool") and (v.Name:find("Fruit") or v:GetAttribute("OriginalName")) then
-            local orig = v:GetAttribute("OriginalName") or v.Name
-            if commF:InvokeServer("StoreFruit", orig, v) then
-                stored += 1
+            local orig = tostring(v:GetAttribute("OriginalName") or v.Name)
+            local lastFail = runtime.fruitStoreFailAt[orig]
+            if ignoreCooldown or not lastFail or (now - lastFail) >= 15 then
+                local ok, res = pcall(function()
+                    return commF:InvokeServer("StoreFruit", orig, v)
+                end)
+                if ok and res then
+                    runtime.fruitStoreFailAt[orig] = nil
+                    stored += 1
+                else
+                    runtime.fruitStoreFailAt[orig] = now
+                end
             end
         end
     end
@@ -2209,7 +2823,7 @@ local function tryActivateObservation(c)
     local hum = getHum(c)
     if not hum or hum.Health <= 0 then return end
     if not c:HasTag("Ken") or c:FindFirstChild("KenDisabled") then return end
-    local now = tick()
+    local now = os.clock()
     if now < runtime.kenLockUntil or now - runtime.lastKenAttempt < 1.2 then return end
     local dodgesLeft = player:GetAttribute("KenDodgesLeft")
     if dodgesLeft ~= nil and dodgesLeft <= 0 then return end
@@ -2247,8 +2861,8 @@ local function tryActivateRaceV4(c)
     if not c or not c:IsDescendantOf(workspace) then return end
     local hum = getHum(c)
     if not hum or hum.Health <= 0 then return end
-    local now = tick()
-    if now - runtime.lastDeath < 2.5 or now - runtime.lastV4Attempt < 1.5 then return end
+    local now = os.clock()
+    if (runtime.lastDeath > 0 and now - runtime.lastDeath < 2.5) or now - runtime.lastV4Attempt < 1.5 then return end
 
     local energy = c:FindFirstChild("RaceEnergy")
     local transformed = c:FindFirstChild("RaceTransformed")
@@ -2277,7 +2891,7 @@ pcall(function()
     local disableKen = rem and rem:FindFirstChild("DisableKen")
     if disableKen and disableKen:IsA("RemoteEvent") then
         trackConn(disableKen.OnClientEvent:Connect(function()
-            runtime.kenLockUntil = tick() + 5.2
+            runtime.kenLockUntil = os.clock() + 5.2
         end))
     end
 end)
@@ -2292,7 +2906,7 @@ local function attachCharacter(c)
     if not state.alive or player.Character ~= c then return end
     if hum then
         trackCharConn(hum.Died:Connect(function()
-            runtime.lastDeath = tick()
+            runtime.lastDeath = os.clock()
             ensureAntiGravity(nil, false)
             setNoClip(false)
         end))
@@ -2616,56 +3230,63 @@ local function extractDropdownItems(selected)
     return items
 end
 
+local function bindSync(ctrl, getter)
+    if ctrl and ctrl.Set then
+        uiRefs.regSync(function() ctrl:Set(getter()) end)
+    end
+    return ctrl
+end
+
 -- ---------------- TAB: COMBAT & AURA ----------------
 TabCombat:Paragraph({
     Title = "Aura Fruit Da Fix Cho Ban 2026",
     Desc = "Danh truc tiep tu Backpack cho moi loai trai (khong can cam tren tay, co tuy chon Tu Cam Trai neu can), ho tro ca LeftClickRemote lan CombatController va map dung FruitTAPCooldown = 0.95.",
 })
 
-TabCombat:Dropdown({
+bindSync(TabCombat:Dropdown({
     Title = "Auto Equip Khi Farm",
     Values = { "Melee", "Sword", "Blox Fruit", "Gun" },
-    Value = "Melee",
+    Value = cfg.autoEquipType,
     Callback = function(v) local s = extractDropdownSingle(v) if s then cfg.autoEquipType = s end end,
-})
-TabCombat:Toggle({
+}), function() return cfg.autoEquipType end)
+bindSync(TabCombat:Toggle({
     Title = "Auto Equip Khi Khong Dung Farm",
     Desc = "Tu cam vu khi da chon khi Aura bat gap quai",
     Value = cfg.autoEquipEnabled,
     Callback = function(v) cfg.autoEquipEnabled = v end,
-})
+}), function() return cfg.autoEquipEnabled end)
 
-TabCombat:Toggle({
+bindSync(TabCombat:Toggle({
     Title = "Aura Melee / Sword (Fast Attack)",
     Value = cfg.auraEnabled,
     Callback = function(v) cfg.auraEnabled = v syncCombatConnections() end,
-})
-TabCombat:Toggle({
+}), function() return cfg.auraEnabled end)
+bindSync(TabCombat:Toggle({
     Title = "Danh Quai (Mobs)",
     Value = cfg.auraTargetMobs,
     Callback = function(v) cfg.auraTargetMobs = v end,
-})
-TabCombat:Toggle({
+}), function() return cfg.auraTargetMobs end)
+bindSync(TabCombat:Toggle({
     Title = "Danh Nguoi Choi (PvP)",
     Value = cfg.auraTargetPlayers,
     Callback = function(v) cfg.auraTargetPlayers = v end,
-})
-TabCombat:Slider({
+}), function() return cfg.auraTargetPlayers end)
+bindSync(TabCombat:Slider({
     Title = "Aura Melee Range",
-    Value = { Min = 15, Max = 1000, Default = 1000 },
+    Value = { Min = 15, Max = 1000, Default = cfg.auraRadius },
     Step = 5,
     Callback = function(v) cfg.auraRadius = v end,
-})
-TabCombat:Slider({
+}), function() return cfg.auraRadius end)
+bindSync(TabCombat:Slider({
     Title = "Aura Melee Delay (giay)",
-    Value = { Min = 0.01, Max = 1.0, Default = 0.01 },
+    Value = { Min = 0.01, Max = 1.0, Default = cfg.auraDelay },
     Step = 0.01,
     Callback = function(v) cfg.auraDelay = v end,
-})
-TabCombat:Dropdown({
+}), function() return cfg.auraDelay end)
+bindSync(TabCombat:Dropdown({
     Title = "Melee Attack Mode",
     Values = { "Unencode (CombatUtil)", "Encode (Net Proxy XOR)" },
-    Value = "Unencode (CombatUtil)",
+    Value = (cfg.auraMode == "Encode") and "Encode (Net Proxy XOR)" or "Unencode (CombatUtil)",
     Callback = function(v)
         local s = extractDropdownSingle(v)
         if s then
@@ -2673,56 +3294,56 @@ TabCombat:Dropdown({
             if cfg.auraMode == "Encode" then task.spawn(refreshCombatRemotes) end
         end
     end,
-})
+}), function() return (cfg.auraMode == "Encode") and "Encode (Net Proxy XOR)" or "Unencode (CombatUtil)" end)
 
-TabCombat:Toggle({
+bindSync(TabCombat:Toggle({
     Title = "Aura Fruit (M1 Trai Ac Quy)",
     Value = cfg.auraFruitEnabled,
     Callback = function(v) cfg.auraFruitEnabled = v syncCombatConnections() end,
-})
-TabCombat:Toggle({
+}), function() return cfg.auraFruitEnabled end)
+bindSync(TabCombat:Toggle({
     Title = "Tu Cam Trai Truoc Khi Danh",
     Value = cfg.autoEquipFruit,
     Callback = function(v) cfg.autoEquipFruit = v end,
-})
-TabCombat:Slider({
+}), function() return cfg.autoEquipFruit end)
+bindSync(TabCombat:Slider({
     Title = "Aura Fruit Range",
-    Value = { Min = 20, Max = 600, Default = 500 },
+    Value = { Min = 20, Max = 600, Default = cfg.auraFruitRadius },
     Step = 10,
     Callback = function(v) cfg.auraFruitRadius = v end,
-})
-TabCombat:Slider({
+}), function() return cfg.auraFruitRadius end)
+bindSync(TabCombat:Slider({
     Title = "Aura Fruit Delay (giay)",
     Desc = "Toi thieu 0.035s (thap hon server se drop don)",
-    Value = { Min = 0.035, Max = 2.0, Default = 0.04 },
+    Value = { Min = 0.035, Max = 2.0, Default = cfg.auraFruitDelay },
     Step = 0.005,
     Callback = function(v) cfg.auraFruitDelay = math.max(v, 0.035) end,
-})
-TabCombat:Dropdown({
+}), function() return cfg.auraFruitDelay end)
+bindSync(TabCombat:Dropdown({
     Title = "Huong Ban M1 Trai",
     Values = { "Auto (Ngang + 3D)", "Horizontal (Ngang)", "3D Aim (Tren Cao)" },
     Value = cfg.fruitAimMode,
     Callback = function(v) local s = extractDropdownSingle(v) if s then cfg.fruitAimMode = s end end,
-})
-TabCombat:Toggle({
+}), function() return cfg.fruitAimMode end)
+bindSync(TabCombat:Toggle({
     Title = "Danh Xung Quanh 360° (Truoc/Sau/2 Ben)",
     Desc = "Xoay vong tung nhip qua moi quai quanh nhan vat de khong bi server chan cooldown",
     Value = cfg.fruitSweep360,
     Callback = function(v) cfg.fruitSweep360 = v end,
-})
-TabCombat:Dropdown({
+}), function() return cfg.fruitSweep360 end)
+bindSync(TabCombat:Dropdown({
     Title = "Chon Đon Danh M1",
     Values = { "Đòn 1", "Đòn 2", "Đòn 3", "Đòn 4", "Đòn 5" },
-    Value = "Đòn 1",
+    Value = "Đòn " .. tostring(math.clamp(tonumber(cfg.fruitSelectedSkill) or 1, 1, 5)),
     Callback = function(v)
         local s = extractDropdownSingle(v)
         if not s then return end
         local n = tonumber(s:match("%d+"))
         if n then cfg.fruitSelectedSkill = math.clamp(n, 1, 5) end
     end,
-})
+}), function() return "Đòn " .. tostring(math.clamp(tonumber(cfg.fruitSelectedSkill) or 1, 1, 5)) end)
 
-TabCombat:Toggle({
+bindSync(TabCombat:Toggle({
     Title = "Tu Dong Ban Sung (Farm Gun + Silent Quai)",
     Desc = "Goi CombatController:Attack theo dung reload/cooldown sung (khong auto-click, chat thoai mai), tich hop Silent Quai rieng",
     Value = cfg.autoShootGunEnabled,
@@ -2731,38 +3352,38 @@ TabCombat:Toggle({
         if v then ensureGunTargetHook() end
         syncCombatConnections()
     end,
-})
-TabCombat:Toggle({
+}), function() return cfg.autoShootGunEnabled end)
+bindSync(TabCombat:Toggle({
     Title = "Tu Cam Sung Truoc Khi Ban",
     Value = cfg.autoEquipGun,
     Callback = function(v) cfg.autoEquipGun = v end,
-})
-TabCombat:Slider({
+}), function() return cfg.autoEquipGun end)
+bindSync(TabCombat:Slider({
     Title = "Tam Tu Dong Ban Sung",
     Value = { Min = 50, Max = 600, Default = cfg.autoShootGunRange },
     Step = 10,
     Callback = function(v) cfg.autoShootGunRange = v end,
-})
+}), function() return cfg.autoShootGunRange end)
 
-TabCombat:Toggle({
+bindSync(TabCombat:Toggle({
     Title = "Fast M1 (Tang Toc M1)",
     Value = cfg.fastM1Enabled,
     Callback = function(v) cfg.fastM1Enabled = v applyFastM1() end,
-})
-TabCombat:Slider({
+}), function() return cfg.fastM1Enabled end)
+bindSync(TabCombat:Slider({
     Title = "Melee / Sword Speed Multi",
-    Value = { Min = 1, Max = 5, Default = 1 },
+    Value = { Min = 1, Max = 5, Default = cfg.fastMeleeMultiplier },
     Step = 1,
     Callback = function(v) cfg.fastMeleeMultiplier = math.floor(v + 0.5) applyFastM1() end,
-})
-TabCombat:Slider({
+}), function() return cfg.fastMeleeMultiplier end)
+bindSync(TabCombat:Slider({
     Title = "Fruit M1 Speed Multi (FruitTAPCooldown)",
-    Value = { Min = 1, Max = 5, Default = 3 },
+    Value = { Min = 1, Max = 5, Default = cfg.fastFruitMultiplier },
     Step = 1,
     Callback = function(v) cfg.fastFruitMultiplier = math.floor(v + 0.5) applyFastM1() end,
-})
+}), function() return cfg.fastFruitMultiplier end)
 
-TabCombat:Toggle({
+bindSync(TabCombat:Toggle({
     Title = "Auto Skill Khi Co Quai Gan",
     Desc = "Goi truc tiep Global.casFunc (fake input, vua chat vua tung chieu) + Silent Quai rieng",
     Value = cfg.autoSkillEnabled,
@@ -2776,11 +3397,11 @@ TabCombat:Toggle({
             _G.J4F_SKILL_FARM_SILENT.part = nil
         end
     end,
-})
-TabCombat:Dropdown({
+}), function() return cfg.autoSkillEnabled end)
+bindSync(TabCombat:Dropdown({
     Title = "Chon Phim Skill",
     Values = { "Z", "X", "C", "V", "F" },
-    Value = { "Z", "X" },
+    Value = cfgMgr.boolMapToArray(cfg.autoSkillKeys, { "Z", "X", "C", "V", "F" }),
     Multi = true,
     AllowNone = true,
     Callback = function(selected)
@@ -2790,43 +3411,43 @@ TabCombat:Dropdown({
             cfg.autoSkillKeys[k] = true
         end
     end,
-})
-TabCombat:Slider({
+}), function() return cfgMgr.boolMapActiveCopy(cfg.autoSkillKeys) end)
+bindSync(TabCombat:Slider({
     Title = "Auto Skill Delay (giay)",
-    Value = { Min = 0.15, Max = 2.0, Default = 0.4 },
+    Value = { Min = 0.15, Max = 2.0, Default = cfg.autoSkillDelay },
     Step = 0.05,
     Callback = function(v) cfg.autoSkillDelay = v end,
-})
+}), function() return cfg.autoSkillDelay end)
 
-TabCombat:Toggle({
+bindSync(TabCombat:Toggle({
     Title = "Auto Buso Haki",
     Value = cfg.autoBusoEnabled,
     Callback = function(v) cfg.autoBusoEnabled = v end,
-})
-TabCombat:Toggle({
+}), function() return cfg.autoBusoEnabled end)
+bindSync(TabCombat:Toggle({
     Title = "Auto Observation (Haki Quan Sat)",
     Desc = "Tu bat Ken khi con song, khong bi break va chua bat",
     Value = cfg.autoObservationEnabled,
     Callback = function(v) cfg.autoObservationEnabled = v if v then tryActivateObservation(getChar()) end end,
-})
-TabCombat:Toggle({
+}), function() return cfg.autoObservationEnabled end)
+bindSync(TabCombat:Toggle({
     Title = "Auto Race V3",
     Value = cfg.autoRaceV3Enabled,
     Callback = function(v) cfg.autoRaceV3Enabled = v end,
-})
-TabCombat:Toggle({
+}), function() return cfg.autoRaceV3Enabled end)
+bindSync(TabCombat:Toggle({
     Title = "Auto Active Race V4",
     Desc = "Bat theo su kien day thanh RaceEnergy (tranh loi khi chet)",
     Value = cfg.autoActiveV4Enabled,
     Callback = function(v) cfg.autoActiveV4Enabled = v if v then tryActivateRaceV4(getChar()) end end,
-})
+}), function() return cfg.autoActiveV4Enabled end)
 
 -- ---------------- TAB: PVP ----------------
 local pvpStatusPara = TabPvP:Paragraph({
     Title = "Trang Thai Muc Tieu PvP",
     Desc = "Chua khoa muc tieu nao.",
 })
-TabPvP:Toggle({
+bindSync(TabPvP:Toggle({
     Title = "Bat Aimbot / Target Lock",
     Desc = "Ho tro ca Silent Aim (khong xoay cam) lan Camera Lock (xoay cam muot)",
     Value = cfg.pvpAimEnabled,
@@ -2839,8 +3460,8 @@ TabPvP:Toggle({
             _G.J4F_SILENT_STATE.pos = nil
         end
     end,
-})
-TabPvP:Dropdown({
+}), function() return cfg.pvpAimEnabled end)
+bindSync(TabPvP:Dropdown({
     Title = "Che Do Aim",
     Values = { "Silent Aim", "Camera Lock" },
     Value = cfg.pvpAimMode,
@@ -2856,7 +3477,7 @@ TabPvP:Dropdown({
             end
         end
     end,
-})
+}), function() return cfg.pvpAimMode end)
 local pvpTargetDropdown = TabPvP:Dropdown({
     Title = "Chon Muc Tieu",
     Values = getPvpPlayerNames(),
@@ -2877,54 +3498,54 @@ TabPvP:Button({
         notify("PvP", "Da cap nhat " .. math.max(#fresh - 1, 0) .. " nguoi choi.", nil, 2)
     end,
 })
-TabPvP:Slider({
+bindSync(TabPvP:Slider({
     Title = "Ban Kinh Vong FOV",
     Value = { Min = 60, Max = 800, Default = cfg.pvpFovRadius },
     Step = 10,
     Callback = function(v) cfg.pvpFovRadius = v end,
-})
-TabPvP:Toggle({
+}), function() return cfg.pvpFovRadius end)
+bindSync(TabPvP:Toggle({
     Title = "Hien Vong FOV",
     Value = cfg.pvpShowFov,
     Callback = function(v) cfg.pvpShowFov = v end,
-})
-TabPvP:Toggle({
+}), function() return cfg.pvpShowFov end)
+bindSync(TabPvP:Toggle({
     Title = "Tam FOV Giua Man Hinh (Mobile)",
     Desc = "Giu vong FOV o chinh giua man hinh thay vi theo con tro chuot",
     Value = cfg.pvpFovCenter,
     Callback = function(v) cfg.pvpFovCenter = v end,
-})
-TabPvP:Slider({
+}), function() return cfg.pvpFovCenter end)
+bindSync(TabPvP:Slider({
     Title = "Du Doan Van Toc (Prediction)",
     Desc = "Don dau huong chay doi thu (giay)",
     Value = { Min = 0.00, Max = 0.30, Default = cfg.pvpPrediction },
     Step = 0.01,
     Callback = function(v) cfg.pvpPrediction = v end,
-})
-TabPvP:Slider({
+}), function() return cfg.pvpPrediction end)
+bindSync(TabPvP:Slider({
     Title = "Do Muot Camera Lock",
     Desc = "0.1 = sieu muot, 1.0 = khoa cung tuc thi",
     Value = { Min = 0.10, Max = 1.00, Default = cfg.pvpCamSmooth },
     Step = 0.05,
     Callback = function(v) cfg.pvpCamSmooth = v end,
-})
-TabPvP:Toggle({
+}), function() return cfg.pvpCamSmooth end)
+bindSync(TabPvP:Toggle({
     Title = "Bo Qua Dong Minh / Team",
     Value = cfg.pvpIgnoreTeamAllies,
     Callback = function(v) cfg.pvpIgnoreTeamAllies = v end,
-})
-TabPvP:Toggle({
+}), function() return cfg.pvpIgnoreTeamAllies end)
+bindSync(TabPvP:Toggle({
     Title = "Bo Qua SafeZone / Bat Tu",
     Value = cfg.pvpIgnoreSafeZone,
     Callback = function(v) cfg.pvpIgnoreSafeZone = v end,
-})
-TabPvP:Toggle({
+}), function() return cfg.pvpIgnoreSafeZone end)
+bindSync(TabPvP:Toggle({
     Title = "Aim Ca Quai (Test Silent / Farm Skill)",
     Desc = "Bat len de khoa ca quai trong vong FOV neu khong co nguoi choi",
     Value = cfg.pvpTargetMobs,
     Callback = function(v) cfg.pvpTargetMobs = v end,
-})
-TabPvP:Toggle({
+}), function() return cfg.pvpTargetMobs end)
+bindSync(TabPvP:Toggle({
     Title = "Sky-Evade (Tu Bay Ne Khi Mau Thap)",
     Desc = "Tu bay vot len troi khi mau tut duoi nguong, cho hoi mau roi ha xuong",
     Value = cfg.pvpSkyEvadeEnabled,
@@ -2935,20 +3556,20 @@ TabPvP:Toggle({
             runtime.pvpEvadeReturnPos = nil
         end
     end,
-})
-TabPvP:Slider({
+}), function() return cfg.pvpSkyEvadeEnabled end)
+bindSync(TabPvP:Slider({
     Title = "% HP Kich Hoat Sky-Evade",
     Value = { Min = 10, Max = 60, Default = cfg.pvpEvadeHpPct },
     Step = 5,
     Callback = function(v) cfg.pvpEvadeHpPct = v end,
-})
-TabPvP:Slider({
+}), function() return cfg.pvpEvadeHpPct end)
+bindSync(TabPvP:Slider({
     Title = "% HP Quay Lai Danh Tiep",
     Value = { Min = 40, Max = 95, Default = cfg.pvpReturnHpPct },
     Step = 5,
     Callback = function(v) cfg.pvpReturnHpPct = v end,
-})
-TabPvP:Toggle({
+}), function() return cfg.pvpReturnHpPct end)
+bindSync(TabPvP:Toggle({
     Title = "Spectate Muc Tieu",
     Desc = "Xem goc nhin nguoi dang khoa trong PvP",
     Value = cfg.pvpSpectateEnabled,
@@ -2956,21 +3577,115 @@ TabPvP:Toggle({
         cfg.pvpSpectateEnabled = v
         if not v then restoreSpectateCamera() end
     end,
-})
-TabPvP:Toggle({
+}), function() return cfg.pvpSpectateEnabled end)
+bindSync(TabPvP:Toggle({
     Title = "Auto Enable PvP",
     Desc = "Tu dong bat lai PvP neu dang bi tat",
     Value = cfg.pvpAutoEnablePvp,
     Callback = function(v) cfg.pvpAutoEnablePvp = v end,
-})
+}), function() return cfg.pvpAutoEnablePvp end)
 
 -- ---------------- TAB: FARM & BOSS ----------------
-TabFarm:Slider({
+uiRefs.farmStatusPara = TabFarm:Paragraph({
+    Title = "Trang Thai Farm",
+    Desc = "Dang nghi (Idle)",
+})
+
+function uiRefs.updateFarmStatus()
+    if not uiRefs.farmStatusPara then return end
+    local text = "Dang nghi (Idle)"
+    local activeIsland = nil
+    for _, name in ipairs({ "Mirage Island", "Kitsune Island", "Prehistoric Island" }) do
+        if cfg.islandTweenEnabled[name] then
+            activeIsland = name
+            break
+        end
+    end
+    if activeIsland then
+        local obj = (activeIsland == "Mirage Island" and runtime.mirage)
+            or (activeIsland == "Kitsune Island" and runtime.kitsune)
+            or (activeIsland == "Prehistoric Island" and runtime.prehistoric)
+        text = string.format("Tween %s | Muc tieu: %s", activeIsland, (obj and obj.Parent and obj.Name) or "Dang tim dao...")
+    elseif cfg.autoChestMirage then
+        local targetName = (runtime.chestTarget and runtime.chestTarget.Parent and runtime.chestTarget.Parent.Name)
+            or (runtime.mirage and "Dang tim ruong..." or "Dang cho Mirage...")
+        text = "Auto Chest Mirage | Muc tieu: " .. targetName
+    elseif cfg.autoBossEnabled then
+        local targetName = (runtime.autoBossTarget and runtime.autoBossTarget.Parent and runtime.autoBossTarget.Name) or "Dang cho Boss..."
+        text = "Auto Boss | Muc tieu: " .. targetName
+    elseif cfg.autoFarmBonesEnabled then
+        local targetName = (runtime.autoBoneTarget and runtime.autoBoneTarget.Parent and runtime.autoBoneTarget.Name) or "Dang tim quai..."
+        text = "Auto Farm Bones | Muc tieu: " .. targetName
+    elseif cfg.autoKatakuriEnabled then
+        local targetName = (runtime.autoKatakuriTarget and runtime.autoKatakuriTarget.Parent and runtime.autoKatakuriTarget.Name) or "Dang tim quai..."
+        text = "Auto Katakuri | Muc tieu: " .. targetName
+    elseif cfg.autoRaidEnabled then
+        local targetName = (runtime.autoRaidTarget and runtime.autoRaidTarget.Parent and runtime.autoRaidTarget.Name) or "Dang cho tran Raid..."
+        text = "Auto Raid | Muc tieu: " .. targetName
+    elseif cfg.autoDungeonEnabled then
+        local targetName = (runtime.autoDungeonTarget and runtime.autoDungeonTarget.Parent and runtime.autoDungeonTarget.Name) or "Dang tim quai/portal..."
+        text = "Auto Dungeon | Muc tieu: " .. targetName
+    end
+
+    if text ~= runtime.lastFarmStatusText then
+        runtime.lastFarmStatusText = text
+        pcall(function() uiRefs.farmStatusPara:SetDesc(text) end)
+    end
+end
+
+function uiRefs.stopAllFarm()
+    cfg.autoBossEnabled = false
+    cfg.autoFarmBonesEnabled = false
+    cfg.autoKatakuriEnabled = false
+    cfg.autoRaidEnabled = false
+    cfg.autoDungeonEnabled = false
+    cfg.autoChestMirage = false
+    for k in pairs(cfg.islandTweenEnabled) do
+        cfg.islandTweenEnabled[k] = false
+    end
+
+    runtime.autoBossTarget = nil
+    runtime.autoBoneTarget = nil
+    runtime.autoKatakuriTarget = nil
+    runtime.autoRaidTarget = nil
+    runtime.autoDungeonTarget = nil
+    runtime.chestTarget = nil
+    runtime.chestTargetSince = 0
+    runtime.lastBossDeadTime = 0
+    runtime.raidIslandEmptySince = 0
+    runtime.raidLaneX = nil
+    table.clear(runtime.clearedRaidIslands)
+    releaseAllBroughtMobs()
+
+    local prevSync = uiRefs.syncing
+    uiRefs.syncing = true
+    if uiRefs.autoBossToggle then uiRefs.autoBossToggle:Set(false) end
+    if uiRefs.autoFarmBonesToggle then uiRefs.autoFarmBonesToggle:Set(false) end
+    if uiRefs.autoKatakuriToggle then uiRefs.autoKatakuriToggle:Set(false) end
+    if uiRefs.autoRaidToggle then uiRefs.autoRaidToggle:Set(false) end
+    if uiRefs.autoDungeonToggle then uiRefs.autoDungeonToggle:Set(false) end
+    if uiRefs.autoChestMirageToggle then uiRefs.autoChestMirageToggle:Set(false) end
+    for _, tog in pairs(uiRefs.islandTweenToggles) do
+        if tog and tog.Set then tog:Set(false) end
+    end
+    uiRefs.syncing = prevSync
+
+    uiRefs.updateFarmStatus()
+    notify("Auto Farm", "Da dung toan bo Auto Farm (giu nguyen PvP/ESP/Settings).", nil, 2.5)
+end
+
+TabFarm:Button({
+    Title = "Dung Moi Auto Farm",
+    Desc = "Tat nhanh Boss, Bones, Katakuri, Raid, Dungeon, Chest Mirage va Tween Dao",
+    Callback = uiRefs.stopAllFarm,
+})
+
+bindSync(TabFarm:Slider({
     Title = "Do Cao Bay Tren Dau Quai",
-    Value = { Min = 5, Max = 60, Default = 15 },
+    Value = { Min = 5, Max = 60, Default = cfg.farmHeight },
     Step = 1,
     Callback = function(v) cfg.farmHeight = v end,
-})
+}), function() return cfg.farmHeight end)
 local farmTweenSlider, islandTweenSlider
 local syncingTweenSlider = false
 local function setUnifiedTweenSpeed(v, sourceSlider)
@@ -2988,13 +3703,13 @@ local function setUnifiedTweenSpeed(v, sourceSlider)
     syncingTweenSlider = false
 end
 
-farmTweenSlider = TabFarm:Slider({
+farmTweenSlider = bindSync(TabFarm:Slider({
     Title = "Toc Do Tween (Dung Chung Toan Hub)",
     Value = { Min = 100, Max = 600, Default = cfg.tweenSpeed },
     Step = 10,
     Callback = function(v) setUnifiedTweenSpeed(v, farmTweenSlider) end,
-})
-TabFarm:Toggle({
+}), function() return cfg.tweenSpeed end)
+bindSync(TabFarm:Toggle({
     Title = "Bring Mob (Gom Quai Khi Farm)",
     Desc = "Giu quai mem (khong Anchor) chi khi client giu Network Ownership, tu nha khi ra xa",
     Value = cfg.bringMobEnabled,
@@ -3002,35 +3717,35 @@ TabFarm:Toggle({
         cfg.bringMobEnabled = v
         if not v then releaseAllBroughtMobs() end
     end,
-})
-TabFarm:Slider({
+}), function() return cfg.bringMobEnabled end)
+bindSync(TabFarm:Slider({
     Title = "Pham Vi Gom Quai",
-    Value = { Min = 80, Max = 600, Default = 400 },
+    Value = { Min = 80, Max = 600, Default = cfg.bringMobRadius },
     Step = 10,
     Callback = function(v) cfg.bringMobRadius = v end,
-})
+}), function() return cfg.bringMobRadius end)
 
-TabFarm:Toggle({
+uiRefs.autoKatakuriToggle = bindSync(TabFarm:Toggle({
     Title = "Auto Farm Katakuri / Dough King",
     Value = cfg.autoKatakuriEnabled,
-    Callback = function(v) cfg.autoKatakuriEnabled = v if not v then runtime.autoKatakuriTarget = nil end end,
-})
-TabFarm:Toggle({
+    Callback = function(v) cfg.autoKatakuriEnabled = v if not v then runtime.autoKatakuriTarget = nil end uiRefs.updateFarmStatus() end,
+}), function() return cfg.autoKatakuriEnabled end)
+bindSync(TabFarm:Toggle({
     Title = "Auto Spawn Katakuri V1",
     Value = cfg.autoSpawnKatakuri,
     Callback = function(v) cfg.autoSpawnKatakuri = v end,
-})
+}), function() return cfg.autoSpawnKatakuri end)
 
-TabFarm:Toggle({
+uiRefs.autoFarmBonesToggle = bindSync(TabFarm:Toggle({
     Title = "Auto Farm Bones (Xuong)",
     Value = cfg.autoFarmBonesEnabled,
-    Callback = function(v) cfg.autoFarmBonesEnabled = v if not v then runtime.autoBoneTarget = nil end end,
-})
-TabFarm:Toggle({
+    Callback = function(v) cfg.autoFarmBonesEnabled = v if not v then runtime.autoBoneTarget = nil end uiRefs.updateFarmStatus() end,
+}), function() return cfg.autoFarmBonesEnabled end)
+bindSync(TabFarm:Toggle({
     Title = "Auto Doi Bones (Random Surprise)",
     Value = cfg.autoTradeBonesEnabled,
     Callback = function(v) cfg.autoTradeBonesEnabled = v end,
-})
+}), function() return cfg.autoTradeBonesEnabled end)
 
 local function collectBossNames()
     local list, seen = {}, {}
@@ -3048,26 +3763,26 @@ local function collectBossNames()
     return list
 end
 
-TabFarm:Toggle({
+uiRefs.autoBossToggle = bindSync(TabFarm:Toggle({
     Title = "Auto Farm Boss",
     Value = cfg.autoBossEnabled,
-    Callback = function(v) cfg.autoBossEnabled = v if not v then runtime.autoBossTarget = nil end end,
-})
-TabFarm:Toggle({
+    Callback = function(v) cfg.autoBossEnabled = v if not v then runtime.autoBossTarget = nil end uiRefs.updateFarmStatus() end,
+}), function() return cfg.autoBossEnabled end)
+bindSync(TabFarm:Toggle({
     Title = "Auto Hop Neu Het Boss",
     Value = cfg.autoBossHopEnabled,
     Callback = function(v) cfg.autoBossHopEnabled = v end,
-})
-TabFarm:Toggle({
+}), function() return cfg.autoBossHopEnabled end)
+bindSync(TabFarm:Toggle({
     Title = "Chi Farm Boss Da Chon",
     Value = cfg.customBossEnabled,
     Callback = function(v) cfg.customBossEnabled = v end,
-})
+}), function() return cfg.customBossEnabled end)
 
-local bossDropdown = TabFarm:Dropdown({
+local bossDropdown = bindSync(TabFarm:Dropdown({
     Title = "Chon Danh Sach Boss",
     Values = collectBossNames(),
-    Value = {},
+    Value = cfgMgr.boolMapToArray(cfg.selectedBosses),
     Multi = true,
     AllowNone = true,
     Callback = function(selected)
@@ -3077,7 +3792,7 @@ local bossDropdown = TabFarm:Dropdown({
             cfg.selectedBosses[name] = true
         end
     end,
-})
+}), function() return cfgMgr.boolMapActiveCopy(cfg.selectedBosses) end)
 
 TabFarm:Button({
     Title = "Lam Moi Danh Sach Boss",
@@ -3095,7 +3810,7 @@ TabFarm:Button({
     end,
 })
 
-TabFarm:Toggle({
+uiRefs.autoRaidToggle = bindSync(TabFarm:Toggle({
     Title = "Auto Raid",
     Desc = "Chi danh dao gan nhat, xong 5 dao bi da ve spawn tu ngung bay va tu danh lai khi vao tran moi",
     Value = cfg.autoRaidEnabled,
@@ -3105,91 +3820,94 @@ TabFarm:Toggle({
         runtime.raidLaneX = nil
         table.clear(runtime.clearedRaidIslands)
         if not v then runtime.autoRaidTarget = nil end
+        uiRefs.updateFarmStatus()
     end,
-})
-TabFarm:Toggle({
+}), function() return cfg.autoRaidEnabled end)
+uiRefs.autoDungeonToggle = bindSync(TabFarm:Toggle({
     Title = "Auto Dungeon",
     Value = cfg.autoDungeonEnabled,
     Callback = function(v)
         cfg.autoDungeonEnabled = v
         if not v then runtime.autoDungeonTarget = nil end
+        uiRefs.updateFarmStatus()
     end,
-})
+}), function() return cfg.autoDungeonEnabled end)
 
 -- ---------------- TAB: ISLANDS & TRIAL ----------------
-TabIslands:Toggle({
+bindSync(TabIslands:Toggle({
     Title = "Mirage Island ESP",
-    Value = false,
+    Value = cfg.islandEspList["Mirage Island"],
     Callback = function(v) cfg.islandEspList["Mirage Island"] = v end,
-})
-TabIslands:Toggle({
+}), function() return cfg.islandEspList["Mirage Island"] end)
+bindSync(TabIslands:Toggle({
     Title = "Kitsune Island ESP",
-    Value = false,
+    Value = cfg.islandEspList["Kitsune Island"],
     Callback = function(v) cfg.islandEspList["Kitsune Island"] = v end,
-})
-TabIslands:Toggle({
+}), function() return cfg.islandEspList["Kitsune Island"] end)
+bindSync(TabIslands:Toggle({
     Title = "Prehistoric Island ESP",
-    Value = false,
+    Value = cfg.islandEspList["Prehistoric Island"],
     Callback = function(v) cfg.islandEspList["Prehistoric Island"] = v end,
-})
+}), function() return cfg.islandEspList["Prehistoric Island"] end)
 
-islandTweenSlider = TabIslands:Slider({
+islandTweenSlider = bindSync(TabIslands:Slider({
     Title = "Toc Do Tween (Dung Chung Toan Hub)",
     Value = { Min = 100, Max = 600, Default = cfg.tweenSpeed },
     Step = 10,
     Callback = function(v) setUnifiedTweenSpeed(v, islandTweenSlider) end,
-})
-TabIslands:Toggle({
+}), function() return cfg.tweenSpeed end)
+uiRefs.islandTweenToggles["Mirage Island"] = bindSync(TabIslands:Toggle({
     Title = "Tween Mirage Island",
-    Value = false,
-    Callback = function(v) cfg.islandTweenEnabled["Mirage Island"] = v end,
-})
-TabIslands:Toggle({
+    Value = cfg.islandTweenEnabled["Mirage Island"],
+    Callback = function(v) cfg.islandTweenEnabled["Mirage Island"] = v uiRefs.updateFarmStatus() end,
+}), function() return cfg.islandTweenEnabled["Mirage Island"] end)
+uiRefs.islandTweenToggles["Kitsune Island"] = bindSync(TabIslands:Toggle({
     Title = "Tween Kitsune Island",
-    Value = false,
-    Callback = function(v) cfg.islandTweenEnabled["Kitsune Island"] = v end,
-})
-TabIslands:Toggle({
+    Value = cfg.islandTweenEnabled["Kitsune Island"],
+    Callback = function(v) cfg.islandTweenEnabled["Kitsune Island"] = v uiRefs.updateFarmStatus() end,
+}), function() return cfg.islandTweenEnabled["Kitsune Island"] end)
+uiRefs.islandTweenToggles["Prehistoric Island"] = bindSync(TabIslands:Toggle({
     Title = "Tween Prehistoric Island",
-    Value = false,
-    Callback = function(v) cfg.islandTweenEnabled["Prehistoric Island"] = v end,
-})
+    Value = cfg.islandTweenEnabled["Prehistoric Island"],
+    Callback = function(v) cfg.islandTweenEnabled["Prehistoric Island"] = v uiRefs.updateFarmStatus() end,
+}), function() return cfg.islandTweenEnabled["Prehistoric Island"] end)
 
-TabIslands:Toggle({
+uiRefs.autoChestMirageToggle = bindSync(TabIslands:Toggle({
     Title = "Auto Chest Mirage (Fix do cao)",
-    Value = false,
+    Value = cfg.autoChestMirage,
     Callback = function(v)
         cfg.autoChestMirage = v
         if not v then
             runtime.chestTarget = nil
             runtime.chestTargetSince = 0
         end
+        uiRefs.updateFarmStatus()
     end,
-})
-TabIslands:Dropdown({
+}), function() return cfg.autoChestMirage end)
+bindSync(TabIslands:Dropdown({
     Title = "Chest Style",
     Values = { "Tween", "TP" },
-    Value = "Tween",
+    Value = cfg.autoChestStyle,
     Callback = function(v)
         local s = extractDropdownSingle(v)
         if s then cfg.autoChestStyle = s end
     end,
-})
-TabIslands:Dropdown({
+}), function() return cfg.autoChestStyle end)
+bindSync(TabIslands:Dropdown({
     Title = "Loai Ruong Mirage",
     Values = { "All", "Fragment", "Mirage" },
-    Value = "All",
+    Value = cfg.autoChestType,
     Callback = function(v)
         local s = extractDropdownSingle(v)
         if s then cfg.autoChestType = s end
     end,
-})
+}), function() return cfg.autoChestType end)
 
-TabIslands:Toggle({
+bindSync(TabIslands:Toggle({
     Title = "Auto Upgrade Race (V4 Gear)",
-    Value = false,
+    Value = cfg.autoUpgradeRaceEnabled,
     Callback = function(v) cfg.autoUpgradeRaceEnabled = v end,
-})
+}), function() return cfg.autoUpgradeRaceEnabled end)
 
 local function startTrialGlide(targetPos, portalPos)
     runtime.trialGlideToken = (runtime.trialGlideToken or 0) + 1
@@ -3249,25 +3967,25 @@ TabIslands:Button({
 })
 
 -- ---------------- TAB: FRUIT & SEA ----------------
-TabFruit:Toggle({
+bindSync(TabFruit:Toggle({
     Title = "Fruit ESP (Trai Roi Tren Map)",
-    Value = false,
+    Value = cfg.fruitEspEnabled,
     Callback = function(v) cfg.fruitEspEnabled = v end,
-})
-TabFruit:Toggle({
+}), function() return cfg.fruitEspEnabled end)
+bindSync(TabFruit:Toggle({
     Title = "Auto Cat Trai Vao Kho (Store)",
-    Value = false,
+    Value = cfg.autoStoreFruitEnabled,
     Callback = function(v) cfg.autoStoreFruitEnabled = v end,
-})
-TabFruit:Toggle({
+}), function() return cfg.autoStoreFruitEnabled end)
+bindSync(TabFruit:Toggle({
     Title = "Auto Random Fruit (Zioles/Cousin)",
-    Value = false,
+    Value = cfg.autoRandomFruitEnabled,
     Callback = function(v) cfg.autoRandomFruitEnabled = v end,
-})
+}), function() return cfg.autoRandomFruitEnabled end)
 TabFruit:Button({
     Title = "Cat Tat Ca Trai Ngay (1 Click)",
     Callback = function()
-        local count = storeAllFruits()
+        local count = storeAllFruits(true)
         notify("Fruit Store", count > 0 and ("Da cat " .. count .. " trai!") or "Khong co trai nao de cat.", "package")
     end,
 })
@@ -3290,46 +4008,46 @@ boatStatusPara = TabFruit:Paragraph({
     Title = "Trang Thai Thuyen",
     Desc = "Dang quet thuyen...",
 })
-TabFruit:Slider({
+bindSync(TabFruit:Slider({
     Title = "Toc Do Thuyen (Boat MaxSpeed)",
-    Value = { Min = 150, Max = 700, Default = 200 },
+    Value = { Min = 150, Max = 700, Default = cfg.boatSpeed },
     Step = 10,
     Callback = function(v) cfg.boatSpeed = v updateBoatSpeeds() end,
-})
+}), function() return cfg.boatSpeed end)
 local flyBoatToggle
-flyBoatToggle = TabFruit:Toggle({
+flyBoatToggle = bindSync(TabFruit:Toggle({
     Title = "Fly Boat (Bay Thuyen Pro)",
     Desc = "Tu nhan thuyen khi ngoi lai, WASD theo camera, xuyen dao & tu neo khi dung day (chinh do cao bang thanh truot)",
-    Value = false,
+    Value = cfg.flyBoatEnabled,
     Callback = function(v)
         cfg.flyBoatEnabled = v
         if not v then
             releaseBoat()
         end
     end,
-})
-TabFruit:Slider({
+}), function() return cfg.flyBoatEnabled end)
+bindSync(TabFruit:Slider({
     Title = "Toc Do Fly Boat",
-    Value = { Min = 100, Max = 1000, Default = 250 },
+    Value = { Min = 100, Max = 1000, Default = cfg.flyBoatSpeed },
     Step = 10,
     Callback = function(v) cfg.flyBoatSpeed = v end,
-})
-TabFruit:Slider({
+}), function() return cfg.flyBoatSpeed end)
+bindSync(TabFruit:Slider({
     Title = "Do Cao Fly Boat",
-    Value = { Min = 20, Max = 600, Default = 135 },
+    Value = { Min = 20, Max = 600, Default = cfg.flyBoatHeight },
     Step = 5,
     Callback = function(v) cfg.flyBoatHeight = v end,
-})
-TabFruit:Dropdown({
+}), function() return cfg.flyBoatHeight end)
+bindSync(TabFruit:Dropdown({
     Title = "Kieu Bay Thuyen",
     Values = { "Smooth Level", "Follow Camera Look" },
-    Value = "Smooth Level",
+    Value = cfg.flyBoatStyle,
     Callback = function(v)
         local s = extractDropdownSingle(v)
         if s then cfg.flyBoatStyle = s end
     end,
-})
-TabFruit:Dropdown({
+}), function() return cfg.flyBoatStyle end)
+bindSync(TabFruit:Dropdown({
     Title = "Khi Roi Ghe Thuyen",
     Desc = "Giu Anchored=false + LinearVelocity de ben Server & nguoi khac thay thuyen van bay",
     Values = { "Lo Lung Tai Cho (Server)", "Bay Theo Minh", "Ha Xuong Bien" },
@@ -3338,8 +4056,8 @@ TabFruit:Dropdown({
         local s = extractDropdownSingle(v)
         if s then cfg.flyBoatOffSeatMode = s end
     end,
-})
-TabFruit:Dropdown({
+}), function() return cfg.flyBoatOffSeatMode end)
+bindSync(TabFruit:Dropdown({
     Title = "Chon Thuyen De Mua Lai",
     Values = { "Guardian", "MarineGrandBrigade", "GrandBrigade", "Miracle", "The Sentinel", "Lantern", "Beast Hunter", "Sleigh" },
     Value = cfg.selectedBoatName,
@@ -3347,7 +4065,7 @@ TabFruit:Dropdown({
         local s = extractDropdownSingle(v)
         if s then cfg.selectedBoatName = s end
     end,
-})
+}), function() return cfg.selectedBoatName end)
 TabFruit:Button({
     Title = "Reset -> Mua Thuyen (Tiki) -> Bay Ve Cho Cu",
     Desc = "Luu toa do hien tai, reset ve Tiki mua thuyen va bay nguoc ra dung Speed & Do Cao Fly Boat (bam lan nua de huy)",
@@ -3396,7 +4114,7 @@ TabFruit:Button({
 local hbToggleUi, hbSizeUi, hbShowUi, hbMobInput
 local partToggleUis = {}
 
-TabHitbox:Dropdown({
+bindSync(TabHitbox:Dropdown({
     Title = "Doi Tuong Hitbox",
     Values = { "Self", "Players", "Mobs" },
     Value = "Self",
@@ -3405,47 +4123,53 @@ TabHitbox:Dropdown({
         if not s then return end
         local map = { Self = "self", Players = "others", Mobs = "mob" }
         cfg.currentHBT = map[s] or "self"
+        local prevSync = uiRefs.syncing
+        uiRefs.syncing = true
         if hbToggleUi then pcall(function() hbToggleUi:Set(cfg.hitboxEnabled[cfg.currentHBT]) end) end
         if hbSizeUi then pcall(function() hbSizeUi:Set(cfg.hitboxSize[cfg.currentHBT]) end) end
         if hbShowUi then pcall(function() hbShowUi:Set(cfg.showHitbox[cfg.currentHBT]) end) end
         for p, tog in pairs(partToggleUis) do
             pcall(function() tog:Set(cfg.selectedBodyParts[cfg.currentHBT][p] == true) end)
         end
+        uiRefs.syncing = prevSync
     end,
-})
+}), function()
+    local rev = { self = "Self", others = "Players", mob = "Mobs" }
+    return rev[cfg.currentHBT] or "Self"
+end)
 
-hbToggleUi = TabHitbox:Toggle({
+hbToggleUi = bindSync(TabHitbox:Toggle({
     Title = "Bat Hitbox",
-    Value = false,
+    Value = cfg.hitboxEnabled[cfg.currentHBT],
     Callback = function(v)
         cfg.hitboxEnabled[cfg.currentHBT] = v
         if not v then disableHitbox(cfg.currentHBT) end
     end,
-})
-hbSizeUi = TabHitbox:Slider({
+}), function() return cfg.hitboxEnabled[cfg.currentHBT] end)
+hbSizeUi = bindSync(TabHitbox:Slider({
     Title = "Hitbox Size",
-    Value = { Min = 5, Max = 500, Default = 10 },
+    Value = { Min = 5, Max = 500, Default = cfg.hitboxSize[cfg.currentHBT] },
     Step = 1,
     Callback = function(v) cfg.hitboxSize[cfg.currentHBT] = v end,
-})
-hbShowUi = TabHitbox:Toggle({
+}), function() return cfg.hitboxSize[cfg.currentHBT] end)
+hbShowUi = bindSync(TabHitbox:Toggle({
     Title = "Hien Khung Hitbox (ForceField)",
-    Value = false,
+    Value = cfg.showHitbox[cfg.currentHBT],
     Callback = function(v) cfg.showHitbox[cfg.currentHBT] = v end,
-})
-hbMobInput = TabHitbox:Input({
+}), function() return cfg.showHitbox[cfg.currentHBT] end)
+hbMobInput = bindSync(TabHitbox:Input({
     Title = "Mob Folder Path (cho che do Mobs)",
     Value = cfg.mobPath,
     Placeholder = "workspace.Enemies",
     Callback = function(v) if v ~= "" then cfg.mobPath = v end end,
-})
+}), function() return cfg.mobPath end)
 
 for _, pName in ipairs(bodyPartNames) do
-    partToggleUis[pName] = TabHitbox:Toggle({
+    partToggleUis[pName] = bindSync(TabHitbox:Toggle({
         Title = "Bo Phan: " .. pName,
-        Value = false,
+        Value = cfg.selectedBodyParts[cfg.currentHBT][pName] == true,
         Callback = function(v) cfg.selectedBodyParts[cfg.currentHBT][pName] = v end,
-    })
+    }), function() return cfg.selectedBodyParts[cfg.currentHBT][pName] == true end)
 end
 
 TabHitbox:Button({
@@ -3467,93 +4191,205 @@ TabHitbox:Button({
 })
 
 -- ---------------- TAB: PLAYER & UTILS ----------------
-TabUtils:Toggle({
+bindSync(TabUtils:Toggle({
     Title = "TP Walk Speed",
-    Value = false,
+    Value = cfg.tpEnabled,
     Callback = function(v) cfg.tpEnabled = v end,
-})
-TabUtils:Slider({
+}), function() return cfg.tpEnabled end)
+bindSync(TabUtils:Slider({
     Title = "He So Toc Do Di Bo",
-    Value = { Min = 1, Max = 12, Default = 2 },
+    Value = { Min = 1, Max = 12, Default = cfg.tpSpeed },
     Step = 0.5,
     Callback = function(v) cfg.tpSpeed = v end,
-})
-TabUtils:Toggle({
+}), function() return cfg.tpSpeed end)
+bindSync(TabUtils:Toggle({
     Title = "Infinity Sky Jump",
-    Value = false,
+    Value = cfg.infinityJumpEnabled,
     Callback = function(v)
         cfg.infinityJumpEnabled = v
         local c = getChar()
         if not v and c then c:SetAttribute("SkyjumpBoost", nil) end
     end,
-})
-TabUtils:Toggle({
+}), function() return cfg.infinityJumpEnabled end)
+bindSync(TabUtils:Toggle({
     Title = "Custom Jump Height",
-    Value = false,
+    Value = cfg.jumpHeightEnabled,
     Callback = function(v) cfg.jumpHeightEnabled = v end,
-})
-TabUtils:Slider({
+}), function() return cfg.jumpHeightEnabled end)
+bindSync(TabUtils:Slider({
     Title = "Jump Height",
-    Value = { Min = 7.2, Max = 400, Default = 7.2 },
+    Value = { Min = 7.2, Max = 400, Default = cfg.jumpHeightValue },
     Step = 1,
     Callback = function(v) cfg.jumpHeightValue = v end,
-})
-TabUtils:Slider({
+}), function() return cfg.jumpHeightValue end)
+bindSync(TabUtils:Slider({
     Title = "Dash Length",
-    Value = { Min = 0, Max = 300, Default = 0 },
+    Value = { Min = 0, Max = 300, Default = cfg.dashLengthValue },
     Step = 5,
     Callback = function(v) cfg.dashLengthValue = v end,
-})
-TabUtils:Toggle({
+}), function() return cfg.dashLengthValue end)
+bindSync(TabUtils:Toggle({
     Title = "Water Walk (Di Tren Nuoc)",
     Value = cfg.waterWalkEnabled,
     Callback = function(v) cfg.waterWalkEnabled = v end,
-})
-TabUtils:Toggle({
+}), function() return cfg.waterWalkEnabled end)
+bindSync(TabUtils:Toggle({
     Title = "Anti Water (Chong Chim)",
     Value = cfg.antiWaterEnabled,
     Callback = function(v) cfg.antiWaterEnabled = v end,
-})
-TabUtils:Toggle({
+}), function() return cfg.antiWaterEnabled end)
+bindSync(TabUtils:Toggle({
     Title = "Anti AFK",
     Value = cfg.antiAfkEnabled,
     Callback = function(v) cfg.antiAfkEnabled = v end,
-})
+}), function() return cfg.antiAfkEnabled end)
 
-TabUtils:Toggle({
+bindSync(TabUtils:Toggle({
     Title = "Player ESP",
-    Value = false,
+    Value = cfg.espEnabled,
     Callback = function(v)
         cfg.espEnabled = v
         if not v then clearBillboardMap(state.espBillboards) end
     end,
-})
-TabUtils:Toggle({
+}), function() return cfg.espEnabled end)
+bindSync(TabUtils:Toggle({
     Title = "ESP: Hien Ten & Khoang Cach",
-    Value = true,
+    Value = cfg.espShowText,
     Callback = function(v) cfg.espShowText = v end,
-})
-TabUtils:Toggle({
+}), function() return cfg.espShowText end)
+bindSync(TabUtils:Toggle({
     Title = "ESP: Hien Thanh Mau",
-    Value = true,
+    Value = cfg.espShowBar,
     Callback = function(v) cfg.espShowBar = v end,
+}), function() return cfg.espShowBar end)
+
+uiRefs.serverStatusPara = TabUtils:Paragraph({
+    Title = "Trang Thai Server Hien Tai",
+    Desc = "Dang do ping & thong tin server...",
+})
+
+function uiRefs.updateServerStatus()
+    if not uiRefs.serverStatusPara then return end
+    local pingMs = nil
+    pcall(function()
+        local net = Stats and Stats:FindFirstChild("Network")
+        local item = net and net:FindFirstChild("ServerStatsItem")
+        local dataPing = item and item:FindFirstChild("Data Ping")
+        if dataPing then
+            pingMs = math.floor(dataPing:GetValue() + 0.5)
+        end
+    end)
+    local plrCount = #Players:GetPlayers()
+    local maxPlr = Players.MaxPlayers or 12
+    local jobId = tostring(game.JobId or "")
+    local shortJob = (jobId ~= "") and jobId:sub(1, 8) or "N/A"
+    local text = string.format(
+        "Ping: %s | Nguoi choi: %d/%d | JobId: %s",
+        pingMs and (tostring(pingMs) .. "ms") or "N/A",
+        plrCount,
+        maxPlr,
+        shortJob
+    )
+    if text ~= runtime.lastServerStatusText then
+        runtime.lastServerStatusText = text
+        pcall(function() uiRefs.serverStatusPara:SetDesc(text) end)
+    end
+end
+
+TabUtils:Button({
+    Title = "Copy JobId",
+    Desc = "Sao chep JobId server hien tai vao clipboard",
+    Callback = function()
+        local jobId = tostring(game.JobId or "")
+        if jobId == "" then
+            notify("Server Info", "Khong lay duoc JobId server hien tai.", nil, 2.5)
+            return
+        end
+        local clipFn = setclipboard or toclipboard
+        if type(clipFn) == "function" then
+            local ok = pcall(clipFn, jobId)
+            if ok then
+                notify("Server Info", "Da copy JobId: " .. jobId:sub(1, 12) .. "...", nil, 2.5)
+            else
+                notify("Server Info", "Khong the copy JobId vao clipboard.", nil, 2.5)
+            end
+        else
+            notify("Server Info", "Executor khong ho tro clipboard. JobId: " .. jobId:sub(1, 12) .. "...", nil, 3)
+        end
+    end,
 })
 
 hopStatusPara = TabUtils:Paragraph({
-    Title = "Server Hopper",
-    Desc = "Bam nut ben duoi de tim server it nguoi.",
+    Title = "Server Hopper Pro (Region)",
+    Desc = "Bam Scan Server de lay danh sach Region that (vd Singapore ping ~50ms), chon Kieu Hop roi bam Hop.",
 })
 TabUtils:Button({
-    Title = "Small Server Hop",
-    Callback = executeHop,
+    Title = "1. Scan Server & Cap Nhat Region",
+    Desc = "Quet truc tiep tu __ServerBrowser (co Region, so nguoi & Bounty that)",
+    Callback = triggerScanRegions,
 })
+do
+    local initRegions = { "All Regions", "Singapore", "Hong Kong", "Malaysia", "Indonesia", "Japan", "United States", "Germany" }
+    local hasSavedRegion = false
+    for _, r in ipairs(initRegions) do
+        if r == cfg.hopRegion then hasSavedRegion = true break end
+    end
+    if not hasSavedRegion and type(cfg.hopRegion) == "string" and cfg.hopRegion ~= "" then
+        table.insert(initRegions, cfg.hopRegion)
+    end
+    hopRegionDropdown = bindSync(TabUtils:Dropdown({
+        Title = "2. Chon Region Server",
+        Values = initRegions,
+        Value = cfg.hopRegion,
+        Callback = function(v)
+            local s = extractDropdownSingle(v)
+            if s then
+                cfg.hopRegion = (s:gsub("%s*%(%d+%)$", ""))
+                if cfg.autoLoadConfig then cfgMgr.save() end
+            end
+        end,
+    }), function()
+        local rawVals = hopRegionDropdown and hopRegionDropdown.Raw and hopRegionDropdown.Raw.Values
+        if type(rawVals) == "table" then
+            local target = tostring(cfg.hopRegion or "All Regions"):lower()
+            for _, opt in ipairs(rawVals) do
+                if type(opt) == "string" and (opt:gsub("%s*%(%d+%)$", "")):lower() == target then
+                    return opt
+                end
+            end
+        end
+        return cfg.hopRegion
+    end)
+end
+bindSync(TabUtils:Dropdown({
+    Title = "3. Kieu Hop",
+    Values = { "Lowest Player (It Nguoi Nhat)", "High Bounty (Bounty Cao Nhat)" },
+    Value = cfg.hopSortMode,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then
+            cfg.hopSortMode = s
+            if cfg.autoLoadConfig then cfgMgr.save() end
+        end
+    end,
+}), function() return cfg.hopSortMode end)
 TabUtils:Button({
-    Title = "Old-like Server Hop (<= 3 nguoi)",
-    Callback = function() hopToOldServer("4h") end,
+    Title = "4. Hop Server Ngay",
+    Desc = "Hop dung Region & Kieu Hop da chon, tu thu server ke neu day/loi (bam lai de huy)",
+    Callback = function() startServerHop() end,
 })
+bindSync(TabUtils:Toggle({
+    Title = "Tu Chay Lai Hub Sau Khi Hop",
+    Desc = "Dung queue_on_teleport tu nap lai script tu GitHub khi qua server moi",
+    Value = cfg.hopAutoReexec,
+    Callback = function(v)
+        cfg.hopAutoReexec = v
+        if cfg.autoLoadConfig then cfgMgr.save() end
+    end,
+}), function() return cfg.hopAutoReexec end)
 TabUtils:Button({
-    Title = "Old-like Fast Scan (<= 5 nguoi)",
-    Callback = function() hopToOldServer("3h45") end,
+    Title = "Rejoin Server Hien Tai",
+    Callback = rejoinCurrentServer,
 })
 TabUtils:Button({
     Title = "Remove Fog & Tang FPS",
@@ -3580,6 +4416,102 @@ TabUtils:Button({
 })
 
 -- ---------------- TAB: SETTINGS ----------------
+local FPS_BOOST_CLASSES = {
+    ParticleEmitter = true,
+    Trail = true,
+    Smoke = true,
+    Fire = true,
+    Sparkles = true,
+}
+
+function uiRefs.setFpsBoost(enabled)
+    local fb = state.fpsBoost
+    fb.token = (fb.token or 0) + 1
+    local myToken = fb.token
+
+    if enabled then
+        if fb.active then return end
+        fb.active = true
+        if fb.origGlobalShadows == nil then
+            fb.origGlobalShadows = Lighting.GlobalShadows
+        end
+        pcall(function() Lighting.GlobalShadows = false end)
+
+        local function disableEffect(inst)
+            if inst and FPS_BOOST_CLASSES[inst.ClassName] then
+                if fb.origEffects[inst] == nil then
+                    local okG, cur = pcall(function() return inst.Enabled end)
+                    if okG then fb.origEffects[inst] = cur end
+                end
+                pcall(function()
+                    if inst.Enabled then inst.Enabled = false end
+                end)
+            end
+        end
+
+        if not fb.descConn then
+            fb.descConn = workspace.DescendantAdded:Connect(function(inst)
+                if fb.active and state.alive then
+                    disableEffect(inst)
+                end
+            end)
+        end
+
+        task.spawn(function()
+            local list = workspace:GetDescendants()
+            for i = 1, #list do
+                if not fb.active or not state.alive or fb.token ~= myToken then return end
+                disableEffect(list[i])
+                if i % 400 == 0 then
+                    task.wait()
+                end
+            end
+        end)
+    else
+        if fb.descConn then
+            pcall(function() fb.descConn:Disconnect() end)
+            fb.descConn = nil
+        end
+        if not fb.active and fb.origGlobalShadows == nil and next(fb.origEffects) == nil then
+            return
+        end
+        fb.active = false
+        if fb.origGlobalShadows ~= nil then
+            pcall(function() Lighting.GlobalShadows = fb.origGlobalShadows end)
+            fb.origGlobalShadows = nil
+        end
+        for inst, origEnabled in pairs(fb.origEffects) do
+            if inst and inst.Parent then
+                pcall(function() inst.Enabled = origEnabled end)
+            end
+            fb.origEffects[inst] = nil
+        end
+    end
+end
+
+function uiRefs.applyLoadedConfigEffects()
+    pcall(function() Fluent:SetTheme(cfg.uiTheme or "Dark") end)
+    pcall(function() Fluent:ToggleTransparency(cfg.uiTransparency ~= false) end)
+    pcall(function() Fluent:ToggleAcrylic(cfg.uiAcrylic == true) end)
+    local kc = cfgMgr.resolveKeyCode(cfg.uiMinimizeKey, Enum.KeyCode.RightControl)
+    pcall(function()
+        Fluent.MinimizeKey = kc
+        Window.MinimizeKey = kc
+    end)
+    uiRefs.setFpsBoost(cfg.fpsBoostEnabled == true)
+    syncCombatConnections()
+    applyFastM1()
+    updateBoatSpeeds()
+    if not cfg.bringMobEnabled then releaseAllBroughtMobs() end
+    if not cfg.flyBoatEnabled then releaseBoat() end
+    if not cfg.pvpSpectateEnabled then restoreSpectateCamera() end
+    if not cfg.espEnabled then clearBillboardMap(state.espBillboards) end
+    for _, tt in ipairs({ "self", "others", "mob" }) do
+        if not cfg.hitboxEnabled[tt] then disableHitbox(tt) end
+    end
+    uiRefs.updateFarmStatus()
+end
+
 local themeList = { "Dark", "Darker", "Light", "Aqua", "Amethyst", "Rose" }
 pcall(function()
     if type(Fluent.Themes) == "table" and #Fluent.Themes > 0 then
@@ -3587,48 +4519,118 @@ pcall(function()
     end
 end)
 
-TabSettings:Dropdown({
+bindSync(TabSettings:Dropdown({
     Title = "Chon Giao Dien (Theme)",
     Values = themeList,
-    Value = "Dark",
+    Value = cfg.uiTheme,
     Callback = function(v)
         local s = extractDropdownSingle(v)
-        if s then pcall(function() Fluent:SetTheme(s) end) end
+        if s then
+            cfg.uiTheme = s
+            pcall(function() Fluent:SetTheme(s) end)
+        end
     end,
-})
-TabSettings:Toggle({
+}), function() return cfg.uiTheme end)
+bindSync(TabSettings:Toggle({
     Title = "Hieu Ung Trong Suot (Transparency)",
-    Value = true,
+    Value = cfg.uiTransparency,
     Callback = function(v)
+        cfg.uiTransparency = v
         pcall(function() Fluent:ToggleTransparency(v) end)
     end,
-})
-TabSettings:Toggle({
+}), function() return cfg.uiTransparency end)
+bindSync(TabSettings:Toggle({
     Title = "Hieu Ung Acrylic Blur",
     Desc = "Mac dinh tat de mo hub sieu nhe",
-    Value = false,
+    Value = cfg.uiAcrylic,
     Callback = function(v)
+        cfg.uiAcrylic = v
         pcall(function() Fluent:ToggleAcrylic(v) end)
     end,
-})
-TabSettings:Keybind({
+}), function() return cfg.uiAcrylic end)
+bindSync(TabSettings:Keybind({
     Title = "Phim Tat An/Hien Hub",
-    Value = "RightControl",
+    Value = cfg.uiMinimizeKey,
     Callback = function(v)
-        local kc = Enum.KeyCode[v]
+        local kc = cfgMgr.resolveKeyCode(v, nil)
         if kc then
+            cfg.uiMinimizeKey = kc.Name
             pcall(function()
                 Fluent.MinimizeKey = kc
                 Window.MinimizeKey = kc
             end)
         end
     end,
+}), function() return cfg.uiMinimizeKey end)
+bindSync(TabSettings:Toggle({
+    Title = "FPS Boost (Giam Hieu Ung Nhe)",
+    Desc = "Tat bong & Particle/Trail/Smoke/Fire/Sparkles trong workspace (co the bat lai binh thuong)",
+    Value = cfg.fpsBoostEnabled,
+    Callback = function(v)
+        cfg.fpsBoostEnabled = v
+        uiRefs.setFpsBoost(v)
+    end,
+}), function() return cfg.fpsBoostEnabled end)
+
+bindSync(TabSettings:Toggle({
+    Title = "Tu Load Config Khi Vao Game",
+    Desc = "Tu dong nap j4f_bf_config.json (Region Hop, Tween, PvP, Theme...) khi mo hub",
+    Value = cfg.autoLoadConfig,
+    Callback = function(v)
+        cfg.autoLoadConfig = v
+        cfgMgr.save()
+    end,
+}), function() return cfg.autoLoadConfig end)
+bindSync(TabSettings:Toggle({
+    Title = "Load Ca Trang Thai Bat Farm",
+    Desc = "Mac dinh tat de an toan — bat neu muon tu chay lai cac nut Farm/Aura da luu",
+    Value = cfg.autoLoadFarmToggles,
+    Callback = function(v)
+        cfg.autoLoadFarmToggles = v
+        cfgMgr.save()
+    end,
+}), function() return cfg.autoLoadFarmToggles end)
+TabSettings:Button({
+    Title = "Luu Config Ngay",
+    Desc = "Luu cau hinh hien tai vao j4f_bf_config.json",
+    Callback = function()
+        local ok, err = cfgMgr.save()
+        if ok then
+            notify("Config", "Da luu cau hinh vao " .. cfgMgr.FILE, nil, 2.5)
+        else
+            notify("Config", "Loi luu config: " .. tostring(err), nil, 3)
+        end
+    end,
+})
+TabSettings:Button({
+    Title = "Tai Lai Config",
+    Desc = "Doc lai j4f_bf_config.json va dong bo giao dien",
+    Callback = function()
+        local ok, err = cfgMgr.load(true)
+        if ok then
+            uiRefs.syncAll()
+            uiRefs.applyLoadedConfigEffects()
+            notify("Config", "Da tai lai cau hinh tu " .. cfgMgr.FILE, nil, 2.5)
+        else
+            notify("Config", "Khong tai duoc config: " .. tostring(err), nil, 3)
+        end
+    end,
+})
+TabSettings:Button({
+    Title = "Reset Mac Dinh",
+    Desc = "Dua toan bo cau hinh ve mac dinh an toan",
+    Callback = function()
+        cfgMgr.reset()
+        uiRefs.syncAll()
+        uiRefs.applyLoadedConfigEffects()
+        notify("Config", "Da dat lai cau hinh mac dinh.", nil, 2.5)
+    end,
 })
 TabSettings:Button({
     Title = "Unload & Don Dep Hub",
     Desc = "Ngat toan bo loop, ket noi va xoa GUI sach se",
     Callback = function()
-        if _G.J4F_BF_CLEANUP then _G.J4F_BF_CLEANUP() end
+        if cleanupSelf then cleanupSelf() end
     end,
 })
 
@@ -3677,10 +4679,14 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
     end
 
     if cfg.infinityJumpEnabled then
-        c:SetAttribute("SkyjumpBoost", 3000)
+        if c:GetAttribute("SkyjumpBoost") ~= 3000 then
+            c:SetAttribute("SkyjumpBoost", 3000)
+        end
     end
     if cfg.dashLengthValue > 0 then
-        c:SetAttribute("DashLength", cfg.dashLengthValue)
+        if c:GetAttribute("DashLength") ~= cfg.dashLengthValue then
+            c:SetAttribute("DashLength", cfg.dashLengthValue)
+        end
     end
     if cfg.jumpHeightEnabled then
         hum.UseJumpPower = false
@@ -3738,17 +4744,17 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
                 movedByHub = true
             elseif runtime.chestTarget and runtime.chestTarget.Parent then
                 local chestPos = runtime.chestTarget.Position
-                if runtime.chestTargetSince > 0 and tick() - runtime.chestTargetSince > 6 then
+                if runtime.chestTargetSince > 0 and os.clock() - runtime.chestTargetSince > 6 then
                     runtime.touchedChests[runtime.chestTarget.Parent] = true
                     runtime.chestTarget = nil
                     runtime.chestTargetSince = 0
                 elseif cfg.autoChestStyle == "TP" then
-                    if tick() - runtime.lastLootTime >= 1.2 then
+                    if os.clock() - runtime.lastLootTime >= 1.2 then
                         hrp.CFrame = CFrame.new(chestPos + Vector3.new(0, 2, 0))
                         runtime.touchedChests[runtime.chestTarget.Parent] = true
                         runtime.chestTarget = nil
                         runtime.chestTargetSince = 0
-                        runtime.lastLootTime = tick()
+                        runtime.lastLootTime = os.clock()
                     end
                     movedByHub = true
                 else
@@ -3885,7 +4891,7 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
                         end
                     end
 
-                    local bob = Vector3.new(0, math.sin(tick() * 3) * 0.04, 0) -- chong Roblox physics sleep
+                    local bob = Vector3.new(0, math.sin(os.clock() * 3) * 0.04, 0) -- chong Roblox physics sleep
                     if cfg.flyBoatOffSeatMode == "Bay Theo Minh" then
                         local goal = hrp.Position + Vector3.new(0, 35, 0)
                         local cur = runtime.boatTarget or seat.Position
@@ -3982,7 +4988,7 @@ spawnLoop(0.15, function()
         end
     end
 
-    if (tick() - runtime.lastDeath < 5) or (tick() - runtime.dTick < 2) then
+    if (runtime.lastDeath > 0 and os.clock() - runtime.lastDeath < 5) or (runtime.dTick > 0 and os.clock() - runtime.dTick < 2) then
         spamAllPortals()
     end
 
@@ -4058,8 +5064,8 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
             -- Het boss song -> tha tu do (khong treo bay tren EnemySpawns) va cho Auto Hop chay dung
             runtime.autoBossTarget = nil
             if cfg.autoBossHopEnabled then
-                if runtime.lastBossDeadTime == 0 then runtime.lastBossDeadTime = tick() end
-                if tick() - runtime.lastBossDeadTime > 5 then
+                if runtime.lastBossDeadTime == 0 then runtime.lastBossDeadTime = os.clock() end
+                if os.clock() - runtime.lastBossDeadTime > 5 then
                     runtime.lastBossDeadTime = 0
                     executeHop()
                 end
@@ -4288,8 +5294,8 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
                     if nearestUncleared.dist < 300 then
                         local waitNeeded = runtime.raidFoughtOnIsland and 0.45 or 1.2
                         if runtime.raidIslandEmptySince == 0 then
-                            runtime.raidIslandEmptySince = tick()
-                        elseif tick() - runtime.raidIslandEmptySince >= waitNeeded then
+                            runtime.raidIslandEmptySince = os.clock()
+                        elseif os.clock() - runtime.raidIslandEmptySince >= waitNeeded then
                             for i = 1, nearestUncleared.idx do
                                 runtime.clearedRaidIslands[i] = true
                             end
@@ -4338,7 +5344,7 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
     end
 
     -- Auto Skill trigger (fake input qua Global.casFunc -> vua chat vua dung chieu + Silent Quai rieng)
-    if cfg.autoSkillEnabled and (tick() - runtime.lastSkillCast >= cfg.autoSkillDelay) then
+    if cfg.autoSkillEnabled and (os.clock() - runtime.lastSkillCast >= cfg.autoSkillDelay) then
         local nearby = getAuraTargets(120, cfg.auraTargetMobs, cfg.auraTargetPlayers)
         if #nearby > 0 then
             local tgt = nearby[1]
@@ -4361,7 +5367,7 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
                 end)
             end
 
-            runtime.lastSkillCast = tick()
+            runtime.lastSkillCast = os.clock()
             for keyName, keyEnum in pairs(keyNameMap) do
                 if cfg.autoSkillKeys[keyName] then
                     castSkillNative(keyEnum, 0.06)
@@ -4371,6 +5377,7 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
     end
 
     updatePlayerESP()
+    uiRefs.updateFarmStatus()
 end)
 
 -- Secondary Background Poller (Buso, Hitbox, Islands, Boats, Chests)
@@ -4426,7 +5433,7 @@ spawnLoop(0.5, function()
             end
             if bestChest ~= runtime.chestTarget then
                 runtime.chestTarget = bestChest
-                runtime.chestTargetSince = bestChest and tick() or 0
+                runtime.chestTargetSince = bestChest and os.clock() or 0
             end
             if #chestFolder:GetChildren() == 0 then
                 table.clear(runtime.touchedChests)
@@ -4442,10 +5449,11 @@ end)
 local last2s, last10s = 0, 0
 spawnLoop(1.0, function()
     if Fluent and Fluent.Unloaded and state.alive then
-        if _G.J4F_BF_CLEANUP then pcall(_G.J4F_BF_CLEANUP) end
+        if cleanupSelf then pcall(cleanupSelf) end
         return
     end
-    local now = tick()
+    local now = os.clock()
+    uiRefs.updateServerStatus()
     updateFruitESP()
     if cfg.autoSpawnKatakuri then
         local commF = getCommF()
@@ -4488,18 +5496,49 @@ spawnLoop(1.0, function()
             if commF then pcall(function() commF:InvokeServer("EnablePvp") end) end
         end
     end
-    if now % 1200 < 1.2 then
-        table.clear(runtime.hoppedServers)
+    if now % 300 < 1.2 then
+        pruneHopHistory()
     end
 end)
 
 -- PvP RenderStepped Loop (FOV Circle + Silent Aim State + Camera Lock + Spectate)
 trackConn(RunService.RenderStepped:Connect(function()
     if not state.alive then return end
+    if not cfg.pvpAimEnabled and not cfg.pvpSpectateEnabled and not runtime.pvpEvading then
+        if not runtime.pvpIdleCleaned then
+            runtime.pvpCachedTarget = nil
+            runtime.pvpCachedHRP = nil
+            runtime.pvpCachedHum = nil
+            runtime.pvpLastTargetScan = 0
+            runtime.pvpLockedPlayer = nil
+            if runtime.pvpFovCircle then
+                runtime.pvpFovCircle.Visible = false
+            end
+            if _G.J4F_SILENT_STATE then
+                _G.J4F_SILENT_STATE.active = false
+                _G.J4F_SILENT_STATE.pos = nil
+                _G.J4F_SILENT_STATE.part = nil
+            end
+            local cam = workspace.CurrentCamera
+            local myHum = getHum()
+            if cam and myHum and cam.CameraSubject ~= myHum and cam.CameraSubject and cam.CameraSubject:IsA("Humanoid") then
+                pcall(function() cam.CameraSubject = myHum end)
+            end
+            local idleStr = "Chua khoa muc tieu nao."
+            if runtime.pvpStatusText ~= idleStr then
+                runtime.pvpStatusText = idleStr
+                pcall(function() pvpStatusPara:SetDesc(idleStr) end)
+            end
+            runtime.pvpIdleCleaned = true
+        end
+        return
+    end
+    runtime.pvpIdleCleaned = false
+
     local needTarget = cfg.pvpAimEnabled or cfg.pvpSpectateEnabled
     local tPlayer, tHRP, tHum = nil, nil, nil
     if needTarget then
-        local now = tick()
+        local now = os.clock()
         local cachedValid = runtime.pvpCachedHRP and runtime.pvpCachedHRP.Parent
             and runtime.pvpCachedHum and runtime.pvpCachedHum.Parent and runtime.pvpCachedHum.Health > 0
         if not cachedValid or now - runtime.pvpLastTargetScan >= 0.08 then
@@ -4599,8 +5638,10 @@ end))
 --============================================================
 -- CLEANUP REGISTRATION
 --============================================================
-_G.J4F_BF_CLEANUP = function()
+cleanupSelf = function()
+    if not state.alive then return end
     state.alive = false
+    runtime.hopInProgress = false
     runtime.manualTrialGlide = false
     runtime.boatReturnActive = false
     runtime.pvpEvading = false
@@ -4629,13 +5670,23 @@ _G.J4F_BF_CLEANUP = function()
     end
     restoreSpectateCamera()
     clearCharConns()
+    if runtime.auraConnection then
+        pcall(function() runtime.auraConnection:Disconnect() end)
+        runtime.auraConnection = nil
+    end
+    if runtime.fruitConnection then
+        pcall(function() runtime.fruitConnection:Disconnect() end)
+        runtime.fruitConnection = nil
+    end
+    if runtime.gunShootConnection then
+        pcall(function() runtime.gunShootConnection:Disconnect() end)
+        runtime.gunShootConnection = nil
+    end
     for _, conn in ipairs(state.connections) do
         pcall(function() conn:Disconnect() end)
     end
     table.clear(state.connections)
-    runtime.auraConnection = nil
-    runtime.fruitConnection = nil
-    runtime.gunShootConnection = nil
+    uiRefs.setFpsBoost(false)
     ensureAntiGravity(getHRP(), false)
     setNoClip(false)
     releaseAllBroughtMobs()
@@ -4664,18 +5715,35 @@ _G.J4F_BF_CLEANUP = function()
     if Fluent and not Fluent.Unloaded then
         pcall(function() Fluent:Destroy() end)
     end
-    _G.J4F_WINDOW = nil
+    if _G.J4F_WINDOW == Window then
+        _G.J4F_WINDOW = nil
+    end
+    if _G.J4F_BF_CLEANUP_V2 == cleanupSelf then
+        _G.J4F_BF_CLEANUP_V2 = nil
+    end
+    _G.J4F_DIAG = nil
 end
+_G.J4F_BF_CLEANUP_V2 = cleanupSelf
 
 if STATE and STATE.onCleanup then
     STATE.onCleanup(function()
-        if _G.J4F_BF_CLEANUP then
-            pcall(_G.J4F_BF_CLEANUP)
+        if cleanupSelf then
+            pcall(cleanupSelf)
         end
     end)
 end
 
-_G.J4F_DIAG = { cfg = cfg, runtime = runtime, state = state }
+if _G.J4F_DEBUG == true then
+    _G.J4F_DIAG = { cfg = cfg, runtime = runtime, state = state, scanServers = scanServerBrowser, filterServers = filterAndSortServers }
+else
+    _G.J4F_DIAG = nil
+end
+if cfg.fpsBoostEnabled then
+    uiRefs.setFpsBoost(true)
+end
 pcall(function() Window:SelectTab(1) end)
 syncCombatConnections()
+applyFastM1()
+uiRefs.updateFarmStatus()
+uiRefs.updateServerStatus()
 notify("J4F Blox Fruits", "Da tai Fluent Hub sieu nhe! Moi tinh nang da san sang.", nil, 4)
