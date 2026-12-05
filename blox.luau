@@ -21,6 +21,7 @@ local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
+local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
 local Stats = game:GetService("Stats")
 local VirtualUser = game:GetService("VirtualUser")
@@ -40,6 +41,7 @@ local state = {
     espBillboards = {},
     islandEspBillboards = {},
     fruitEspBillboards = {},
+    berryEspBillboards = {},
     originalHitbox = setmetatable({}, { __mode = "k" }),
     tweenVelocity = nil,
     tweenAttachment = nil,
@@ -391,6 +393,7 @@ cfg = {
     autoStoreFruitEnabled = false,
     autoRandomFruitEnabled = false,
     fruitEspEnabled = false,
+    berryEspEnabled = false,
     boatSpeed = 200,
     flyBoatEnabled = false,
     flyBoatSpeed = 250,
@@ -613,7 +616,7 @@ cfgMgr.PREF_KEYS = {
     "autoSpawnKatakuri", "autoTradeBonesEnabled", "autoBossHopEnabled", "customBossEnabled", "selectedBosses",
     "islandEspList", "autoChestStyle", "autoChestType", "autoUpgradeRaceEnabled",
     -- Fruit & Sea prefs
-    "autoStoreFruitEnabled", "autoRandomFruitEnabled", "fruitEspEnabled",
+    "autoStoreFruitEnabled", "autoRandomFruitEnabled", "fruitEspEnabled", "berryEspEnabled",
     "boatSpeed", "flyBoatSpeed", "flyBoatHeight", "flyBoatStyle", "flyBoatOffSeatMode", "selectedBoatName",
     -- Hitbox prefs
     "hitboxSize", "showHitbox", "selectedBodyParts", "mobPath",
@@ -1957,6 +1960,141 @@ local function updateFruitESP()
         if not active[obj] then
             if bb then bb:Destroy() end
             state.fruitEspBillboards[obj] = nil
+        end
+    end
+end
+
+local BERRY_COLORS = {
+    ["White Cloud Berry"] = Color3.fromRGB(245, 250, 255),
+    ["Pink Pig Berry"] = Color3.fromRGB(255, 130, 210),
+    ["Blue Icicle Berry"] = Color3.fromRGB(95, 205, 255),
+    ["Purple Jelly Berry"] = Color3.fromRGB(190, 120, 255),
+    ["Red Cherry Berry"] = Color3.fromRGB(255, 85, 95),
+    ["Green Toad Berry"] = Color3.fromRGB(80, 235, 125),
+    ["Yellow Star Berry"] = Color3.fromRGB(255, 230, 80),
+    ["Orange Berry"] = Color3.fromRGB(255, 155, 65),
+}
+
+local function clearBerryESP()
+    if next(state.berryEspBillboards) == nil then return end
+    for k, entry in pairs(state.berryEspBillboards) do
+        if type(entry) == "table" then
+            if entry.bb and entry.bb.Parent then pcall(function() entry.bb:Destroy() end) end
+            if entry.att and entry.att.Parent then pcall(function() entry.att:Destroy() end) end
+        elseif entry and entry.Parent then
+            pcall(function() entry:Destroy() end)
+        end
+        state.berryEspBillboards[k] = nil
+    end
+end
+
+local function updateBerryESP()
+    if not cfg.berryEspEnabled then
+        clearBerryESP()
+        return
+    end
+    local hrp = getHRP()
+    local terrain = workspace.Terrain
+    if not terrain then return end
+    local uiParent = (type(gethui) == "function" and pcall(gethui) and gethui())
+        or game:GetService("CoreGui")
+        or player:FindFirstChildOfClass("PlayerGui")
+        or terrain
+
+    local seenBushes = {}
+    local active = {}
+    local function processBush(bush)
+        if not bush or not bush.Parent or seenBushes[bush] then return end
+        seenBushes[bush] = true
+
+        local counts = nil
+        local primaryName = nil
+        local primaryAttrKey = nil
+        for attrName, attrVal in pairs(bush:GetAttributes()) do
+            if type(attrName) == "string" and attrName:sub(1, 12) == "_BerryCFrame" and type(attrVal) == "string" and attrVal:find("Berry", 1, true) then
+                if not counts then counts = {} end
+                counts[attrVal] = (counts[attrVal] or 0) + 1
+                if not primaryName then
+                    primaryName = attrVal
+                    primaryAttrKey = attrName
+                end
+            end
+        end
+        if not counts then return end
+
+        local parentModel = bush.Parent
+        local pos = nil
+        local bushCF = parentModel:GetAttribute("CFrame")
+        if typeof(bushCF) == "CFrame" then
+            local localOffset = primaryAttrKey and parentModel:GetAttribute(primaryAttrKey)
+            if typeof(localOffset) == "CFrame" then
+                pos = bushCF:ToWorldSpace(localOffset).Position
+            else
+                pos = bushCF.Position
+            end
+        end
+        if not pos then
+            pos = getInstancePos(parentModel)
+        end
+        if not pos then return end
+
+        active[bush] = true
+        local parts = {}
+        for bName, cnt in pairs(counts) do
+            table.insert(parts, cnt > 1 and (bName .. " x" .. tostring(cnt)) or bName)
+        end
+        table.sort(parts)
+        local displayName = table.concat(parts, " + ")
+        local berryColor = BERRY_COLORS[primaryName] or Color3.fromRGB(255, 190, 240)
+
+        local entry = state.berryEspBillboards[bush]
+        if not entry or not entry.att or not entry.att.Parent or not entry.bb or not entry.bb.Parent then
+            if entry then
+                if entry.bb and entry.bb.Parent then pcall(function() entry.bb:Destroy() end) end
+                if entry.att and entry.att.Parent then pcall(function() entry.att:Destroy() end) end
+            end
+            local att = Instance.new("Attachment")
+            att.Name = "J4F_BerryAnchor"
+            att.WorldPosition = pos + Vector3.new(0, 2.5, 0)
+            att.Parent = terrain
+
+            local newBB, lbl = createLabelBillboard("J4F_BerryESP", att, berryColor)
+            newBB.Size = UDim2.new(0, 240, 0, 32)
+            newBB.StudsOffset = Vector3.new(0, 1.5, 0)
+            newBB.MaxDistance = math.huge
+            newBB.Parent = uiParent
+            if lbl then
+                lbl.Size = UDim2.new(1, 0, 1, 0)
+            end
+            entry = { att = att, bb = newBB, lbl = lbl }
+            state.berryEspBillboards[bush] = entry
+        else
+            entry.att.WorldPosition = pos + Vector3.new(0, 2.5, 0)
+        end
+
+        local lbl = entry.lbl or (entry.bb and entry.bb:FindFirstChild("InfoLabel"))
+        if lbl then
+            lbl.TextColor3 = berryColor
+            local dist = hrp and math.floor((hrp.Position - pos).Magnitude) or 0
+            local text = string.format("%s [%dm]", displayName, dist)
+            if lbl.Text ~= text then
+                lbl.Text = text
+            end
+        end
+    end
+
+    for _, bush in ipairs(CollectionService:GetTagged("BerryBush")) do
+        processBush(bush)
+    end
+    for _, bush in ipairs(CollectionService:GetTagged("BerryBushStreamed")) do
+        processBush(bush)
+    end
+
+    for bush, entry in pairs(state.berryEspBillboards) do
+        if not active[bush] then
+            if entry.bb and entry.bb.Parent then pcall(function() entry.bb:Destroy() end) end
+            if entry.att and entry.att.Parent then pcall(function() entry.att:Destroy() end) end
+            state.berryEspBillboards[bush] = nil
         end
     end
 end
@@ -3973,6 +4111,15 @@ bindSync(TabFruit:Toggle({
     Callback = function(v) cfg.fruitEspEnabled = v end,
 }), function() return cfg.fruitEspEnabled end)
 bindSync(TabFruit:Toggle({
+    Title = "Berry ESP (White Cloud, Pink Pig...)",
+    Desc = "Quet toan map qua BerryBush (hien ten + mau rieng tung loai Berry)",
+    Value = cfg.berryEspEnabled,
+    Callback = function(v)
+        cfg.berryEspEnabled = v
+        updateBerryESP()
+    end,
+}), function() return cfg.berryEspEnabled end)
+bindSync(TabFruit:Toggle({
     Title = "Auto Cat Trai Vao Kho (Store)",
     Value = cfg.autoStoreFruitEnabled,
     Callback = function(v) cfg.autoStoreFruitEnabled = v end,
@@ -5455,6 +5602,7 @@ spawnLoop(1.0, function()
     local now = os.clock()
     uiRefs.updateServerStatus()
     updateFruitESP()
+    updateBerryESP()
     if cfg.autoSpawnKatakuri then
         local commF = getCommF()
         if commF then
@@ -5697,6 +5845,7 @@ cleanupSelf = function()
     clearBillboardMap(state.espBillboards)
     clearBillboardMap(state.islandEspBillboards)
     clearBillboardMap(state.fruitEspBillboards)
+    clearBerryESP()
     if state.lastFoamState ~= nil then
         pcall(function() workspace._WorldOrigin["Foam;"].CanCollide = false end)
     end
