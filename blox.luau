@@ -28,6 +28,10 @@ local VirtualUser = game:GetService("VirtualUser")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local player = Players.LocalPlayer
+while not player do
+    Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+    player = Players.LocalPlayer
+end
 local isMobile = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
 
 --============================================================
@@ -2195,7 +2199,7 @@ local asiaRegionPriority = {
 local function scanServerBrowser(bucketsToScan)
     if runtime.hopScanning then
         while runtime.hopScanning and state.alive do task.wait(0.05) end
-        return runtime.hopScannedServers
+        return runtime.hopScannedServers, runtime.hopLastRegionCount or 0
     end
     runtime.hopScanning = true
     local sb = ReplicatedStorage:FindFirstChild("__ServerBrowser")
@@ -2204,42 +2208,73 @@ local function scanServerBrowser(bucketsToScan)
     local list = {}
     local regionCounts = {}
 
-    if sb and sb:IsA("RemoteFunction") then
-        local countBuckets = bucketsToScan or 40
-        local done = 0
-        for i = 1, countBuckets do
-            task.delay((i - 1) * 0.015, function()
-                local ok, res = pcall(function() return sb:InvokeServer(i) end)
-                if ok and type(res) == "table" then
-                    for jobId, info in pairs(res) do
-                        if type(jobId) == "string" and type(info) == "table" and not merged[jobId] then
-                            merged[jobId] = true
-                            local cnt = tonumber(info.Count) or 0
-                            local bounty = tonumber(info.Bounty) or 0
-                            local reg = tostring(info.Region or "Unknown")
-                            local country = extractRegionCountry(reg)
-                            local lastUpd = tonumber(info.__LastUpdate) or 0
-                            table.insert(list, {
-                                id = jobId,
-                                playing = cnt,
-                                maxPlayers = maxP,
-                                bounty = bounty,
-                                region = reg,
-                                country = country,
-                                lastUpdate = lastUpd,
-                            })
-                            if cnt >= 1 and cnt < maxP and country ~= "???" then
-                                regionCounts[country] = (regionCounts[country] or 0) + 1
-                            end
-                        end
-                    end
+    local function ingestBucket(bucketIdx, res)
+        if type(res) ~= "table" then return 0 end
+        local added = 0
+        for jobId, info in pairs(res) do
+            if type(jobId) == "string" and type(info) == "table" and not merged[jobId] then
+                merged[jobId] = true
+                added += 1
+                local cnt = tonumber(info.Count) or 0
+                local bounty = tonumber(info.Bounty) or 0
+                local reg = tostring(info.Region or "Unknown")
+                local country = extractRegionCountry(reg)
+                local lastUpd = tonumber(info.__LastUpdate) or 0
+                table.insert(list, {
+                    id = jobId,
+                    playing = cnt,
+                    maxPlayers = maxP,
+                    bounty = bounty,
+                    region = reg,
+                    country = country,
+                    lastUpdate = lastUpd,
+                })
+                if cnt >= 1 and cnt < maxP and country ~= "???" then
+                    regionCounts[country] = (regionCounts[country] or 0) + 1
                 end
-                done += 1
-            end)
+            end
         end
-        local t0 = os.clock()
-        while state.alive and done < countBuckets and os.clock() - t0 < 8 do
-            task.wait(0.05)
+        if added > 0 then
+            runtime.hopLastGoodBucket = bucketIdx
+        end
+        return added
+    end
+
+    if sb and sb:IsA("RemoteFunction") then
+        -- Fast path: thu lai bucket da tim thay truoc do trong cung server (~0.1s)
+        local fastHit = false
+        if runtime.hopLastGoodBucket then
+            local okFast, resFast = pcall(function() return sb:InvokeServer(runtime.hopLastGoodBucket) end)
+            if okFast and ingestBucket(runtime.hopLastGoodBucket, resFast) >= 50 then
+                fastHit = true
+            end
+        end
+
+        if not fastHit then
+            -- Quet du 1..100 bucket giong ServerBrowser goc cua Blox Fruits (server nam ngau nhien o 1 bucket trong 1..100)
+            local countBuckets = bucketsToScan or 100
+            local done = 0
+            for i = 1, countBuckets do
+                task.delay((i - 1) * 0.015, function()
+                    if not state.alive then
+                        done += 1
+                        return
+                    end
+                    local ok, res = pcall(function() return sb:InvokeServer(i) end)
+                    if not ok then
+                        task.wait(0.25)
+                        ok, res = pcall(function() return sb:InvokeServer(i) end)
+                    end
+                    if ok then
+                        ingestBucket(i, res)
+                    end
+                    done += 1
+                end)
+            end
+            local t0 = os.clock()
+            while state.alive and done < countBuckets and os.clock() - t0 < 12 do
+                task.wait(0.05)
+            end
         end
     end
 
@@ -2252,6 +2287,7 @@ local function scanServerBrowser(bucketsToScan)
     for cName in pairs(regionCounts) do
         table.insert(regionNames, cName)
     end
+    runtime.hopLastRegionCount = #regionNames
     table.sort(regionNames, function(a, b)
         local pa = asiaRegionPriority[a] or 99
         local pb = asiaRegionPriority[b] or 99
@@ -2400,9 +2436,9 @@ trackConn(TeleportService.TeleportInitFailed:Connect(function(failedPlayer, tele
 end))
 
 local function triggerScanRegions()
-    setHopStatus("Dang quet danh sach server & Region tu __ServerBrowser...")
+    setHopStatus("Dang quet danh sach server & Region (1..100) tu __ServerBrowser...")
     task.spawn(function()
-        local list, regionCount = scanServerBrowser(40)
+        local list, regionCount = scanServerBrowser(100)
         if not state.alive then return end
         if #list == 0 then
             setHopStatus("Khong lay duoc danh sach server tu __ServerBrowser (thu lai sau vai giay).")
@@ -2445,7 +2481,7 @@ local function startServerHop(sortModeOverride)
         -- Tu dong scan neu chua scan hoac danh sach da cu > 45s
         if #runtime.hopScannedServers == 0 or (os.clock() - runtime.hopLastScanTime > 45) then
             setHopStatus("Dang quet server (" .. tostring(cfg.hopRegion) .. ")...")
-            scanServerBrowser(40)
+            scanServerBrowser(100)
             if not state.alive or not runtime.hopInProgress then return end
         end
 
