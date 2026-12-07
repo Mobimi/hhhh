@@ -722,8 +722,8 @@
 
   <script>
     (function () {
-      // Sau khi deploy cloudflare-worker/worker.js, dán URL Worker vào đây (vd: 'https://bf-stock.ten-cua-ong.workers.dev')
-      const DEFAULT_WORKER_URL = '';
+      // Cloudflare Worker realtime proxy (15s edge cache, fallback tu dong sang stock.json neu Worker loi)
+      const DEFAULT_WORKER_URL = 'https://bf-stock.realayako.workers.dev';
 
       const LOCAL_HIST_KEY = 'bf_stock_history_v1';
       const LOCAL_WORKER_KEY = 'bf_stock_worker_url';
