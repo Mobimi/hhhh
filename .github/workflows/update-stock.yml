@@ -2,7 +2,7 @@ name: Update Blox Fruits Stock
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '1,4,8,15,30,45 * * * *'
   push:
     branches:
       - main

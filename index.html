@@ -624,23 +624,31 @@
         }
       }
 
-      async function fetchJson(url) {
-        const res = await fetch(url, { cache: 'no-store' });
+      async function fetchJson(url, headers) {
+        const res = await fetch(url, { cache: 'no-store', headers: headers || undefined });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
       }
 
-      async function loadStock() {
+      async function loadStock(forceApi) {
         if (state.busy) return;
         state.busy = true;
         el.dot.className = 'dot is-loading';
         el.btnRefresh.disabled = true;
         try {
           const ts = Date.now();
-          const candidates = await Promise.allSettled([
+          const reqs = [
             fetchJson(`https://raw.githubusercontent.com/Mobimi/hhhh/main/stock.json?t=${ts}`),
             fetchJson(`./stock.json?t=${ts}`),
-          ]);
+          ];
+          if (forceApi || anyDue) {
+            reqs.push(
+              fetchJson(`https://api.github.com/repos/Mobimi/hhhh/contents/stock.json?ref=main&t=${ts}`, {
+                Accept: 'application/vnd.github.raw+json',
+              })
+            );
+          }
+          const candidates = await Promise.allSettled(reqs);
           let best = null;
           for (const c of candidates) {
             if (c.status === 'fulfilled' && c.value) {
@@ -676,9 +684,9 @@
         });
       });
 
-      el.btnRefresh.addEventListener('click', loadStock);
+      el.btnRefresh.addEventListener('click', () => loadStock(true));
 
-      loadStock();
+      loadStock(false);
       setInterval(tick, 1000);
       setInterval(() => {
         if (document.hidden) return;
