@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-07T05:10:54.185Z",
+  "updatedAt": "2026-12-07T05:18:53.946Z",
   "source": "vulcanvalues.com",
   "normal": {
     "nextReset": "2026-12-07T08:00:12.118Z",
@@ -11,7 +11,7 @@
         "color": "#8d8d8d",
         "beli": "$100,000",
         "robux": "R$ 250",
-        "image": "https://vulcanvalues.com/img/items/smoke.webp"
+        "image": "./img/items/smoke.webp"
       }
     ]
   },
@@ -25,7 +25,7 @@
         "color": "#8d8d8d",
         "beli": "$30,000",
         "robux": "R$ 100",
-        "image": "https://vulcanvalues.com/img/items/blade.webp"
+        "image": "./img/items/blade.webp"
       },
       {
         "name": "Smoke",
@@ -33,7 +33,7 @@
         "color": "#8d8d8d",
         "beli": "$100,000",
         "robux": "R$ 250",
-        "image": "https://vulcanvalues.com/img/items/smoke.webp"
+        "image": "./img/items/smoke.webp"
       },
       {
         "name": "Flame",
@@ -41,7 +41,7 @@
         "color": "#1fc22d",
         "beli": "$250,000",
         "robux": "R$ 550",
-        "image": "https://vulcanvalues.com/img/items/flame.webp"
+        "image": "./img/items/flame.webp"
       },
       {
         "name": "Rubber",
@@ -49,7 +49,7 @@
         "color": "#2d6fc2",
         "beli": "$750,000",
         "robux": "R$ 1,200",
-        "image": "https://vulcanvalues.com/img/items/rubber.webp"
+        "image": "./img/items/rubber.webp"
       },
       {
         "name": "Mammoth",
@@ -57,7 +57,7 @@
         "color": "#c27a2d",
         "beli": "$2,700,000",
         "robux": "R$ 2,350",
-        "image": "https://vulcanvalues.com/img/items/mammoth.webp"
+        "image": "./img/items/mammoth.webp"
       }
     ]
   }

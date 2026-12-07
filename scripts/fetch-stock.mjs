@@ -1,10 +1,12 @@
-import { readFile, writeFile } from 'node:fs/promises';
-import { resolve, dirname } from 'node:path';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { resolve, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SOURCE_URL = 'https://vulcanvalues.com/fragments/stock';
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const OUT_PATH = resolve(__dirname, '..', 'stock.json');
+const ROOT_DIR = resolve(__dirname, '..');
+const OUT_PATH = resolve(ROOT_DIR, 'stock.json');
+const IMG_DIR = resolve(ROOT_DIR, 'img', 'items');
 
 function decodeEntities(str) {
   return String(str || '')
@@ -14,6 +16,45 @@ function decodeEntities(str) {
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
     .trim();
+}
+
+async function fileExists(p) {
+  try {
+    await access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function ensureLocalImage(remoteUrl) {
+  if (!remoteUrl) return '';
+  const cleanUrl = remoteUrl.split('?')[0];
+  const fileName = basename(cleanUrl).replace(/[^a-zA-Z0-9._-]/g, '');
+  if (!fileName) return '';
+
+  const localAbs = resolve(IMG_DIR, fileName);
+  const localRel = `./img/items/${fileName}`;
+
+  if (await fileExists(localAbs)) {
+    return localRel;
+  }
+
+  try {
+    const res = await fetch(remoteUrl, {
+      headers: { 'User-Agent': 'BloxFruitsStockViewer/1.0' },
+    });
+    if (!res.ok) return '';
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > 0) {
+      await mkdir(IMG_DIR, { recursive: true });
+      await writeFile(localAbs, buf);
+      return localRel;
+    }
+  } catch {
+    // Ignore single icon download failure
+  }
+  return '';
 }
 
 function parseBoard(html, boardId) {
@@ -66,6 +107,15 @@ function parseBoard(html, boardId) {
   };
 }
 
+async function localizeImages(board) {
+  for (const f of board.fruits) {
+    if (f.image && f.image.startsWith('http')) {
+      const localRel = await ensureLocalImage(f.image);
+      if (localRel) f.image = localRel;
+    }
+  }
+}
+
 async function main() {
   const res = await fetch(SOURCE_URL, {
     headers: {
@@ -83,6 +133,10 @@ async function main() {
   if (normal.fruits.length === 0 && mirage.fruits.length === 0) {
     throw new Error('Parsed 0 fruits from both Normal and Mirage boards; aborting write');
   }
+
+  // Self-host fruit icons under ./img/items/ to avoid CORP: same-origin block on GitHub Pages
+  await localizeImages(normal);
+  await localizeImages(mirage);
 
   const nextPayload = {
     source: 'vulcanvalues.com',
