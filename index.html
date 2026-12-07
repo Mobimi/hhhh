@@ -707,7 +707,10 @@
   <div class="modal-backdrop" id="history-modal" role="dialog" aria-modal="true" aria-labelledby="history-modal-title">
     <div class="modal-panel">
       <div class="modal-head">
-        <h2 class="modal-title" id="history-modal-title">Lịch sử Stock trước đó</h2>
+        <div>
+          <h2 class="modal-title" id="history-modal-title">Lịch sử Stock trước đó</h2>
+          <div class="section-sub">Tự lưu trong 10 ngày · Cũ hơn 10 ngày tự xóa</div>
+        </div>
         <button class="btn-close" id="btn-close-history" type="button">Đóng</button>
       </div>
       <div class="modal-tabs" role="tablist">
@@ -727,6 +730,9 @@
 
       const LOCAL_HIST_KEY = 'bf_stock_history_v1';
       const LOCAL_WORKER_KEY = 'bf_stock_worker_url';
+      const HISTORY_RETENTION_MS = 10 * 24 * 60 * 60 * 1000;
+      const MAX_HISTORY_NORMAL = 65;
+      const MAX_HISTORY_MIRAGE = 130;
 
       const RARITY_ORDER = {
         Mythical: 1,
@@ -880,7 +886,16 @@
         } catch {}
       }
 
+      function isWithinRetention(atIso, nowMs) {
+        if (!atIso) return true;
+        const ts = Date.parse(atIso);
+        if (Number.isNaN(ts)) return true;
+        return nowMs - ts <= HISTORY_RETENTION_MS;
+      }
+
       function mergeBoardHistory(currentBoard, serverList, localList, cycleHours) {
+        const nowMs = Date.now();
+        const maxEntries = cycleHours === 4 ? MAX_HISTORY_NORMAL : MAX_HISTORY_MIRAGE;
         const curSig = currentBoard ? fruitSig(currentBoard.fruits) : '';
         const combined = [];
         const seen = new Set();
@@ -888,6 +903,7 @@
         const addEntry = (raw) => {
           const entry = normalizeHistoryEntry(raw);
           if (!entry) return;
+          if (!isWithinRetention(entry.at, nowMs)) return;
           const sig = fruitSig(entry.fruits);
           if (!sig || sig === curSig) return;
           const key = `${sig}|${entry.at ? entry.at.slice(0, 13) : 'prev'}`;
@@ -900,13 +916,16 @@
 
         if (currentBoard && Array.isArray(currentBoard.previous) && currentBoard.previous.length > 0) {
           const changedTs = Date.parse(currentBoard.changedAt || '');
-          const prevAt = changedTs ? new Date(changedTs - cycleHours * 3600 * 1000).toISOString() : null;
+          const prevAt = changedTs
+            ? new Date(changedTs - cycleHours * 3600 * 1000).toISOString()
+            : new Date(nowMs).toISOString();
           addEntry({ at: prevAt, fruits: currentBoard.previous });
         }
         for (const item of serverList || []) addEntry(item);
         for (const item of localList || []) addEntry(item);
 
-        return combined.slice(0, 20);
+        combined.sort((a, b) => (Date.parse(b.at || '') || 0) - (Date.parse(a.at || '') || 0));
+        return combined.slice(0, maxEntries);
       }
 
       function updateHistorySummary() {

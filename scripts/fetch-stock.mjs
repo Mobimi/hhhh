@@ -6,7 +6,10 @@ const VULCAN_URL = 'https://vulcanvalues.com/fragments/stock';
 const BFVALUES_URL = 'https://bloxfruitsvalues.com/stock';
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const MAX_HISTORY = 20;
+const HISTORY_RETENTION_DAYS = 10;
+const HISTORY_RETENTION_MS = HISTORY_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+const MAX_HISTORY_NORMAL = 65;
+const MAX_HISTORY_MIRAGE = 130;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = resolve(__dirname, '..');
@@ -277,21 +280,32 @@ function fruitSignature(fruits) {
     .join(',');
 }
 
-function updateBoardHistory(existingList, prevBoard, nextBoard, cycleHours) {
-  const list = Array.isArray(existingList) ? existingList.slice(0, MAX_HISTORY) : [];
+function isWithinRetention(atIso, nowMs) {
+  if (!atIso) return true;
+  const ts = Date.parse(atIso);
+  if (Number.isNaN(ts)) return true;
+  return nowMs - ts <= HISTORY_RETENTION_MS;
+}
+
+function updateBoardHistory(existingList, prevBoard, nextBoard, cycleHours, maxEntries) {
+  const nowMs = Date.now();
+  const list = Array.isArray(existingList)
+    ? existingList.filter((e) => e && isWithinRetention(e.at, nowMs)).slice(0, maxEntries)
+    : [];
   const nextSig = fruitSignature(nextBoard.fruits);
   const prevSig = prevBoard ? fruitSignature(prevBoard.fruits) : '';
 
   const pushUnique = (entry) => {
     const sig = fruitSignature(entry.fruits);
     if (!sig || sig === nextSig) return;
+    if (!isWithinRetention(entry.at, nowMs)) return;
     if (list.length > 0 && fruitSignature(list[0].fruits) === sig) return;
     list.unshift(entry);
   };
 
   if (prevBoard && prevSig && prevSig !== nextSig) {
     pushUnique({
-      at: prevBoard.changedAt || prevBoard.nextReset || new Date().toISOString(),
+      at: prevBoard.changedAt || prevBoard.nextReset || new Date(nowMs).toISOString(),
       fruits: prevBoard.fruits.map((f) => ({
         name: f.name,
         rarity: f.rarity || '',
@@ -303,7 +317,7 @@ function updateBoardHistory(existingList, prevBoard, nextBoard, cycleHours) {
     const changedTs = Date.parse(nextBoard.changedAt || '');
     const prevAt = changedTs
       ? new Date(changedTs - cycleHours * 3600 * 1000).toISOString()
-      : null;
+      : new Date(nowMs).toISOString();
     pushUnique({
       at: prevAt,
       fruits: nextBoard.previous.map((name) => ({
@@ -315,7 +329,7 @@ function updateBoardHistory(existingList, prevBoard, nextBoard, cycleHours) {
     });
   }
 
-  return list.slice(0, MAX_HISTORY);
+  return list.filter((e) => isWithinRetention(e.at, nowMs)).slice(0, maxEntries);
 }
 
 async function main() {
@@ -363,8 +377,8 @@ async function main() {
   }
 
   const nextHistory = {
-    normal: updateBoardHistory(prevObj?.history?.normal, prevObj?.normal, result.normal, 4),
-    mirage: updateBoardHistory(prevObj?.history?.mirage, prevObj?.mirage, result.mirage, 2),
+    normal: updateBoardHistory(prevObj?.history?.normal, prevObj?.normal, result.normal, 4, MAX_HISTORY_NORMAL),
+    mirage: updateBoardHistory(prevObj?.history?.mirage, prevObj?.mirage, result.mirage, 2, MAX_HISTORY_MIRAGE),
   };
 
   const prevComparable = prevObj
