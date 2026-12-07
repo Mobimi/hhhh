@@ -1,6 +1,675 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Blox Fruits Stock — Normal &amp; Mirage</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --surface: #121620;
+      --surface-hover: #181e2c;
+      --border: #222938;
+      --text: #f3f5f8;
+      --muted: #8b95a7;
+      --accent: #38bdf8;
+      --mirage: #c084fc;
+      --warn: #fbbf24;
+      --due: #fb7185;
+      --radius: 12px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .wrap {
+      max-width: 640px;
+      margin: 0 auto;
+      padding: 20px 16px 48px;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .brand h1 {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .sync-meta {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #22c55e;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .dot.is-loading {
+      background: var(--warn);
+    }
+
+    .dot.is-error {
+      background: var(--due);
+    }
+
+    .btn-refresh {
+      appearance: none;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 13px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease, transform 100ms ease;
+      white-space: nowrap;
+    }
+
+    .btn-refresh:hover {
+      background: var(--surface-hover);
+      border-color: #334155;
+    }
+
+    .btn-refresh:active {
+      transform: scale(0.97);
+    }
+
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 4px;
+      border-radius: 11px;
+      margin-bottom: 18px;
+    }
+
+    .tab-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 140ms ease, color 140ms ease;
+    }
+
+    .tab-btn.is-active {
+      background: #1f2738;
+      color: var(--text);
+    }
+
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .section-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    .section-card.is-hidden {
+      display: none;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.015);
+    }
+
+    .section-title-group {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .section-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .section-title {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .section-title.normal {
+      color: var(--accent);
+    }
+
+    .section-title.mirage {
+      color: var(--mirage);
+    }
+
+    .count-pill {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      background: #1b2232;
+      border: 1px solid var(--border);
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+
+    .section-sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .timer-box {
+      text-align: right;
+      flex-shrink: 0;
+    }
+
+    .timer-val {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-size: 18px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+
+    .timer-val.is-soon {
+      color: var(--warn);
+    }
+
+    .timer-val.is-due {
+      color: var(--due);
+      font-size: 14px;
+    }
+
+    .timer-label {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 1px;
+    }
+
+    .fruit-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .fruit-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 16px;
+      border-bottom: 1px solid rgba(34, 41, 56, 0.7);
+      position: relative;
+      transition: background 120ms ease;
+    }
+
+    .fruit-row:last-child {
+      border-bottom: 0;
+    }
+
+    .fruit-row:hover {
+      background: var(--surface-hover);
+    }
+
+    .fruit-row::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 8px;
+      bottom: 8px;
+      width: 3px;
+      border-radius: 0 3px 3px 0;
+      background: var(--rc, #8d8d8d);
+    }
+
+    .fruit-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 9px;
+      background: #0e121a;
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+
+    .fruit-icon img {
+      width: 36px;
+      height: 36px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .fruit-icon .fallback {
+      font-weight: 700;
+      font-size: 15px;
+      color: var(--rc, var(--muted));
+    }
+
+    .fruit-info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .fruit-name {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .fruit-rarity {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--rc, var(--muted));
+    }
+
+    .fruit-prices {
+      text-align: right;
+      flex-shrink: 0;
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .price-beli {
+      font-size: 13px;
+      font-weight: 600;
+      color: #4ade80;
+    }
+
+    .price-robux {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 1px;
+    }
+
+    .empty-state {
+      padding: 22px 16px;
+      text-align: center;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .footer {
+      margin-top: 22px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .footer a {
+      color: var(--muted);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+
+    @media (max-width: 440px) {
+      .wrap {
+        padding: 14px 12px 36px;
+      }
+      .section-head {
+        padding: 12px 13px;
+      }
+      .fruit-row {
+        padding: 10px 13px;
+      }
+      .timer-val {
+        font-size: 16px;
+      }
+    }
+  </style>
+</head>
 <body>
-Hello world
+  <main class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <h1>Blox Fruits Stock</h1>
+        <div class="sync-meta">
+          <span class="dot is-loading" id="sync-dot"></span>
+          <span id="sync-text">Đang tải dữ liệu stock...</span>
+        </div>
+      </div>
+      <button class="btn-refresh" id="btn-refresh" type="button">Làm mới</button>
+    </header>
+
+    <nav class="tabs" aria-label="Lọc loại stock">
+      <button class="tab-btn is-active" data-filter="all" type="button">Tất cả</button>
+      <button class="tab-btn" data-filter="normal" type="button">Normal (4h)</button>
+      <button class="tab-btn" data-filter="mirage" type="button">Mirage (2h)</button>
+    </nav>
+
+    <div class="stack">
+      <section class="section-card" id="card-normal" aria-labelledby="heading-normal">
+        <div class="section-head">
+          <div class="section-title-group">
+            <div class="section-title-row">
+              <h2 class="section-title normal" id="heading-normal">Normal Stock</h2>
+              <span class="count-pill" id="normal-count">0 trái</span>
+            </div>
+            <span class="section-sub" id="normal-sub">Reset mỗi 4 tiếng</span>
+          </div>
+          <div class="timer-box">
+            <div class="timer-val" id="normal-timer">--:--:--</div>
+            <span class="timer-label" id="normal-reset-at">còn lại tới reset</span>
+          </div>
+        </div>
+        <ul class="fruit-list" id="normal-list">
+          <li class="empty-state">Đang tải Normal Stock...</li>
+        </ul>
+      </section>
+
+      <section class="section-card" id="card-mirage" aria-labelledby="heading-mirage">
+        <div class="section-head">
+          <div class="section-title-group">
+            <div class="section-title-row">
+              <h2 class="section-title mirage" id="heading-mirage">Mirage Stock</h2>
+              <span class="count-pill" id="mirage-count">0 trái</span>
+            </div>
+            <span class="section-sub" id="mirage-sub">Reset mỗi 2 tiếng</span>
+          </div>
+          <div class="timer-box">
+            <div class="timer-val" id="mirage-timer">--:--:--</div>
+            <span class="timer-label" id="mirage-reset-at">còn lại tới reset</span>
+          </div>
+        </div>
+        <ul class="fruit-list" id="mirage-list">
+          <li class="empty-state">Đang tải Mirage Stock...</li>
+        </ul>
+      </section>
+    </div>
+
+    <footer class="footer">
+      Nguồn dữ liệu: <a href="https://vulcanvalues.com/stock" target="_blank" rel="noopener noreferrer">vulcanvalues.com</a> · Tự cập nhật định kỳ
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      const RARITY_ORDER = {
+        Mythical: 1,
+        Legendary: 2,
+        Rare: 3,
+        Uncommon: 4,
+        Common: 5,
+      };
+
+      const state = {
+        data: null,
+        filter: 'all',
+        busy: false,
+        lastFetch: 0,
+      };
+
+      const el = {
+        dot: document.getElementById('sync-dot'),
+        syncText: document.getElementById('sync-text'),
+        btnRefresh: document.getElementById('btn-refresh'),
+        cardNormal: document.getElementById('card-normal'),
+        cardMirage: document.getElementById('card-mirage'),
+        normalCount: document.getElementById('normal-count'),
+        mirageCount: document.getElementById('mirage-count'),
+        normalSub: document.getElementById('normal-sub'),
+        mirageSub: document.getElementById('mirage-sub'),
+        normalTimer: document.getElementById('normal-timer'),
+        mirageTimer: document.getElementById('mirage-timer'),
+        normalResetAt: document.getElementById('normal-reset-at'),
+        mirageResetAt: document.getElementById('mirage-reset-at'),
+        normalList: document.getElementById('normal-list'),
+        mirageList: document.getElementById('mirage-list'),
+      };
+
+      function pad(n) {
+        return String(n).padStart(2, '0');
+      }
+
+      function formatCountdown(ms) {
+        const totalSec = Math.max(0, Math.floor(ms / 1000));
+        const h = Math.floor(totalSec / 3600);
+        const m = Math.floor((totalSec % 3600) / 60);
+        const s = totalSec % 60;
+        return `${pad(h)}:${pad(m)}:${pad(s)}`;
+      }
+
+      function formatLocalClock(iso) {
+        const ts = Date.parse(iso);
+        if (!ts) return 'còn lại tới reset';
+        const d = new Date(ts);
+        return `reset lúc ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      }
+
+      function formatAgo(iso) {
+        const ts = Date.parse(iso);
+        if (!ts) return '';
+        const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+        if (sec < 60) return 'vừa xong';
+        const min = Math.floor(sec / 60);
+        if (min < 60) return `${min} phút trước`;
+        const hr = Math.floor(min / 60);
+        return `${hr} giờ trước`;
+      }
+
+      function renderList(ul, countEl, fruits) {
+        ul.innerHTML = '';
+        if (!Array.isArray(fruits) || fruits.length === 0) {
+          countEl.textContent = '0 trái';
+          const li = document.createElement('li');
+          li.className = 'empty-state';
+          li.textContent = 'Chưa có dữ liệu trái đang bán.';
+          ul.appendChild(li);
+          return;
+        }
+
+        const sorted = [...fruits].sort((a, b) => {
+          const ra = RARITY_ORDER[a.rarity] || 99;
+          const rb = RARITY_ORDER[b.rarity] || 99;
+          if (ra !== rb) return ra - rb;
+          return a.name.localeCompare(b.name);
+        });
+
+        countEl.textContent = `${sorted.length} trái`;
+
+        for (const fruit of sorted) {
+          const li = document.createElement('li');
+          li.className = 'fruit-row';
+          li.style.setProperty('--rc', fruit.color || '#8d8d8d');
+
+          const iconWrap = document.createElement('div');
+          iconWrap.className = 'fruit-icon';
+          if (fruit.image) {
+            const img = document.createElement('img');
+            img.src = fruit.image;
+            img.alt = fruit.name;
+            img.loading = 'lazy';
+            img.onerror = function () {
+              iconWrap.innerHTML = '';
+              const fb = document.createElement('span');
+              fb.className = 'fallback';
+              fb.textContent = (fruit.name || '?').slice(0, 2).toUpperCase();
+              iconWrap.appendChild(fb);
+            };
+            iconWrap.appendChild(img);
+          } else {
+            const fb = document.createElement('span');
+            fb.className = 'fallback';
+            fb.textContent = (fruit.name || '?').slice(0, 2).toUpperCase();
+            iconWrap.appendChild(fb);
+          }
+
+          const info = document.createElement('div');
+          info.className = 'fruit-info';
+          const nameEl = document.createElement('div');
+          nameEl.className = 'fruit-name';
+          nameEl.textContent = fruit.name;
+          const rarEl = document.createElement('div');
+          rarEl.className = 'fruit-rarity';
+          rarEl.textContent = fruit.rarity || '';
+          info.append(nameEl, rarEl);
+
+          const prices = document.createElement('div');
+          prices.className = 'fruit-prices';
+          if (fruit.beli) {
+            const beliEl = document.createElement('div');
+            beliEl.className = 'price-beli';
+            beliEl.textContent = fruit.beli;
+            prices.appendChild(beliEl);
+          }
+          if (fruit.robux) {
+            const robuxEl = document.createElement('div');
+            robuxEl.className = 'price-robux';
+            robuxEl.textContent = fruit.robux;
+            prices.appendChild(robuxEl);
+          }
+
+          li.append(iconWrap, info, prices);
+          ul.appendChild(li);
+        }
+      }
+
+      function updateTimer(timerEl, labelEl, nextResetIso) {
+        const ts = Date.parse(nextResetIso);
+        if (!ts) {
+          timerEl.textContent = '--:--:--';
+          timerEl.classList.remove('is-soon', 'is-due');
+          labelEl.textContent = 'chưa rõ giờ reset';
+          return false;
+        }
+        const left = ts - Date.now();
+        if (left <= 0) {
+          timerEl.textContent = 'Đang reset...';
+          timerEl.classList.add('is-due');
+          timerEl.classList.remove('is-soon');
+          labelEl.textContent = 'chờ cập nhật đợt mới';
+          return true;
+        }
+        timerEl.textContent = formatCountdown(left);
+        timerEl.classList.remove('is-due');
+        timerEl.classList.toggle('is-soon', left < 5 * 60 * 1000);
+        labelEl.textContent = formatLocalClock(nextResetIso);
+        return false;
+      }
+
+      let anyDue = false;
+      function tick() {
+        if (!state.data) return;
+        const dueNormal = updateTimer(el.normalTimer, el.normalResetAt, state.data.normal && state.data.normal.nextReset);
+        const dueMirage = updateTimer(el.mirageTimer, el.mirageResetAt, state.data.mirage && state.data.mirage.nextReset);
+        anyDue = dueNormal || dueMirage;
+
+        if (state.data.normal && state.data.normal.changedAt) {
+          el.normalSub.textContent = `Đổi ${formatAgo(state.data.normal.changedAt)} · Chu kỳ 4h`;
+        }
+        if (state.data.mirage && state.data.mirage.changedAt) {
+          el.mirageSub.textContent = `Đổi ${formatAgo(state.data.mirage.changedAt)} · Chu kỳ 2h`;
+        }
+        if (state.data.updatedAt) {
+          el.syncText.textContent = `Cập nhật ${formatAgo(state.data.updatedAt)}`;
+        }
+      }
+
+      async function loadStock() {
+        if (state.busy) return;
+        state.busy = true;
+        el.dot.className = 'dot is-loading';
+        el.btnRefresh.disabled = true;
+        try {
+          const res = await fetch(`./stock.json?t=${Date.now()}`, { cache: 'no-store' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          state.data = data;
+          renderList(el.normalList, el.normalCount, data.normal && data.normal.fruits);
+          renderList(el.mirageList, el.mirageCount, data.mirage && data.mirage.fruits);
+          el.dot.className = 'dot';
+          tick();
+        } catch (err) {
+          el.dot.className = 'dot is-error';
+          el.syncText.textContent = 'Không tải được stock.json';
+        } finally {
+          state.busy = false;
+          state.lastFetch = Date.now();
+          el.btnRefresh.disabled = false;
+        }
+      }
+
+      document.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.filter = btn.dataset.filter;
+          document.querySelectorAll('.tab-btn').forEach((b) =>
+            b.classList.toggle('is-active', b === btn)
+          );
+          el.cardNormal.classList.toggle('is-hidden', state.filter === 'mirage');
+          el.cardMirage.classList.toggle('is-hidden', state.filter === 'normal');
+        });
+      });
+
+      el.btnRefresh.addEventListener('click', loadStock);
+
+      loadStock();
+      setInterval(tick, 1000);
+      setInterval(() => {
+        if (document.hidden) return;
+        if (Date.now() - state.lastFetch >= (anyDue ? 15000 : 30000)) {
+          loadStock();
+        }
+      }, 5000);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) loadStock();
+      });
+    })();
+  </script>
 </body>
 </html>

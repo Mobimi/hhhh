@@ -1,0 +1,64 @@
+{
+  "updatedAt": "2026-12-07T05:10:54.185Z",
+  "source": "vulcanvalues.com",
+  "normal": {
+    "nextReset": "2026-12-07T08:00:12.118Z",
+    "changedAt": "2026-12-07T04:00:12.118Z",
+    "fruits": [
+      {
+        "name": "Smoke",
+        "rarity": "Common",
+        "color": "#8d8d8d",
+        "beli": "$100,000",
+        "robux": "R$ 250",
+        "image": "https://vulcanvalues.com/img/items/smoke.webp"
+      }
+    ]
+  },
+  "mirage": {
+    "nextReset": "2026-12-07T06:00:12.716Z",
+    "changedAt": "2026-12-07T04:00:12.716Z",
+    "fruits": [
+      {
+        "name": "Blade",
+        "rarity": "Common",
+        "color": "#8d8d8d",
+        "beli": "$30,000",
+        "robux": "R$ 100",
+        "image": "https://vulcanvalues.com/img/items/blade.webp"
+      },
+      {
+        "name": "Smoke",
+        "rarity": "Common",
+        "color": "#8d8d8d",
+        "beli": "$100,000",
+        "robux": "R$ 250",
+        "image": "https://vulcanvalues.com/img/items/smoke.webp"
+      },
+      {
+        "name": "Flame",
+        "rarity": "Uncommon",
+        "color": "#1fc22d",
+        "beli": "$250,000",
+        "robux": "R$ 550",
+        "image": "https://vulcanvalues.com/img/items/flame.webp"
+      },
+      {
+        "name": "Rubber",
+        "rarity": "Rare",
+        "color": "#2d6fc2",
+        "beli": "$750,000",
+        "robux": "R$ 1,200",
+        "image": "https://vulcanvalues.com/img/items/rubber.webp"
+      },
+      {
+        "name": "Mammoth",
+        "rarity": "Mythical",
+        "color": "#c27a2d",
+        "beli": "$2,700,000",
+        "robux": "R$ 2,350",
+        "image": "https://vulcanvalues.com/img/items/mammoth.webp"
+      }
+    ]
+  }
+}
