@@ -3,6 +3,8 @@ import { resolve, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SOURCE_URL = 'https://vulcanvalues.com/fragments/stock';
+const BROWSER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = resolve(__dirname, '..');
 const OUT_PATH = resolve(ROOT_DIR, 'stock.json');
@@ -42,7 +44,10 @@ async function ensureLocalImage(remoteUrl) {
 
   try {
     const res = await fetch(remoteUrl, {
-      headers: { 'User-Agent': 'BloxFruitsStockViewer/1.0' },
+      headers: {
+        'User-Agent': BROWSER_UA,
+        Referer: 'https://vulcanvalues.com/stock',
+      },
     });
     if (!res.ok) return '';
     const buf = Buffer.from(await res.arrayBuffer());
@@ -119,8 +124,9 @@ async function localizeImages(board) {
 async function main() {
   const res = await fetch(SOURCE_URL, {
     headers: {
-      Accept: 'text/html',
-      'User-Agent': 'BloxFruitsStockViewer/1.0',
+      Accept: 'text/html, */*;q=0.8',
+      'User-Agent': BROWSER_UA,
+      Referer: 'https://vulcanvalues.com/stock',
     },
   });
   if (!res.ok) {

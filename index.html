@@ -621,23 +621,40 @@
         }
       }
 
+      async function fetchJson(url) {
+        const res = await fetch(url, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      }
+
       async function loadStock() {
         if (state.busy) return;
         state.busy = true;
         el.dot.className = 'dot is-loading';
         el.btnRefresh.disabled = true;
         try {
-          const res = await fetch(`./stock.json?t=${Date.now()}`, { cache: 'no-store' });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const data = await res.json();
-          state.data = data;
-          renderList(el.normalList, el.normalCount, data.normal && data.normal.fruits);
-          renderList(el.mirageList, el.mirageCount, data.mirage && data.mirage.fruits);
+          const ts = Date.now();
+          const candidates = await Promise.allSettled([
+            fetchJson(`https://raw.githubusercontent.com/Mobimi/hhhh/main/stock.json?t=${ts}`),
+            fetchJson(`./stock.json?t=${ts}`),
+          ]);
+          let best = null;
+          for (const c of candidates) {
+            if (c.status === 'fulfilled' && c.value) {
+              const tCur = Date.parse(c.value.updatedAt || '') || 0;
+              const tBest = best ? (Date.parse(best.updatedAt || '') || 0) : -1;
+              if (tCur >= tBest) best = c.value;
+            }
+          }
+          if (!best) throw new Error('No stock source available');
+          state.data = best;
+          renderList(el.normalList, el.normalCount, best.normal && best.normal.fruits);
+          renderList(el.mirageList, el.mirageCount, best.mirage && best.mirage.fruits);
           el.dot.className = 'dot';
           tick();
         } catch (err) {
           el.dot.className = 'dot is-error';
-          el.syncText.textContent = 'Không tải được stock.json';
+          el.syncText.textContent = 'Không tải được dữ liệu stock';
         } finally {
           state.busy = false;
           state.lastFetch = Date.now();

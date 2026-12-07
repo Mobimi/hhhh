@@ -2,7 +2,13 @@ name: Update Blox Fruits Stock
 
 on:
   schedule:
-    - cron: '*/10 * * * *'
+    - cron: '*/5 * * * *'
+  push:
+    branches:
+      - main
+    paths:
+      - 'scripts/fetch-stock.mjs'
+      - '.github/workflows/update-stock.yml'
   workflow_dispatch:
 
 permissions:
@@ -37,4 +43,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "chore(stock): update live Normal & Mirage stock"
+          git pull --rebase origin main || true
           git push
