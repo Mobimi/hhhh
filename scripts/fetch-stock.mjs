@@ -189,7 +189,7 @@ function parseBfvBoard(html, shopId, cycleHours) {
   let m;
   while ((m = tileRe.exec(body)) !== null) {
     const fullTag = m[0];
-    const nameMatch = fullTag.match(/<a[^>]+href="\/bloxfruits\/items\/[^"]+"[^>]*>([^<]+)<\/a>/i);
+    const nameMatch = fullTag.match(/<a[^>]+href="[^"]*\/items\/[^"]+"[^>]*>([^<]+)<\/a>/i);
     if (!nameMatch) continue;
     const name = decodeEntities(nameMatch[1]);
     if (ALWAYS_STOCK_STARTERS.has(name)) continue;
