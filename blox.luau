@@ -364,6 +364,12 @@ cfg = {
     autoSkillEnabled = false,
     autoSkillKeys = { Z = true, X = true, C = false, V = false, F = false },
     autoSkillDelay = 0.4,
+    smartMasteryEnabled = false,
+    masteryDrainWeapon = "Melee",
+    masteryFinishWeapon = "Blox Fruit",
+    masteryHpThreshold = 25,
+    masteryUseM1 = true,
+    masterySkillKeys = { Z = true, X = true, C = true, V = false, F = false },
     autoBusoEnabled = true,
     autoObservationEnabled = false,
     autoRaceV3Enabled = false,
@@ -419,7 +425,7 @@ cfg = {
     pvpAimMode = "Silent Aim",
     pvpTargetName = "Auto (Gan Chuot)",
     pvpFovRadius = 220,
-    pvpShowFov = true,
+    pvpShowFov = false,
     pvpFovCenter = isMobile,
     pvpPrediction = 0.12,
     pvpCamSmooth = 0.35,
@@ -446,6 +452,7 @@ cfg = {
     espEnabled = false,
     espShowText = true,
     espShowBar = true,
+    espShowIntel = true,
     hopRegion = "All Regions",
     hopSortMode = "Lowest Player (It Nguoi Nhat)",
     hopAutoReexec = true,
@@ -463,6 +470,9 @@ cfg = {
 local runtime = {
     lastHitTime = 0,
     lastFruitAttack = 0,
+    masteryFinishActive = false,
+    masteryConnection = nil,
+    lastMasterySkillCast = 0,
     fruitComboCursor = 1,
     lastSkillCast = 0,
     proxyRemote = nil,
@@ -614,6 +624,7 @@ cfgMgr.PREF_KEYS = {
     "autoEquipGun", "autoShootGunRange",
     "fastMeleeMultiplier", "fastFruitMultiplier",
     "autoSkillKeys", "autoSkillDelay",
+    "masteryDrainWeapon", "masteryFinishWeapon", "masteryHpThreshold", "masteryUseM1", "masterySkillKeys",
     "autoBusoEnabled", "autoObservationEnabled", "autoRaceV3Enabled", "autoActiveV4Enabled",
     -- Farm & Island prefs
     "farmHeight", "tweenSpeed", "bringMobEnabled", "bringMobRadius",
@@ -630,12 +641,12 @@ cfgMgr.PREF_KEYS = {
     -- Player, Utils & Hopper prefs
     "tpSpeed", "waterWalkEnabled", "antiWaterEnabled", "antiWaterThreshold",
     "jumpHeightValue", "dashLengthValue", "antiAfkEnabled",
-    "espEnabled", "espShowText", "espShowBar",
+    "espEnabled", "espShowText", "espShowBar", "espShowIntel",
     "hopRegion", "hopSortMode", "hopAutoReexec",
 }
 
 cfgMgr.FARM_TOGGLE_KEYS = {
-    "auraEnabled", "auraFruitEnabled", "autoShootGunEnabled", "fastM1Enabled", "autoSkillEnabled",
+    "auraEnabled", "auraFruitEnabled", "autoShootGunEnabled", "fastM1Enabled", "autoSkillEnabled", "smartMasteryEnabled",
     "autoKatakuriEnabled", "autoFarmBonesEnabled", "autoBossEnabled", "autoRaidEnabled", "autoDungeonEnabled",
     "islandTweenEnabled", "autoChestMirage",
     "flyBoatEnabled", "hitboxEnabled", "pvpAimEnabled", "pvpSkyEvadeEnabled", "pvpSpectateEnabled",
@@ -943,9 +954,25 @@ local function wrapFluentTab(ftab)
     function api:Dropdown(opts)
         local vals = opts.Values or {}
         local isMulti = opts.Multi == true
+        local function toMultiMap(src)
+            local out = {}
+            if type(src) ~= "table" then return out end
+            for k, v in pairs(src) do
+                if type(k) == "number" then
+                    if type(v) == "string" and v ~= "" then
+                        out[v] = true
+                    end
+                elseif type(k) == "string" and v == true then
+                    out[k] = true
+                end
+            end
+            return out
+        end
+
         local defVal
         if isMulti then
-            defVal = (type(opts.Value) == "table") and opts.Value or {}
+            -- Truyen {} de tranh bug Fluent: Fluent giu nguyen key so [1]="Z",[2]="X" trong elem.Value vinh vien
+            defVal = {}
         else
             defVal = 1
             for i, v in ipairs(vals) do
@@ -957,8 +984,15 @@ local function wrapFluentTab(ftab)
             Description = opts.Desc or "",
             Values = vals,
             Multi = isMulti,
+            AllowNull = (opts.AllowNone ~= false),
             Default = defVal,
         })
+        if isMulti and type(opts.Value) == "table" then
+            local initMap = toMultiMap(opts.Value)
+            if next(initMap) ~= nil then
+                pcall(function() elem:SetValue(initMap) end)
+            end
+        end
         local ready = false
         if opts.Callback then
             elem:OnChanged(function(val)
@@ -967,7 +1001,15 @@ local function wrapFluentTab(ftab)
         end
         ready = true
         return {
-            Set = function(_, v) pcall(function() elem:SetValue(v) end) end,
+            Set = function(_, v)
+                pcall(function()
+                    if isMulti then
+                        elem:SetValue(toMultiMap(v))
+                    else
+                        elem:SetValue(v)
+                    end
+                end)
+            end,
             Refresh = function(_, newVals) pcall(function() elem:SetValues(newVals) end) end,
             SetValues = function(_, newVals) pcall(function() elem:SetValues(newVals) end) end,
             Raw = elem,
@@ -1294,8 +1336,14 @@ local function fireCombatControllerHit(targets, weaponTool)
     return true
 end
 
-local function performMeleeAura()
-    if not cfg.auraEnabled then return end
+local function performMeleeAura(forceRun)
+    if not forceRun then
+        if not cfg.auraEnabled then return end
+        if cfg.smartMasteryEnabled and runtime.masteryFinishActive
+            and (cfg.masteryFinishWeapon == "Gun" or cfg.masteryFinishWeapon == "Blox Fruit") then
+            return
+        end
+    end
     local now = os.clock()
     if now - runtime.lastHitTime < cfg.auraDelay then return end
     runtime.lastHitTime = now
@@ -1316,8 +1364,13 @@ local function computeFruitAimDir(hrp, targetPos)
     return hrp.CFrame.LookVector
 end
 
-local function performFruitAura()
-    if not cfg.auraFruitEnabled then return end
+local function performFruitAura(forceRun)
+    if not forceRun then
+        if not cfg.auraFruitEnabled then return end
+        if cfg.smartMasteryEnabled and runtime.masteryFinishActive and cfg.masteryFinishWeapon ~= "Blox Fruit" then
+            return
+        end
+    end
     local now = os.clock()
     if now - runtime.lastFruitAttack < math.max(cfg.auraFruitDelay, 0.035) then return end
 
@@ -1336,7 +1389,7 @@ local function performFruitAura()
             return
         end
 
-        local tool, leftClickRemote = findFruitTool(cfg.autoEquipFruit)
+        local tool, leftClickRemote = findFruitTool(forceRun or cfg.autoEquipFruit)
         if not tool then
             runtime.lastFruitDebug = "no_fruit_tool"
             return
@@ -1461,8 +1514,16 @@ local function getEquippedGun(c)
     return nil
 end
 
-local function performAutoShootGun()
-    if not cfg.autoShootGunEnabled then return end
+local function performAutoShootGun(forceRun)
+    if not forceRun then
+        if not cfg.autoShootGunEnabled then return end
+        if cfg.smartMasteryEnabled and runtime.masteryFinishActive and cfg.masteryFinishWeapon ~= "Gun" then
+            if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
+            _G.J4F_GUN_FARM_SILENT.active = false
+            _G.J4F_GUN_FARM_SILENT.pos = nil
+            return
+        end
+    end
     local now = os.clock()
     if now - runtime.lastGunShootAttempt < 0.12 then return end
     runtime.lastGunShootAttempt = now
@@ -1482,7 +1543,7 @@ local function performAutoShootGun()
         if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
         _G.J4F_GUN_FARM_SILENT.active = false
         _G.J4F_GUN_FARM_SILENT.pos = nil
-        if cfg.autoEquipGun then
+        if forceRun or cfg.autoEquipGun then
             equipToolByType("Gun")
         end
         return
@@ -1589,16 +1650,30 @@ local function applyFastM1()
     end
 end
 
+local function performSmartMasteryAttack()
+    if not cfg.smartMasteryEnabled or not runtime.masteryFinishActive or not cfg.masteryUseM1 then
+        return
+    end
+    local finishType = cfg.masteryFinishWeapon
+    if finishType == "Gun" then
+        performAutoShootGun(true)
+    elseif finishType == "Blox Fruit" then
+        performFruitAura(true)
+    else
+        performMeleeAura(true)
+    end
+end
+
 local function syncCombatConnections()
     if cfg.auraEnabled and not runtime.auraConnection then
-        runtime.auraConnection = RunService.Heartbeat:Connect(performMeleeAura)
+        runtime.auraConnection = RunService.Heartbeat:Connect(function() performMeleeAura(false) end)
     elseif not cfg.auraEnabled and runtime.auraConnection then
         pcall(function() runtime.auraConnection:Disconnect() end)
         runtime.auraConnection = nil
     end
 
     if cfg.auraFruitEnabled and not runtime.fruitConnection then
-        runtime.fruitConnection = RunService.Heartbeat:Connect(performFruitAura)
+        runtime.fruitConnection = RunService.Heartbeat:Connect(function() performFruitAura(false) end)
         applyFastM1()
     elseif not cfg.auraFruitEnabled and runtime.fruitConnection then
         pcall(function() runtime.fruitConnection:Disconnect() end)
@@ -1607,7 +1682,7 @@ local function syncCombatConnections()
     end
 
     if cfg.autoShootGunEnabled and not runtime.gunShootConnection then
-        runtime.gunShootConnection = RunService.Heartbeat:Connect(performAutoShootGun)
+        runtime.gunShootConnection = RunService.Heartbeat:Connect(function() performAutoShootGun(false) end)
     elseif not cfg.autoShootGunEnabled and runtime.gunShootConnection then
         pcall(function() runtime.gunShootConnection:Disconnect() end)
         runtime.gunShootConnection = nil
@@ -1615,6 +1690,21 @@ local function syncCombatConnections()
         if _G.J4F_GUN_FARM_SILENT then
             _G.J4F_GUN_FARM_SILENT.active = false
             _G.J4F_GUN_FARM_SILENT.pos = nil
+        end
+    end
+
+    if cfg.smartMasteryEnabled and not runtime.masteryConnection then
+        runtime.masteryConnection = RunService.Heartbeat:Connect(performSmartMasteryAttack)
+    elseif not cfg.smartMasteryEnabled and runtime.masteryConnection then
+        pcall(function() runtime.masteryConnection:Disconnect() end)
+        runtime.masteryConnection = nil
+        runtime.masteryFinishActive = false
+        if not cfg.autoShootGunEnabled then
+            if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
+            if _G.J4F_GUN_FARM_SILENT then
+                _G.J4F_GUN_FARM_SILENT.active = false
+                _G.J4F_GUN_FARM_SILENT.pos = nil
+            end
         end
     end
 end
@@ -1820,6 +1910,76 @@ local function createLabelBillboard(name, adornee, textColor)
     return bb, lbl
 end
 
+local function formatShortNum(n)
+    n = tonumber(n) or 0
+    if n >= 1e6 then
+        return string.format("%.1fM", n / 1e6)
+    elseif n >= 1e3 then
+        return string.format("%.0fK", n / 1e3)
+    end
+    return tostring(math.floor(n))
+end
+
+local function getPlayerPvpIntel(p, c)
+    local isSafe = (c:FindFirstChildOfClass("ForceField") ~= nil) or (c:GetAttribute("InSafeZone") == true)
+    local inCombat = (c:GetAttribute("InCombat") == true)
+    local pvpDisabled = (p:GetAttribute("PvpDisabled") == true)
+        or (c:GetAttribute("PvpDisabled") == true)
+        or (c:FindFirstChild("PvpDisabled") ~= nil)
+    local isAlly = (player.Team and p.Team and player.Team == p.Team and player.Team.Name == "Marines")
+
+    local statusTag, statusColor
+    if isSafe then
+        statusTag, statusColor = "[SAFE]", Color3.fromRGB(96, 200, 255)
+    elseif pvpDisabled then
+        statusTag, statusColor = "[PvP OFF]", Color3.fromRGB(165, 175, 190)
+    elseif inCombat then
+        statusTag, statusColor = "[COMBAT]", Color3.fromRGB(255, 105, 115)
+    elseif isAlly then
+        statusTag, statusColor = "[ALLY]", Color3.fromRGB(90, 230, 145)
+    else
+        statusTag, statusColor = "[PvP ON]", Color3.fromRGB(255, 220, 110)
+    end
+
+    local intel = {}
+    local ls = p:FindFirstChild("leaderstats")
+    local bountyVal = ls and (ls:FindFirstChild("Bounty/Honor") or ls:FindFirstChild("Bounty"))
+    if bountyVal and bountyVal:IsA("ValueBase") then
+        local num = tonumber(bountyVal.Value) or 0
+        if num > 0 then
+            table.insert(intel, "B:" .. formatShortNum(num))
+        end
+    end
+
+    if c:FindFirstChild("KenDisabled") then
+        table.insert(intel, "Ken:VO")
+    elseif c:HasTag("Ken") or c:GetAttribute("KenActive") == true or c:FindFirstChild("ObservationActive") then
+        table.insert(intel, "Ken:ON")
+    end
+
+    local v4Trans = c:FindFirstChild("RaceTransformed")
+    local v4Energy = c:FindFirstChild("RaceEnergy")
+    if v4Trans and v4Trans:IsA("BoolValue") and v4Trans.Value then
+        table.insert(intel, "V4:AWAKE!")
+    elseif v4Energy and v4Energy:IsA("NumberValue") and v4Energy.Value > 0.01 then
+        table.insert(intel, string.format("V4:%d%%", math.clamp(math.floor(v4Energy.Value * 100 + 0.5), 0, 100)))
+    end
+
+    local stun = c:FindFirstChild("Stun")
+    if stun and stun:IsA("ValueBase") and (tonumber(stun.Value) or 0) > 0 then
+        table.insert(intel, "STUN")
+    end
+
+    local tool = c:FindFirstChildOfClass("Tool")
+    if tool and tool.Name ~= "" then
+        local tName = tool.Name
+        if #tName > 18 then tName = tName:sub(1, 16) .. ".." end
+        table.insert(intel, tName)
+    end
+
+    return statusTag, statusColor, table.concat(intel, " | ")
+end
+
 local function updatePlayerESP()
     if not cfg.espEnabled then
         clearBillboardMap(state.espBillboards)
@@ -1828,16 +1988,23 @@ local function updatePlayerESP()
     local hrp = getHRP()
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= player and p.Character then
-            local pHRP = p.Character:FindFirstChild("HumanoidRootPart")
-            local pHum = p.Character:FindFirstChildOfClass("Humanoid")
+            local pChar = p.Character
+            local pHRP = pChar:FindFirstChild("HumanoidRootPart")
+            local pHum = pChar:FindFirstChildOfClass("Humanoid")
             if pHRP and pHum and pHum.Health > 0 then
                 local bb = state.espBillboards[p]
                 if not bb or not bb.Parent then
                     local newBB, lbl = createLabelBillboard("J4F_PlayerESP", pHRP, Color3.fromRGB(255, 255, 255))
+                    newBB.Size = UDim2.new(0, 270, 0, 50)
+                    newBB.StudsOffset = Vector3.new(0, 3.8, 0)
+                    if lbl then
+                        lbl.Size = UDim2.new(1, 0, 0, 18)
+                    end
+
                     local barBg = Instance.new("Frame")
                     barBg.Name = "BarBg"
-                    barBg.Size = UDim2.new(0.85, 0, 0, 5)
-                    barBg.Position = UDim2.new(0.075, 0, 0, 24)
+                    barBg.Size = UDim2.new(0.7, 0, 0, 5)
+                    barBg.Position = UDim2.new(0.15, 0, 0, 20)
                     barBg.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
                     barBg.BorderSizePixel = 0
                     barBg.Parent = newBB
@@ -1849,19 +2016,38 @@ local function updatePlayerESP()
                     barFill.BorderSizePixel = 0
                     barFill.Parent = barBg
 
-                    newBB.Adornee = p.Character:FindFirstChild("Head") or pHRP
-                    newBB.Parent = p.Character
+                    local intelLbl = Instance.new("TextLabel")
+                    intelLbl.Name = "IntelLabel"
+                    intelLbl.Size = UDim2.new(1, 0, 0, 18)
+                    intelLbl.Position = UDim2.new(0, 0, 0, 27)
+                    intelLbl.BackgroundTransparency = 1
+                    intelLbl.Font = Enum.Font.GothamMedium
+                    intelLbl.TextSize = 11
+                    intelLbl.TextColor3 = Color3.fromRGB(215, 230, 255)
+                    intelLbl.TextStrokeTransparency = 0.25
+                    intelLbl.Text = ""
+                    intelLbl.Parent = newBB
+
+                    newBB.Adornee = pChar:FindFirstChild("Head") or pHRP
+                    newBB.Parent = pChar
                     state.espBillboards[p] = newBB
                     bb = newBB
                 end
                 local lbl = bb:FindFirstChild("InfoLabel")
                 local barBg = bb:FindFirstChild("BarBg")
+                local intelLbl = bb:FindFirstChild("IntelLabel")
                 local pct = math.clamp(pHum.Health / math.max(pHum.MaxHealth, 1), 0, 1)
+                local statusTag, statusColor, intelText = getPlayerPvpIntel(p, pChar)
                 if lbl then
                     lbl.Visible = cfg.espShowText
                     if cfg.espShowText then
                         local dist = hrp and math.floor((hrp.Position - pHRP.Position).Magnitude) or 0
-                        lbl.Text = string.format("%s [%dm] • %d%%", p.DisplayName, dist, math.floor(pct * 100))
+                        local nextText = cfg.espShowIntel
+                            and string.format("%s [%dm] • %d%% %s", p.DisplayName, dist, math.floor(pct * 100), statusTag)
+                            or string.format("%s [%dm] • %d%%", p.DisplayName, dist, math.floor(pct * 100))
+                        if lbl.Text ~= nextText then lbl.Text = nextText end
+                        local nextColor = cfg.espShowIntel and statusColor or Color3.fromRGB(255, 255, 255)
+                        if lbl.TextColor3 ~= nextColor then lbl.TextColor3 = nextColor end
                     end
                 end
                 if barBg then
@@ -1870,6 +2056,13 @@ local function updatePlayerESP()
                     if fill then
                         fill.Size = UDim2.new(pct, 0, 1, 0)
                         fill.BackgroundColor3 = Color3.fromHSV(pct * 0.33, 0.85, 0.95)
+                    end
+                end
+                if intelLbl then
+                    local showIntel = cfg.espShowIntel and intelText ~= ""
+                    intelLbl.Visible = showIntel
+                    if showIntel and intelLbl.Text ~= intelText then
+                        intelLbl.Text = intelText
                     end
                 end
             elseif state.espBillboards[p] then
@@ -3348,19 +3541,96 @@ local function restoreSpectateCamera()
 end
 
 local function ensureFovCircle()
-    if not Drawing then return nil end
-    if not runtime.pvpFovCircle then
-        local ok, c = pcall(function()
-            local circle = Drawing.new("Circle")
-            circle.Thickness = 1.5
-            circle.NumSides = 64
-            circle.Filled = false
-            circle.Transparency = 0.85
-            circle.Color = Color3.fromRGB(96, 165, 250)
-            circle.Visible = false
-            return circle
-        end)
-        if ok then runtime.pvpFovCircle = c end
+    local cur = runtime.pvpFovCircle
+    if cur and cur.gui and cur.gui.Parent then
+        return cur
+    end
+    if cur and cur.Remove then
+        pcall(cur.Remove)
+    end
+    runtime.pvpFovCircle = nil
+
+    local ok, obj = pcall(function()
+        local parentGui = (type(gethui) == "function" and pcall(gethui) and gethui())
+            or game:GetService("CoreGui")
+            or player:FindFirstChildOfClass("PlayerGui")
+        if not parentGui then return nil end
+
+        local old = parentGui:FindFirstChild("J4F_FovOverlay")
+        if old then pcall(function() old:Destroy() end) end
+
+        local sg = Instance.new("ScreenGui")
+        sg.Name = "J4F_FovOverlay"
+        sg.IgnoreGuiInset = true
+        sg.ResetOnSpawn = false
+        sg.DisplayOrder = 999999
+        sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        sg.Parent = parentGui
+
+        local ring = Instance.new("Frame")
+        ring.Name = "FovRing"
+        ring.BackgroundTransparency = 1
+        ring.BorderSizePixel = 0
+        ring.AnchorPoint = Vector2.new(0.5, 0.5)
+        ring.Size = UDim2.fromOffset(440, 440)
+        ring.Visible = false
+        ring.Active = false
+        ring.Selectable = false
+        ring.Parent = sg
+
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(1, 0)
+        corner.Parent = ring
+
+        local stroke = Instance.new("UIStroke")
+        stroke.Thickness = 2
+        stroke.Transparency = 0.15
+        stroke.Color = Color3.fromRGB(96, 165, 250)
+        stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        stroke.Parent = ring
+
+        local lastRadius = 220
+        local lastColor = stroke.Color
+        local lastVisible = false
+
+        return {
+            gui = sg,
+            ring = ring,
+            stroke = stroke,
+            SetVisible = function(_, vis)
+                vis = (vis == true)
+                if lastVisible ~= vis then
+                    lastVisible = vis
+                    ring.Visible = vis
+                end
+            end,
+            Update = function(_, center, radius, color, visible)
+                visible = (visible == true)
+                if lastVisible ~= visible then
+                    lastVisible = visible
+                    ring.Visible = visible
+                end
+                if not visible then return end
+                if center then
+                    ring.Position = UDim2.fromOffset(math.floor(center.X + 0.5), math.floor(center.Y + 0.5))
+                end
+                if radius and radius ~= lastRadius then
+                    lastRadius = radius
+                    local d = math.floor(radius * 2 + 0.5)
+                    ring.Size = UDim2.fromOffset(d, d)
+                end
+                if color and color ~= lastColor then
+                    lastColor = color
+                    stroke.Color = color
+                end
+            end,
+            Remove = function()
+                pcall(function() sg:Destroy() end)
+            end,
+        }
+    end)
+    if ok and obj then
+        runtime.pvpFovCircle = obj
     end
     return runtime.pvpFovCircle
 end
@@ -3391,12 +3661,19 @@ local function extractDropdownItems(selected)
         if selected.Title then
             table.insert(items, tostring(selected.Title))
         else
+            local hasStringKey = false
+            for k in pairs(selected) do
+                if type(k) == "string" then
+                    hasStringKey = true
+                    break
+                end
+            end
             for k, v in pairs(selected) do
-                if type(k) == "number" then
+                if type(k) == "string" then
+                    if v == true then table.insert(items, k) end
+                elseif not hasStringKey and type(k) == "number" then
                     local label = (type(v) == "table" and v.Title) or tostring(v)
                     if label ~= "" then table.insert(items, label) end
-                elseif v == true then
-                    table.insert(items, tostring(k))
                 end
             end
         end
@@ -3592,6 +3869,63 @@ bindSync(TabCombat:Slider({
     Step = 0.05,
     Callback = function(v) cfg.autoSkillDelay = v end,
 }), function() return cfg.autoSkillDelay end)
+
+TabCombat:Paragraph({
+    Title = "Smart Mastery Switch (Cay Mastery Tu Dong)",
+    Desc = "Dung vu khi rut mau chinh cho quai xuong duoi % HP, roi tu doi sang vu khi cay Mastery va tu danh/xa chieu ket lieu (tam dung Aura cu de khong cuop kill).",
+})
+bindSync(TabCombat:Toggle({
+    Title = "Bat Smart Mastery Switch",
+    Value = cfg.smartMasteryEnabled,
+    Callback = function(v)
+        cfg.smartMasteryEnabled = v
+        if v then
+            ensureSilentAimHook()
+            ensureGunTargetHook()
+        else
+            runtime.masteryFinishActive = false
+        end
+        syncCombatConnections()
+    end,
+}), function() return cfg.smartMasteryEnabled end)
+bindSync(TabCombat:Dropdown({
+    Title = "Mastery: Vu Khi Rut Mau (Chinh)",
+    Values = { "Melee", "Sword", "Blox Fruit", "Gun" },
+    Value = cfg.masteryDrainWeapon,
+    Callback = function(v) local s = extractDropdownSingle(v) if s then cfg.masteryDrainWeapon = s end end,
+}), function() return cfg.masteryDrainWeapon end)
+bindSync(TabCombat:Dropdown({
+    Title = "Mastery: Vu Khi Ket Lieu (Cay Mastery)",
+    Values = { "Blox Fruit", "Gun", "Sword", "Melee" },
+    Value = cfg.masteryFinishWeapon,
+    Callback = function(v) local s = extractDropdownSingle(v) if s then cfg.masteryFinishWeapon = s end end,
+}), function() return cfg.masteryFinishWeapon end)
+bindSync(TabCombat:Slider({
+    Title = "Mastery: Chuyen Khi Quai Con <= % HP",
+    Value = { Min = 5, Max = 85, Default = cfg.masteryHpThreshold },
+    Step = 5,
+    Callback = function(v) cfg.masteryHpThreshold = math.floor(v + 0.5) end,
+}), function() return cfg.masteryHpThreshold end)
+bindSync(TabCombat:Toggle({
+    Title = "Mastery: Tu Danh M1 / Ban Sung Khi Chuyen",
+    Desc = "Tu dong ban Sung / M1 Fruit / Aura Melee-Sword bang dung mon ket lieu da chon",
+    Value = cfg.masteryUseM1,
+    Callback = function(v) cfg.masteryUseM1 = v end,
+}), function() return cfg.masteryUseM1 end)
+bindSync(TabCombat:Dropdown({
+    Title = "Mastery: Phim Skill Ket Lieu",
+    Values = { "Z", "X", "C", "V", "F" },
+    Value = cfgMgr.boolMapToArray(cfg.masterySkillKeys, { "Z", "X", "C", "V", "F" }),
+    Multi = true,
+    AllowNone = true,
+    Callback = function(selected)
+        if selected == nil then return end
+        for k in pairs(cfg.masterySkillKeys) do cfg.masterySkillKeys[k] = false end
+        for _, k in ipairs(extractDropdownItems(selected)) do
+            cfg.masterySkillKeys[k] = true
+        end
+    end,
+}), function() return cfgMgr.boolMapActiveCopy(cfg.masterySkillKeys) end)
 
 bindSync(TabCombat:Toggle({
     Title = "Auto Buso Haki",
@@ -4445,6 +4779,12 @@ bindSync(TabUtils:Toggle({
     Value = cfg.espShowBar,
     Callback = function(v) cfg.espShowBar = v end,
 }), function() return cfg.espShowBar end)
+bindSync(TabUtils:Toggle({
+    Title = "ESP: Hien PvP Intel (PvP/Ken/V4/Vu Khi)",
+    Desc = "Hien trang thai PvP ON/OFF/SAFE/COMBAT, Bounty, Ken (ON/VO), Race V4 %, Stun va vu khi dang cam",
+    Value = cfg.espShowIntel,
+    Callback = function(v) cfg.espShowIntel = v end,
+}), function() return cfg.espShowIntel end)
 
 uiRefs.serverStatusPara = TabUtils:Paragraph({
     Title = "Trang Thai Server Hien Tai",
@@ -5510,24 +5850,95 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
         table.clear(runtime.clearedRaidIslands)
     end
 
-    -- Auto Equip while farming (unless Aura Fruit is actively holding fruit and autoEquipType isn't Blox Fruit)
-    local activeTarget = runtime.autoBossTarget or runtime.autoBoneTarget or runtime.autoKatakuriTarget or runtime.autoRaidTarget
-    if activeTarget then
-        local tPart = resolvePart(activeTarget)
-        if tPart and (myHRP.Position - tPart.Position).Magnitude < 150 then
-            if cfg.autoEquipType == "Blox Fruit" or not (cfg.auraFruitEnabled and cfg.autoEquipFruit) then
-                equipToolByType(cfg.autoEquipType)
+    -- Auto Equip & Smart Mastery Switch while farming
+    local activeTarget = runtime.autoBossTarget or runtime.autoBoneTarget or runtime.autoKatakuriTarget or runtime.autoRaidTarget or runtime.autoDungeonTarget
+    local masteryHandledEquip = false
+    if cfg.smartMasteryEnabled then
+        local mTarget = nil
+        local mPart = nil
+        local mHum = nil
+        if activeTarget and activeTarget.Parent and activeTarget:IsA("Model") then
+            local h = activeTarget:FindFirstChildOfClass("Humanoid")
+            local p = resolvePart(activeTarget)
+            if h and h.Health > 0 and h.MaxHealth > 0 and p and (myHRP.Position - p.Position).Magnitude < 160 then
+                mTarget, mPart, mHum = activeTarget, p, h
             end
         end
-    elseif cfg.autoEquipEnabled then
-        local nearby = getAuraTargets(120, cfg.auraTargetMobs, cfg.auraTargetPlayers)
-        if #nearby > 0 then
-            equipToolByType(cfg.autoEquipType)
+        if not mTarget then
+            local nearMobs = getAuraTargets(130, true, false)
+            if #nearMobs > 0 and nearMobs[1].model then
+                local h = nearMobs[1].model:FindFirstChildOfClass("Humanoid")
+                if h and h.Health > 0 and h.MaxHealth > 0 then
+                    mTarget, mPart, mHum = nearMobs[1].model, nearMobs[1].part, h
+                end
+            end
+        end
+
+        if mTarget and mPart and mHum then
+            masteryHandledEquip = true
+            local hpPct = (mHum.Health / mHum.MaxHealth) * 100
+            if hpPct <= (cfg.masteryHpThreshold or 25) then
+                runtime.masteryFinishActive = true
+                equipToolByType(cfg.masteryFinishWeapon)
+                if os.clock() - runtime.lastMasterySkillCast >= cfg.autoSkillDelay then
+                    local hasAnySkill = false
+                    for _, enabled in pairs(cfg.masterySkillKeys) do
+                        if enabled then hasAnySkill = true break end
+                    end
+                    if hasAnySkill then
+                        ensureSilentAimHook()
+                        local vel = mPart.AssemblyLinearVelocity
+                        _G.J4F_SKILL_FARM_SILENT.active = true
+                        _G.J4F_SKILL_FARM_SILENT.pos = mPart.Position + Vector3.new(vel.X, math.clamp(vel.Y, -40, 40), vel.Z) * 0.08
+                        _G.J4F_SKILL_FARM_SILENT.part = mPart
+
+                        runtime.skillSilentToken = (runtime.skillSilentToken or 0) + 1
+                        local myTok = runtime.skillSilentToken
+                        task.delay(0.25, function()
+                            if runtime.skillSilentToken == myTok and _G.J4F_SKILL_FARM_SILENT then
+                                _G.J4F_SKILL_FARM_SILENT.active = false
+                                _G.J4F_SKILL_FARM_SILENT.pos = nil
+                                _G.J4F_SKILL_FARM_SILENT.part = nil
+                            end
+                        end)
+
+                        runtime.lastMasterySkillCast = os.clock()
+                        for keyName, keyEnum in pairs(keyNameMap) do
+                            if cfg.masterySkillKeys[keyName] then
+                                castSkillNative(keyEnum, 0.06)
+                            end
+                        end
+                    end
+                end
+            else
+                runtime.masteryFinishActive = false
+                equipToolByType(cfg.masteryDrainWeapon)
+            end
+        else
+            runtime.masteryFinishActive = false
+        end
+    else
+        runtime.masteryFinishActive = false
+    end
+
+    if not masteryHandledEquip then
+        if activeTarget then
+            local tPart = resolvePart(activeTarget)
+            if tPart and (myHRP.Position - tPart.Position).Magnitude < 150 then
+                if cfg.autoEquipType == "Blox Fruit" or not (cfg.auraFruitEnabled and cfg.autoEquipFruit) then
+                    equipToolByType(cfg.autoEquipType)
+                end
+            end
+        elseif cfg.autoEquipEnabled then
+            local nearby = getAuraTargets(120, cfg.auraTargetMobs, cfg.auraTargetPlayers)
+            if #nearby > 0 then
+                equipToolByType(cfg.autoEquipType)
+            end
         end
     end
 
     -- Auto Skill trigger (fake input qua Global.casFunc -> vua chat vua dung chieu + Silent Quai rieng)
-    if cfg.autoSkillEnabled and (os.clock() - runtime.lastSkillCast >= cfg.autoSkillDelay) then
+    if cfg.autoSkillEnabled and not (cfg.smartMasteryEnabled and runtime.masteryFinishActive) and (os.clock() - runtime.lastSkillCast >= cfg.autoSkillDelay) then
         local nearby = getAuraTargets(120, cfg.auraTargetMobs, cfg.auraTargetPlayers)
         if #nearby > 0 then
             local tgt = nearby[1]
@@ -5688,7 +6099,7 @@ end)
 -- PvP RenderStepped Loop (FOV Circle + Silent Aim State + Camera Lock + Spectate)
 trackConn(RunService.RenderStepped:Connect(function()
     if not state.alive then return end
-    if not cfg.pvpAimEnabled and not cfg.pvpSpectateEnabled and not runtime.pvpEvading then
+    if not cfg.pvpAimEnabled and not cfg.pvpSpectateEnabled and not runtime.pvpEvading and not cfg.pvpShowFov then
         if not runtime.pvpIdleCleaned then
             runtime.pvpCachedTarget = nil
             runtime.pvpCachedHRP = nil
@@ -5696,7 +6107,7 @@ trackConn(RunService.RenderStepped:Connect(function()
             runtime.pvpLastTargetScan = 0
             runtime.pvpLockedPlayer = nil
             if runtime.pvpFovCircle then
-                runtime.pvpFovCircle.Visible = false
+                runtime.pvpFovCircle:SetVisible(false)
             end
             if _G.J4F_SILENT_STATE then
                 _G.J4F_SILENT_STATE.active = false
@@ -5738,20 +6149,18 @@ trackConn(RunService.RenderStepped:Connect(function()
     end
     runtime.pvpLockedPlayer = tPlayer
 
-    -- Update FOV circle
+    -- Update FOV circle (ScreenGui + UIStroke: luon hien tren moi executor PC/Mobile khi bat Hien Vong FOV)
     local fov = runtime.pvpFovCircle
-    if cfg.pvpAimEnabled and cfg.pvpShowFov and cfg.pvpTargetName == "Auto (Gan Chuot)" then
+    if cfg.pvpShowFov then
         fov = ensureFovCircle()
         if fov then
             local cam = workspace.CurrentCamera
             local center = (cfg.pvpFovCenter and cam) and Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5) or UserInputService:GetMouseLocation()
-            fov.Position = center
-            fov.Radius = cfg.pvpFovRadius or 220
-            fov.Color = tPlayer and Color3.fromRGB(248, 113, 113) or Color3.fromRGB(96, 165, 250)
-            fov.Visible = true
+            local ringColor = (cfg.pvpAimEnabled and tPlayer) and Color3.fromRGB(248, 113, 113) or Color3.fromRGB(96, 165, 250)
+            fov:Update(center, cfg.pvpFovRadius or 220, ringColor, true)
         end
     elseif fov then
-        fov.Visible = false
+        fov:SetVisible(false)
     end
 
     -- Silent Aim vs Camera Lock
@@ -5866,6 +6275,11 @@ cleanupSelf = function()
         pcall(function() runtime.gunShootConnection:Disconnect() end)
         runtime.gunShootConnection = nil
     end
+    if runtime.masteryConnection then
+        pcall(function() runtime.masteryConnection:Disconnect() end)
+        runtime.masteryConnection = nil
+    end
+    runtime.masteryFinishActive = false
     for _, conn in ipairs(state.connections) do
         pcall(function() conn:Disconnect() end)
     end
