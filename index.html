@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Blox Fruits Stock — Normal &amp; Mirage</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -11,21 +11,25 @@
     :root {
       --bg: #0b0d12;
       --surface: #121620;
-      --surface-hover: #181e2c;
-      --border: #222938;
+      --surface-2: #181e2c;
+      --surface-hover: #1c2436;
+      --border: #232b3c;
+      --border-strong: #323e56;
       --text: #f3f5f8;
       --muted: #8b95a7;
       --accent: #38bdf8;
       --mirage: #c084fc;
       --warn: #fbbf24;
       --due: #fb7185;
-      --radius: 12px;
+      --ok: #22c55e;
+      --radius: 13px;
     }
 
     * {
       box-sizing: border-box;
       margin: 0;
       padding: 0;
+      -webkit-tap-highlight-color: transparent;
     }
 
     body {
@@ -37,18 +41,23 @@
       -webkit-font-smoothing: antialiased;
     }
 
-    .wrap {
-      max-width: 640px;
-      margin: 0 auto;
-      padding: 20px 16px 48px;
+    body.modal-open {
+      overflow: hidden;
     }
 
+    .wrap {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 18px 16px calc(44px + env(safe-area-inset-bottom, 0px));
+    }
+
+    /* Header */
     .topbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
     }
 
     .brand h1 {
@@ -60,7 +69,7 @@
     .sync-meta {
       font-size: 12px;
       color: var(--muted);
-      margin-top: 2px;
+      margin-top: 3px;
       display: flex;
       align-items: center;
       gap: 6px;
@@ -70,26 +79,22 @@
       width: 7px;
       height: 7px;
       border-radius: 50%;
-      background: #22c55e;
+      background: var(--ok);
       display: inline-block;
       flex-shrink: 0;
     }
 
-    .dot.is-loading {
-      background: var(--warn);
-    }
-
-    .dot.is-error {
-      background: var(--due);
-    }
+    .dot.is-loading { background: var(--warn); }
+    .dot.is-error { background: var(--due); }
 
     .btn-refresh {
       appearance: none;
       background: var(--surface);
       color: var(--text);
       border: 1px solid var(--border);
-      border-radius: 9px;
-      padding: 8px 13px;
+      border-radius: 10px;
+      min-height: 40px;
+      padding: 0 14px;
       font: inherit;
       font-size: 13px;
       font-weight: 600;
@@ -100,13 +105,105 @@
 
     .btn-refresh:hover {
       background: var(--surface-hover);
-      border-color: #334155;
+      border-color: var(--border-strong);
     }
 
-    .btn-refresh:active {
-      transform: scale(0.97);
+    .btn-refresh:active { transform: scale(0.97); }
+    .btn-refresh:disabled { opacity: 0.6; cursor: wait; }
+
+    /* Top Prominent History Button (above current stock) */
+    .history-cta {
+      appearance: none;
+      width: 100%;
+      min-height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 15px;
+      margin-bottom: 12px;
+      background: linear-gradient(180deg, #171e2e 0%, #121723 100%);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      color: var(--text);
+      font: inherit;
+      cursor: pointer;
+      text-align: left;
+      transition: background 140ms ease, border-color 140ms ease, transform 100ms ease;
     }
 
+    .history-cta:hover {
+      background: linear-gradient(180deg, #1c2538 0%, #161c2b 100%);
+      border-color: #475569;
+    }
+
+    .history-cta:active { transform: scale(0.99); }
+
+    .history-cta-left {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+
+    .history-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .history-cta-text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .history-cta-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .history-cta-sub {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .history-cta-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .history-badge {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      padding: 3px 8px;
+      border-radius: 999px;
+    }
+
+    .chevron {
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1;
+    }
+
+    /* Filter Tabs */
     .tabs {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
@@ -115,7 +212,7 @@
       border: 1px solid var(--border);
       padding: 4px;
       border-radius: 11px;
-      margin-bottom: 18px;
+      margin-bottom: 16px;
     }
 
     .tab-btn {
@@ -126,6 +223,7 @@
       font: inherit;
       font-size: 13px;
       font-weight: 600;
+      min-height: 38px;
       padding: 8px 10px;
       border-radius: 8px;
       cursor: pointer;
@@ -133,14 +231,15 @@
     }
 
     .tab-btn.is-active {
-      background: #1f2738;
+      background: #20293d;
       color: var(--text);
     }
 
+    /* Current Stock Stack */
     .stack {
       display: flex;
       flex-direction: column;
-      gap: 18px;
+      gap: 16px;
     }
 
     .section-card {
@@ -150,9 +249,7 @@
       overflow: hidden;
     }
 
-    .section-card.is-hidden {
-      display: none;
-    }
+    .section-card.is-hidden { display: none; }
 
     .section-head {
       display: flex;
@@ -168,12 +265,14 @@
       display: flex;
       flex-direction: column;
       gap: 2px;
+      min-width: 0;
     }
 
     .section-title-row {
       display: flex;
       align-items: center;
       gap: 8px;
+      flex-wrap: wrap;
     }
 
     .section-title {
@@ -182,13 +281,8 @@
       letter-spacing: -0.01em;
     }
 
-    .section-title.normal {
-      color: var(--accent);
-    }
-
-    .section-title.mirage {
-      color: var(--mirage);
-    }
+    .section-title.normal { color: var(--accent); }
+    .section-title.mirage { color: var(--mirage); }
 
     .count-pill {
       font-size: 11px;
@@ -219,14 +313,8 @@
       color: var(--text);
     }
 
-    .timer-val.is-soon {
-      color: var(--warn);
-    }
-
-    .timer-val.is-due {
-      color: var(--due);
-      font-size: 14px;
-    }
+    .timer-val.is-soon { color: var(--warn); }
+    .timer-val.is-due { color: var(--due); font-size: 14px; }
 
     .timer-label {
       display: block;
@@ -235,6 +323,7 @@
       margin-top: 1px;
     }
 
+    /* Fruit Vertical List */
     .fruit-list {
       list-style: none;
       display: flex;
@@ -246,18 +335,13 @@
       align-items: center;
       gap: 12px;
       padding: 11px 16px;
-      border-bottom: 1px solid rgba(34, 41, 56, 0.7);
+      border-bottom: 1px solid rgba(35, 43, 60, 0.72);
       position: relative;
       transition: background 120ms ease;
     }
 
-    .fruit-row:last-child {
-      border-bottom: 0;
-    }
-
-    .fruit-row:hover {
-      background: var(--surface-hover);
-    }
+    .fruit-row:last-child { border-bottom: 0; }
+    .fruit-row:hover { background: var(--surface-hover); }
 
     .fruit-row::before {
       content: '';
@@ -271,9 +355,9 @@
     }
 
     .fruit-icon {
-      width: 42px;
-      height: 42px;
-      border-radius: 9px;
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
       background: #0e121a;
       border: 1px solid var(--border);
       display: flex;
@@ -284,8 +368,8 @@
     }
 
     .fruit-icon img {
-      width: 36px;
-      height: 36px;
+      width: 38px;
+      height: 38px;
       object-fit: contain;
       display: block;
     }
@@ -339,7 +423,7 @@
     }
 
     .empty-state {
-      padding: 22px 16px;
+      padding: 24px 16px;
       text-align: center;
       font-size: 13px;
       color: var(--muted);
@@ -358,9 +442,152 @@
       text-underline-offset: 2px;
     }
 
-    @media (max-width: 440px) {
+    /* History Modal (PC) / Bottom Sheet (Mobile) */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(5, 7, 11, 0.72);
+      backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 160ms ease;
+    }
+
+    .modal-backdrop.is-open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .modal-panel {
+      width: 100%;
+      max-width: 580px;
+      max-height: 82vh;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transform: translateY(12px) scale(0.98);
+      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+    }
+
+    .modal-backdrop.is-open .modal-panel {
+      transform: translateY(0) scale(1);
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .modal-title {
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .btn-close {
+      appearance: none;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      min-width: 38px;
+      min-height: 36px;
+      padding: 0 12px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-close:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    .modal-tabs {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.015);
+    }
+
+    .modal-body {
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 14px 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .hist-entry {
+      background: #0e121b;
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 11px 13px;
+    }
+
+    .hist-entry-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 9px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .hist-entry-time {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .hist-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .hist-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 9px 5px 6px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--rc, #8d8d8d);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .hist-chip img {
+      width: 22px;
+      height: 22px;
+      object-fit: contain;
+      display: block;
+    }
+
+    /* Mobile Bottom Sheet Adaptation */
+    @media (max-width: 600px) {
       .wrap {
-        padding: 14px 12px 36px;
+        padding: 14px 12px calc(36px + env(safe-area-inset-bottom, 0px));
       }
       .section-head {
         padding: 12px 13px;
@@ -370,6 +597,23 @@
       }
       .timer-val {
         font-size: 16px;
+      }
+      .modal-backdrop {
+        align-items: flex-end;
+        padding: 0;
+      }
+      .modal-panel {
+        max-width: 100%;
+        max-height: 85dvh;
+        border-radius: 18px 18px 0 0;
+        border-bottom: 0;
+        transform: translateY(24px);
+      }
+      .modal-backdrop.is-open .modal-panel {
+        transform: translateY(0);
+      }
+      .modal-body {
+        padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
       }
     }
   </style>
@@ -386,6 +630,26 @@
       </div>
       <button class="btn-refresh" id="btn-refresh" type="button">Làm mới</button>
     </header>
+
+    <!-- Prominent History Button ABOVE Current Stock -->
+    <button class="history-cta" id="btn-open-history" type="button" aria-haspopup="dialog">
+      <span class="history-cta-left">
+        <span class="history-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"></circle>
+            <polyline points="12 7 12 12 15.5 14"></polyline>
+          </svg>
+        </span>
+        <span class="history-cta-text">
+          <span class="history-cta-title">Xem lịch sử Stock trước đó</span>
+          <span class="history-cta-sub" id="history-preview">Xem các đợt Normal &amp; Mirage vừa spawn</span>
+        </span>
+      </span>
+      <span class="history-cta-right">
+        <span class="history-badge" id="history-count-badge">0 đợt</span>
+        <span class="chevron" aria-hidden="true">›</span>
+      </span>
+    </button>
 
     <nav class="tabs" aria-label="Lọc loại stock">
       <button class="tab-btn is-active" data-filter="all" type="button">Tất cả</button>
@@ -434,12 +698,36 @@
     </div>
 
     <footer class="footer">
-      Nguồn dữ liệu: <a href="https://vulcanvalues.com/stock" target="_blank" rel="noopener noreferrer">vulcanvalues.com</a> · Tự cập nhật định kỳ
+      Nguồn: <a href="https://vulcanvalues.com/stock" target="_blank" rel="noopener noreferrer">vulcanvalues.com</a>
+      <span id="footer-mode"> · Tự cập nhật định kỳ</span>
     </footer>
   </main>
 
+  <!-- History Modal / Bottom Sheet -->
+  <div class="modal-backdrop" id="history-modal" role="dialog" aria-modal="true" aria-labelledby="history-modal-title">
+    <div class="modal-panel">
+      <div class="modal-head">
+        <h2 class="modal-title" id="history-modal-title">Lịch sử Stock trước đó</h2>
+        <button class="btn-close" id="btn-close-history" type="button">Đóng</button>
+      </div>
+      <div class="modal-tabs" role="tablist">
+        <button class="tab-btn is-active" data-hist-tab="normal" type="button" role="tab">Normal Stock (4h)</button>
+        <button class="tab-btn" data-hist-tab="mirage" type="button" role="tab">Mirage Stock (2h)</button>
+      </div>
+      <div class="modal-body" id="history-body">
+        <div class="empty-state">Chưa có lịch sử đợt trước.</div>
+      </div>
+    </div>
+  </div>
+
   <script>
     (function () {
+      // Sau khi deploy cloudflare-worker/worker.js, dán URL Worker vào đây (vd: 'https://bf-stock.ten-cua-ong.workers.dev')
+      const DEFAULT_WORKER_URL = '';
+
+      const LOCAL_HIST_KEY = 'bf_stock_history_v1';
+      const LOCAL_WORKER_KEY = 'bf_stock_worker_url';
+
       const RARITY_ORDER = {
         Mythical: 1,
         Legendary: 2,
@@ -448,9 +736,27 @@
         Common: 5,
       };
 
+      function resolveWorkerUrl() {
+        try {
+          const params = new URLSearchParams(window.location.search);
+          const fromQuery = params.get('worker');
+          if (fromQuery && /^https?:\/\//i.test(fromQuery)) {
+            localStorage.setItem(LOCAL_WORKER_KEY, fromQuery.replace(/\/+$/, ''));
+            return fromQuery.replace(/\/+$/, '');
+          }
+          const saved = localStorage.getItem(LOCAL_WORKER_KEY);
+          if (saved && /^https?:\/\//i.test(saved)) return saved.replace(/\/+$/, '');
+        } catch {}
+        return DEFAULT_WORKER_URL.replace(/\/+$/, '');
+      }
+
+      const WORKER_URL = resolveWorkerUrl();
+
       const state = {
         data: null,
+        history: { normal: [], mirage: [] },
         filter: 'all',
+        histTab: 'normal',
         busy: false,
         lastFetch: 0,
       };
@@ -459,6 +765,13 @@
         dot: document.getElementById('sync-dot'),
         syncText: document.getElementById('sync-text'),
         btnRefresh: document.getElementById('btn-refresh'),
+        btnOpenHistory: document.getElementById('btn-open-history'),
+        btnCloseHistory: document.getElementById('btn-close-history'),
+        historyModal: document.getElementById('history-modal'),
+        historyBody: document.getElementById('history-body'),
+        historyPreview: document.getElementById('history-preview'),
+        historyBadge: document.getElementById('history-count-badge'),
+        footerMode: document.getElementById('footer-mode'),
         cardNormal: document.getElementById('card-normal'),
         cardMirage: document.getElementById('card-mirage'),
         normalCount: document.getElementById('normal-count'),
@@ -477,6 +790,14 @@
         return String(n).padStart(2, '0');
       }
 
+      function slugify(name) {
+        return String(name || '')
+          .toLowerCase()
+          .trim()
+          .replace(/\s+/g, '-')
+          .replace(/[^a-z0-9_-]/g, '');
+      }
+
       function formatCountdown(ms) {
         const totalSec = Math.max(0, Math.floor(ms / 1000));
         const h = Math.floor(totalSec / 3600);
@@ -492,6 +813,13 @@
         return `reset lúc ${pad(d.getHours())}:${pad(d.getMinutes())}`;
       }
 
+      function formatDateTime(iso) {
+        const ts = Date.parse(iso || '');
+        if (!ts) return 'Đợt trước đó';
+        const d = new Date(ts);
+        return `${pad(d.getHours())}:${pad(d.getMinutes())} · ${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+      }
+
       function formatAgo(iso) {
         const ts = Date.parse(iso);
         if (!ts) return '';
@@ -501,6 +829,162 @@
         if (min < 60) return `${min} phút trước`;
         const hr = Math.floor(min / 60);
         return `${hr} giờ trước`;
+      }
+
+      function fruitSig(fruits) {
+        if (!Array.isArray(fruits)) return '';
+        return fruits
+          .map((f) => (typeof f === 'string' ? f : f && f.name) || '')
+          .filter(Boolean)
+          .sort()
+          .join(',');
+      }
+
+      function normalizeHistoryEntry(entry) {
+        if (!entry || !Array.isArray(entry.fruits) || entry.fruits.length === 0) return null;
+        return {
+          at: entry.at || null,
+          fruits: entry.fruits.map((f) => {
+            if (typeof f === 'string') {
+              const slug = slugify(f);
+              return { name: f, rarity: '', color: '#8d8d8d', image: slug ? `./img/items/${slug}.webp` : '' };
+            }
+            const slug = slugify(f.name);
+            return {
+              name: f.name || 'Unknown',
+              rarity: f.rarity || '',
+              color: f.color || '#8d8d8d',
+              image: f.image || (slug ? `./img/items/${slug}.webp` : ''),
+            };
+          }),
+        };
+      }
+
+      function loadLocalHistory() {
+        try {
+          const raw = localStorage.getItem(LOCAL_HIST_KEY);
+          if (!raw) return { normal: [], mirage: [] };
+          const parsed = JSON.parse(raw);
+          return {
+            normal: Array.isArray(parsed.normal) ? parsed.normal : [],
+            mirage: Array.isArray(parsed.mirage) ? parsed.mirage : [],
+          };
+        } catch {
+          return { normal: [], mirage: [] };
+        }
+      }
+
+      function saveLocalHistory(hist) {
+        try {
+          localStorage.setItem(LOCAL_HIST_KEY, JSON.stringify(hist));
+        } catch {}
+      }
+
+      function mergeBoardHistory(currentBoard, serverList, localList, cycleHours) {
+        const curSig = currentBoard ? fruitSig(currentBoard.fruits) : '';
+        const combined = [];
+        const seen = new Set();
+
+        const addEntry = (raw) => {
+          const entry = normalizeHistoryEntry(raw);
+          if (!entry) return;
+          const sig = fruitSig(entry.fruits);
+          if (!sig || sig === curSig) return;
+          const key = `${sig}|${entry.at ? entry.at.slice(0, 13) : 'prev'}`;
+          if (seen.has(key) || (combined.length > 0 && fruitSig(combined[combined.length - 1].fruits) === sig)) {
+            return;
+          }
+          seen.add(key);
+          combined.push(entry);
+        };
+
+        if (currentBoard && Array.isArray(currentBoard.previous) && currentBoard.previous.length > 0) {
+          const changedTs = Date.parse(currentBoard.changedAt || '');
+          const prevAt = changedTs ? new Date(changedTs - cycleHours * 3600 * 1000).toISOString() : null;
+          addEntry({ at: prevAt, fruits: currentBoard.previous });
+        }
+        for (const item of serverList || []) addEntry(item);
+        for (const item of localList || []) addEntry(item);
+
+        return combined.slice(0, 20);
+      }
+
+      function updateHistorySummary() {
+        const nCount = state.history.normal.length;
+        const mCount = state.history.mirage.length;
+        const total = nCount + mCount;
+        el.historyBadge.textContent = `${total} đợt`;
+
+        const latestN = state.history.normal[0];
+        const latestM = state.history.mirage[0];
+        if (latestN || latestM) {
+          const parts = [];
+          if (latestN) parts.push(`Normal: ${latestN.fruits.map((f) => f.name).join(', ')}`);
+          if (latestM) parts.push(`Mirage: ${latestM.fruits.map((f) => f.name).join(', ')}`);
+          el.historyPreview.textContent = parts.join(' · ');
+        } else {
+          el.historyPreview.textContent = 'Chưa có đợt cũ được lưu';
+        }
+      }
+
+      function renderHistoryModal() {
+        const list = state.history[state.histTab] || [];
+        el.historyBody.innerHTML = '';
+        if (list.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'empty-state';
+          empty.textContent = 'Chưa có lịch sử cho mục này. Khi qua đợt reset mới sẽ tự lưu tại đây.';
+          el.historyBody.appendChild(empty);
+          return;
+        }
+
+        list.forEach((entry, idx) => {
+          const card = document.createElement('div');
+          card.className = 'hist-entry';
+
+          const head = document.createElement('div');
+          head.className = 'hist-entry-head';
+          const label = document.createElement('span');
+          label.className = 'hist-entry-time';
+          label.textContent = idx === 0 ? `Đợt trước · ${formatDateTime(entry.at)}` : formatDateTime(entry.at);
+          const cnt = document.createElement('span');
+          cnt.textContent = `${entry.fruits.length} trái`;
+          head.append(label, cnt);
+
+          const chips = document.createElement('div');
+          chips.className = 'hist-chips';
+          for (const f of entry.fruits) {
+            const chip = document.createElement('span');
+            chip.className = 'hist-chip';
+            chip.style.setProperty('--rc', f.color || '#8d8d8d');
+            if (f.image) {
+              const img = document.createElement('img');
+              img.src = f.image;
+              img.alt = f.name;
+              img.loading = 'lazy';
+              img.onerror = function () { img.remove(); };
+              chip.appendChild(img);
+            }
+            const txt = document.createElement('span');
+            txt.textContent = f.name;
+            chip.appendChild(txt);
+            chips.appendChild(chip);
+          }
+
+          card.append(head, chips);
+          el.historyBody.appendChild(card);
+        });
+      }
+
+      function openHistoryModal() {
+        renderHistoryModal();
+        el.historyModal.classList.add('is-open');
+        document.body.classList.add('modal-open');
+      }
+
+      function closeHistoryModal() {
+        el.historyModal.classList.remove('is-open');
+        document.body.classList.remove('modal-open');
       }
 
       function renderList(ul, countEl, fruits) {
@@ -530,9 +1014,10 @@
 
           const iconWrap = document.createElement('div');
           iconWrap.className = 'fruit-icon';
-          if (fruit.image) {
+          const iconSrc = fruit.image || (slugify(fruit.name) ? `./img/items/${slugify(fruit.name)}.webp` : '');
+          if (iconSrc) {
             const img = document.createElement('img');
-            img.src = fruit.image;
+            img.src = iconSrc;
             img.alt = fruit.name;
             img.loading = 'lazy';
             img.onerror = function () {
@@ -594,7 +1079,7 @@
           timerEl.classList.add('is-due');
           timerEl.classList.remove('is-soon');
           const d = new Date(ts);
-          labelEl.textContent = `reset lúc ${pad(d.getHours())}:${pad(d.getMinutes())} · đang chờ sync`;
+          labelEl.textContent = `reset lúc ${pad(d.getHours())}:${pad(d.getMinutes())} · đang kiểm tra`;
           return true;
         }
         timerEl.textContent = formatCountdown(left);
@@ -620,7 +1105,8 @@
         if (state.data.updatedAt) {
           const d = new Date(Date.parse(state.data.updatedAt));
           const hhmm = !isNaN(d.getTime()) ? ` (${pad(d.getHours())}:${pad(d.getMinutes())})` : '';
-          el.syncText.textContent = `Cập nhật ${formatAgo(state.data.updatedAt)}${hhmm}`;
+          const tag = state.data._viaWorker ? 'Realtime' : 'Cập nhật';
+          el.syncText.textContent = `${tag} ${formatAgo(state.data.updatedAt)}${hhmm}`;
         }
       }
 
@@ -641,26 +1127,72 @@
             fetchJson(`https://raw.githubusercontent.com/Mobimi/hhhh/main/stock.json?t=${ts}`),
             fetchJson(`./stock.json?t=${ts}`),
           ];
-          if (forceApi || anyDue) {
+          if (WORKER_URL) {
+            reqs.unshift(
+              fetchJson(`${WORKER_URL}?t=${ts}`).then((d) => ({ ...d, _viaWorker: true }))
+            );
+          } else if (forceApi || anyDue) {
             reqs.push(
               fetchJson(`https://api.github.com/repos/Mobimi/hhhh/contents/stock.json?ref=main&t=${ts}`, {
                 Accept: 'application/vnd.github.raw+json',
               })
             );
           }
-          const candidates = await Promise.allSettled(reqs);
+
+          const settled = await Promise.allSettled(reqs);
           let best = null;
-          for (const c of candidates) {
-            if (c.status === 'fulfilled' && c.value) {
-              const tCur = Date.parse(c.value.updatedAt || '') || 0;
+          let serverHistNormal = [];
+          let serverHistMirage = [];
+
+          for (const r of settled) {
+            if (r.status === 'fulfilled' && r.value) {
+              const v = r.value;
+              if (v.history) {
+                if (Array.isArray(v.history.normal) && v.history.normal.length > serverHistNormal.length) {
+                  serverHistNormal = v.history.normal;
+                }
+                if (Array.isArray(v.history.mirage) && v.history.mirage.length > serverHistMirage.length) {
+                  serverHistMirage = v.history.mirage;
+                }
+              }
+              const tCur = Date.parse(v.updatedAt || '') || 0;
               const tBest = best ? (Date.parse(best.updatedAt || '') || 0) : -1;
-              if (tCur >= tBest) best = c.value;
+              if (v._viaWorker || !best || (!best._viaWorker && tCur >= tBest)) {
+                best = v;
+              }
             }
           }
+
           if (!best) throw new Error('No stock source available');
+
+          // Archive previous live state into localStorage if stock rotated while tab was open
+          const localHist = loadLocalHistory();
+          if (state.data) {
+            if (fruitSig(state.data.normal?.fruits) !== fruitSig(best.normal?.fruits) && state.data.normal?.fruits?.length) {
+              localHist.normal.unshift({ at: state.data.normal.changedAt || state.data.updatedAt, fruits: state.data.normal.fruits });
+            }
+            if (fruitSig(state.data.mirage?.fruits) !== fruitSig(best.mirage?.fruits) && state.data.mirage?.fruits?.length) {
+              localHist.mirage.unshift({ at: state.data.mirage.changedAt || state.data.updatedAt, fruits: state.data.mirage.fruits });
+            }
+          }
+
           state.data = best;
+          state.history = {
+            normal: mergeBoardHistory(best.normal, serverHistNormal, localHist.normal, 4),
+            mirage: mergeBoardHistory(best.mirage, serverHistMirage, localHist.mirage, 2),
+          };
+          saveLocalHistory(state.history);
+
           renderList(el.normalList, el.normalCount, best.normal && best.normal.fruits);
           renderList(el.mirageList, el.mirageCount, best.mirage && best.mirage.fruits);
+          updateHistorySummary();
+          if (el.historyModal.classList.contains('is-open')) {
+            renderHistoryModal();
+          }
+
+          el.footerMode.textContent = best._viaWorker
+            ? ' · Cloudflare Worker Realtime (15s)'
+            : ' · GitHub Auto-Sync';
           el.dot.className = 'dot';
           tick();
         } catch (err) {
@@ -673,15 +1205,36 @@
         }
       }
 
-      document.querySelectorAll('.tab-btn').forEach((btn) => {
+      document.querySelectorAll('.tabs .tab-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           state.filter = btn.dataset.filter;
-          document.querySelectorAll('.tab-btn').forEach((b) =>
+          document.querySelectorAll('.tabs .tab-btn').forEach((b) =>
             b.classList.toggle('is-active', b === btn)
           );
           el.cardNormal.classList.toggle('is-hidden', state.filter === 'mirage');
           el.cardMirage.classList.toggle('is-hidden', state.filter === 'normal');
         });
+      });
+
+      document.querySelectorAll('[data-hist-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.histTab = btn.dataset.histTab;
+          document.querySelectorAll('[data-hist-tab]').forEach((b) =>
+            b.classList.toggle('is-active', b === btn)
+          );
+          renderHistoryModal();
+        });
+      });
+
+      el.btnOpenHistory.addEventListener('click', openHistoryModal);
+      el.btnCloseHistory.addEventListener('click', closeHistoryModal);
+      el.historyModal.addEventListener('click', (e) => {
+        if (e.target === el.historyModal) closeHistoryModal();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && el.historyModal.classList.contains('is-open')) {
+          closeHistoryModal();
+        }
       });
 
       el.btnRefresh.addEventListener('click', () => loadStock(true));
@@ -690,12 +1243,13 @@
       setInterval(tick, 1000);
       setInterval(() => {
         if (document.hidden) return;
-        if (Date.now() - state.lastFetch >= (anyDue ? 15000 : 30000)) {
-          loadStock();
+        const interval = WORKER_URL ? (anyDue ? 10000 : 20000) : (anyDue ? 15000 : 30000);
+        if (Date.now() - state.lastFetch >= interval) {
+          loadStock(false);
         }
       }, 5000);
       document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) loadStock();
+        if (!document.hidden) loadStock(false);
       });
     })();
   </script>

@@ -6,6 +6,7 @@ const VULCAN_URL = 'https://vulcanvalues.com/fragments/stock';
 const BFVALUES_URL = 'https://bloxfruitsvalues.com/stock';
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const MAX_HISTORY = 20;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = resolve(__dirname, '..');
@@ -20,7 +21,6 @@ const RARITY_COLORS = {
   Mythical: '#c27a2d',
 };
 
-// Always-in-stock starter fruits omitted by vulcanvalues.com
 const ALWAYS_STOCK_STARTERS = new Set(['Rocket', 'Spin']);
 
 function decodeEntities(str) {
@@ -90,6 +90,21 @@ async function resolveIconForFruit(fruitName, remoteUrl, referer) {
   return '';
 }
 
+function parsePreviousNames(body) {
+  const prevMatch = body.match(/<p[^>]*class="prev"[^>]*>([\s\S]*?)<\/p>/i);
+  if (!prevMatch) return [];
+  const text = decodeEntities(
+    prevMatch[1]
+      .replace(/<span[^>]*class="prev-label"[^>]*>[\s\S]*?<\/span>/i, '')
+      .replace(/<[^>]+>/g, '')
+  );
+  if (!text) return [];
+  return text
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 function parseVulcanBoard(html, boardId) {
   const sectionRe = new RegExp(
     `<section[^>]*aria-labelledby="${boardId}"[^>]*>([\\s\\S]*?)<\\/section>`,
@@ -103,6 +118,7 @@ function parseVulcanBoard(html, boardId) {
 
   const countdownMatch = body.match(/data-countdown="([^"]+)"/i);
   const changedMatch = body.match(/data-ago="([^"]+)"/i);
+  const previous = parsePreviousNames(body);
 
   const fruits = [];
   const tileRe = /<a\b[^>]*class="[^"]*\btile\b[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
@@ -137,6 +153,7 @@ function parseVulcanBoard(html, boardId) {
   return {
     nextReset: countdownMatch ? countdownMatch[1] : null,
     changedAt: changedMatch ? changedMatch[1] : null,
+    previous,
     fruits,
   };
 }
@@ -219,6 +236,7 @@ function parseBfvBoard(html, shopId, cycleHours) {
   return {
     nextReset,
     changedAt,
+    previous: [],
     fruits,
   };
 }
@@ -248,6 +266,56 @@ async function localizeImages(board, referer) {
   for (const f of board.fruits) {
     f.image = await resolveIconForFruit(f.name, f.image, referer);
   }
+}
+
+function fruitSignature(fruits) {
+  if (!Array.isArray(fruits)) return '';
+  return fruits
+    .map((f) => (typeof f === 'string' ? f : f && f.name) || '')
+    .filter(Boolean)
+    .sort()
+    .join(',');
+}
+
+function updateBoardHistory(existingList, prevBoard, nextBoard, cycleHours) {
+  const list = Array.isArray(existingList) ? existingList.slice(0, MAX_HISTORY) : [];
+  const nextSig = fruitSignature(nextBoard.fruits);
+  const prevSig = prevBoard ? fruitSignature(prevBoard.fruits) : '';
+
+  const pushUnique = (entry) => {
+    const sig = fruitSignature(entry.fruits);
+    if (!sig || sig === nextSig) return;
+    if (list.length > 0 && fruitSignature(list[0].fruits) === sig) return;
+    list.unshift(entry);
+  };
+
+  if (prevBoard && prevSig && prevSig !== nextSig) {
+    pushUnique({
+      at: prevBoard.changedAt || prevBoard.nextReset || new Date().toISOString(),
+      fruits: prevBoard.fruits.map((f) => ({
+        name: f.name,
+        rarity: f.rarity || '',
+        color: f.color || '#8d8d8d',
+        image: f.image || (slugifyFruit(f.name) ? `./img/items/${slugifyFruit(f.name)}.webp` : ''),
+      })),
+    });
+  } else if (list.length === 0 && Array.isArray(nextBoard.previous) && nextBoard.previous.length > 0) {
+    const changedTs = Date.parse(nextBoard.changedAt || '');
+    const prevAt = changedTs
+      ? new Date(changedTs - cycleHours * 3600 * 1000).toISOString()
+      : null;
+    pushUnique({
+      at: prevAt,
+      fruits: nextBoard.previous.map((name) => ({
+        name,
+        rarity: '',
+        color: '#8d8d8d',
+        image: slugifyFruit(name) ? `./img/items/${slugifyFruit(name)}.webp` : '',
+      })),
+    });
+  }
+
+  return list.slice(0, MAX_HISTORY);
 }
 
 async function main() {
@@ -286,31 +354,35 @@ async function main() {
   await localizeImages(result.normal, result.referer);
   await localizeImages(result.mirage, result.referer);
 
-  const nextPayload = {
-    source: result.source,
-    normal: result.normal,
-    mirage: result.mirage,
-  };
-
-  let prevComparable = '';
+  let prevObj = null;
   try {
     const prevRaw = await readFile(OUT_PATH, 'utf8');
-    const prevObj = JSON.parse(prevRaw);
-    prevComparable = JSON.stringify({
-      normal: prevObj.normal && prevObj.normal.fruits,
-      mirage: prevObj.mirage && prevObj.mirage.fruits,
-      nReset: prevObj.normal && prevObj.normal.nextReset,
-      mReset: prevObj.mirage && prevObj.mirage.nextReset,
-    });
+    prevObj = JSON.parse(prevRaw);
   } catch {
     // First run or missing file
   }
 
+  const nextHistory = {
+    normal: updateBoardHistory(prevObj?.history?.normal, prevObj?.normal, result.normal, 4),
+    mirage: updateBoardHistory(prevObj?.history?.mirage, prevObj?.mirage, result.mirage, 2),
+  };
+
+  const prevComparable = prevObj
+    ? JSON.stringify({
+        normal: prevObj.normal && prevObj.normal.fruits,
+        mirage: prevObj.mirage && prevObj.mirage.fruits,
+        nReset: prevObj.normal && prevObj.normal.nextReset,
+        mReset: prevObj.mirage && prevObj.mirage.nextReset,
+        history: prevObj.history || null,
+      })
+    : '';
+
   const nextComparable = JSON.stringify({
-    normal: nextPayload.normal.fruits,
-    mirage: nextPayload.mirage.fruits,
-    nReset: nextPayload.normal.nextReset,
-    mReset: nextPayload.mirage.nextReset,
+    normal: result.normal.fruits,
+    mirage: result.mirage.fruits,
+    nReset: result.normal.nextReset,
+    mReset: result.mirage.nextReset,
+    history: nextHistory,
   });
 
   if (prevComparable === nextComparable) {
@@ -322,12 +394,15 @@ async function main() {
 
   const finalObj = {
     updatedAt: new Date().toISOString(),
-    ...nextPayload,
+    source: result.source,
+    normal: result.normal,
+    mirage: result.mirage,
+    history: nextHistory,
   };
 
   await writeFile(OUT_PATH, JSON.stringify(finalObj, null, 2) + '\n', 'utf8');
   console.log(
-    `Updated stock.json [${result.source}] -> Normal: ${result.normal.fruits.map((f) => f.name).join(', ')} | Mirage: ${result.mirage.fruits.map((f) => f.name).join(', ')}`
+    `Updated stock.json [${result.source}] -> Normal: ${result.normal.fruits.map((f) => f.name).join(', ')} | Mirage: ${result.mirage.fruits.map((f) => f.name).join(', ')} | History: N=${nextHistory.normal.length}, M=${nextHistory.mirage.length}`
   );
 }
 
