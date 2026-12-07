@@ -590,10 +590,11 @@
         }
         const left = ts - Date.now();
         if (left <= 0) {
-          timerEl.textContent = 'Đang reset...';
+          timerEl.textContent = 'Chờ đồng bộ';
           timerEl.classList.add('is-due');
           timerEl.classList.remove('is-soon');
-          labelEl.textContent = 'chờ cập nhật đợt mới';
+          const d = new Date(ts);
+          labelEl.textContent = `reset lúc ${pad(d.getHours())}:${pad(d.getMinutes())} · đang chờ sync`;
           return true;
         }
         timerEl.textContent = formatCountdown(left);
@@ -617,7 +618,9 @@
           el.mirageSub.textContent = `Đổi ${formatAgo(state.data.mirage.changedAt)} · Chu kỳ 2h`;
         }
         if (state.data.updatedAt) {
-          el.syncText.textContent = `Cập nhật ${formatAgo(state.data.updatedAt)}`;
+          const d = new Date(Date.parse(state.data.updatedAt));
+          const hhmm = !isNaN(d.getTime()) ? ` (${pad(d.getHours())}:${pad(d.getMinutes())})` : '';
+          el.syncText.textContent = `Cập nhật ${formatAgo(state.data.updatedAt)}${hhmm}`;
         }
       }
 
