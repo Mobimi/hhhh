@@ -1,12 +1,10 @@
 {
-  "updatedAt": "2026-12-07T10:38:54.707Z",
-  "source": "vulcanvalues.com",
+  "updatedAt": "2026-12-07T10:39:10.145Z",
+  "source": "bloxfruitsvalues.com",
   "normal": {
-    "nextReset": "2026-12-07T12:00:12.227Z",
-    "changedAt": "2026-12-07T08:00:12.227Z",
-    "previous": [
-      "Smoke"
-    ],
+    "nextReset": "2026-12-07T12:00:00.000Z",
+    "changedAt": "2026-12-07T08:00:00.000Z",
+    "previous": [],
     "fruits": [
       {
         "name": "Flame",
@@ -43,15 +41,9 @@
     ]
   },
   "mirage": {
-    "nextReset": "2026-12-07T12:00:12.677Z",
-    "changedAt": "2026-12-07T10:00:12.677Z",
-    "previous": [
-      "Smoke",
-      "Eagle",
-      "Phoenix",
-      "Portal",
-      "T-Rex"
-    ],
+    "nextReset": "2026-12-07T12:00:00.000Z",
+    "changedAt": "2026-12-07T10:00:00.000Z",
+    "previous": [],
     "fruits": [
       {
         "name": "Spring",
