@@ -1,11 +1,19 @@
 {
-  "updatedAt": "2026-12-09T22:02:58.825Z",
+  "updatedAt": "2026-12-10T10:19:36.617Z",
   "source": "bloxfruitsvalues.com",
   "normal": {
-    "nextReset": "2026-12-10T00:00:00.000Z",
-    "changedAt": "2026-12-09T20:00:00.000Z",
+    "nextReset": "2026-12-10T12:00:00.000Z",
+    "changedAt": "2026-12-10T08:00:00.000Z",
     "previous": [],
     "fruits": [
+      {
+        "name": "Spring",
+        "rarity": "Common",
+        "color": "#8d8d8d",
+        "beli": "$60,000",
+        "robux": "R$ 180",
+        "image": "./img/items/spring.webp"
+      },
       {
         "name": "Flame",
         "rarity": "Uncommon",
@@ -15,23 +23,57 @@
         "image": "./img/items/flame.webp"
       },
       {
-        "name": "Light",
+        "name": "Eagle",
+        "rarity": "Uncommon",
+        "color": "#1fc22d",
+        "beli": "$550,000",
+        "robux": "R$ 975",
+        "image": "./img/items/eagle.webp"
+      },
+      {
+        "name": "Rubber",
         "rarity": "Rare",
         "color": "#2d6fc2",
-        "beli": "$650,000",
-        "robux": "R$ 1,100",
-        "image": "./img/items/light.webp"
+        "beli": "$750,000",
+        "robux": "R$ 1,200",
+        "image": "./img/items/rubber.webp"
       }
     ]
   },
   "mirage": {
-    "nextReset": "2026-12-10T00:00:00.000Z",
-    "changedAt": "2026-12-09T22:00:00.000Z",
+    "nextReset": "2026-12-10T12:00:00.000Z",
+    "changedAt": "2026-12-10T10:00:00.000Z",
     "previous": [],
-    "fruits": []
+    "fruits": [
+      {
+        "name": "Spring",
+        "rarity": "Common",
+        "color": "#8d8d8d",
+        "beli": "$60,000",
+        "robux": "R$ 180",
+        "image": "./img/items/spring.webp"
+      }
+    ]
   },
   "history": {
     "normal": [
+      {
+        "at": "2026-12-09T20:00:00.000Z",
+        "fruits": [
+          {
+            "name": "Flame",
+            "rarity": "Uncommon",
+            "color": "#1fc22d",
+            "image": "./img/items/flame.webp"
+          },
+          {
+            "name": "Light",
+            "rarity": "Rare",
+            "color": "#2d6fc2",
+            "image": "./img/items/light.webp"
+          }
+        ]
+      },
       {
         "at": "2026-12-09T04:00:00.000Z",
         "fruits": [
