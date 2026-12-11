@@ -1,18 +1,49 @@
 {
-  "updatedAt": "2026-12-10T10:19:36.617Z",
+  "updatedAt": "2026-12-11T03:42:49.201Z",
   "source": "bloxfruitsvalues.com",
   "normal": {
-    "nextReset": "2026-12-10T12:00:00.000Z",
-    "changedAt": "2026-12-10T08:00:00.000Z",
+    "nextReset": "2026-12-11T04:00:00.000Z",
+    "changedAt": "2026-12-11T00:00:00.000Z",
     "previous": [],
     "fruits": [
       {
-        "name": "Spring",
+        "name": "Bomb",
         "rarity": "Common",
         "color": "#8d8d8d",
-        "beli": "$60,000",
-        "robux": "R$ 180",
-        "image": "./img/items/spring.webp"
+        "beli": "$80,000",
+        "robux": "R$ 220",
+        "image": "./img/items/bomb.webp"
+      },
+      {
+        "name": "Ghost",
+        "rarity": "Rare",
+        "color": "#2d6fc2",
+        "beli": "$940,000",
+        "robux": "R$ 1,275",
+        "image": "./img/items/ghost.webp"
+      },
+      {
+        "name": "Phoenix",
+        "rarity": "Legendary",
+        "color": "#c22d6f",
+        "beli": "$1,800,000",
+        "robux": "R$ 2,000",
+        "image": "./img/items/phoenix.webp"
+      }
+    ]
+  },
+  "mirage": {
+    "nextReset": "2026-12-11T04:00:00.000Z",
+    "changedAt": "2026-12-11T02:00:00.000Z",
+    "previous": [],
+    "fruits": [
+      {
+        "name": "Smoke",
+        "rarity": "Common",
+        "color": "#8d8d8d",
+        "beli": "$100,000",
+        "robux": "R$ 250",
+        "image": "./img/items/smoke.webp"
       },
       {
         "name": "Flame",
@@ -23,40 +54,62 @@
         "image": "./img/items/flame.webp"
       },
       {
-        "name": "Eagle",
+        "name": "Dark",
         "rarity": "Uncommon",
         "color": "#1fc22d",
-        "beli": "$550,000",
-        "robux": "R$ 975",
-        "image": "./img/items/eagle.webp"
+        "beli": "$500,000",
+        "robux": "R$ 950",
+        "image": "./img/items/dark.webp"
       },
       {
-        "name": "Rubber",
-        "rarity": "Rare",
-        "color": "#2d6fc2",
-        "beli": "$750,000",
-        "robux": "R$ 1,200",
-        "image": "./img/items/rubber.webp"
-      }
-    ]
-  },
-  "mirage": {
-    "nextReset": "2026-12-10T12:00:00.000Z",
-    "changedAt": "2026-12-10T10:00:00.000Z",
-    "previous": [],
-    "fruits": [
+        "name": "Diamond",
+        "rarity": "Uncommon",
+        "color": "#1fc22d",
+        "beli": "$600,000",
+        "robux": "R$ 1,000",
+        "image": "./img/items/diamond.webp"
+      },
       {
-        "name": "Spring",
-        "rarity": "Common",
-        "color": "#8d8d8d",
-        "beli": "$60,000",
-        "robux": "R$ 180",
-        "image": "./img/items/spring.webp"
+        "name": "Quake",
+        "rarity": "Legendary",
+        "color": "#c22d6f",
+        "beli": "$1,000,000",
+        "robux": "R$ 1,500",
+        "image": "./img/items/quake.webp"
       }
     ]
   },
   "history": {
     "normal": [
+      {
+        "at": "2026-12-10T08:00:00.000Z",
+        "fruits": [
+          {
+            "name": "Spring",
+            "rarity": "Common",
+            "color": "#8d8d8d",
+            "image": "./img/items/spring.webp"
+          },
+          {
+            "name": "Flame",
+            "rarity": "Uncommon",
+            "color": "#1fc22d",
+            "image": "./img/items/flame.webp"
+          },
+          {
+            "name": "Eagle",
+            "rarity": "Uncommon",
+            "color": "#1fc22d",
+            "image": "./img/items/eagle.webp"
+          },
+          {
+            "name": "Rubber",
+            "rarity": "Rare",
+            "color": "#2d6fc2",
+            "image": "./img/items/rubber.webp"
+          }
+        ]
+      },
       {
         "at": "2026-12-09T20:00:00.000Z",
         "fruits": [
@@ -161,6 +214,17 @@
       }
     ],
     "mirage": [
+      {
+        "at": "2026-12-10T10:00:00.000Z",
+        "fruits": [
+          {
+            "name": "Spring",
+            "rarity": "Common",
+            "color": "#8d8d8d",
+            "image": "./img/items/spring.webp"
+          }
+        ]
+      },
       {
         "at": "2026-12-09T06:00:00.000Z",
         "fruits": [
