@@ -39,6 +39,15 @@ pcall(function()
         local oldFov = root and root:FindFirstChild("J4F_FovOverlay")
         if oldFov then oldFov:Destroy() end
     end
+    local boatsFolder = workspace:FindFirstChild("Boats")
+    if boatsFolder then
+        for _, b in ipairs(boatsFolder:GetChildren()) do
+            local tag = b:FindFirstChild("OpeBusy")
+            if tag and tag:GetAttribute("J4F_FlyBoat") then
+                tag:Destroy()
+            end
+        end
+    end
 end)
 
 local Players = game:GetService("Players")
@@ -595,6 +604,9 @@ local runtime = {
     boatHoverVel = nil,
     boatOrigMovers = setmetatable({}, { __mode = "k" }),
     boatTargetY = nil,
+    boatHoldYaw = nil,
+    boatFlyActive = false,
+    boatFirstSeen = setmetatable({}, { __mode = "k" }),
     boatParts = {},
     boatOrigCollide = setmetatable({}, { __mode = "k" }),
     boatReturnActive = false,
@@ -3083,13 +3095,55 @@ end
 --============================================================
 local boatStatusPara
 
-local function setBoatNoClip(parts, enabled)
+local function getBoatSeaY(seat, bp)
+    local yOff = bp and bp:GetAttribute("YOffset")
+    if typeof(yOff) == "Vector3" and yOff.Y >= 1 and yOff.Y <= 80 then
+        return yOff.Y
+    end
+    if bp and bp.Position.Y >= 1 and bp.Position.Y <= 80 then
+        return bp.Position.Y
+    end
+    return 19
+end
+
+local function setBoatShipControllerPaused(boat, paused)
+    if not boat or not boat.Parent then return end
+    local existing = boat:FindFirstChild("OpeBusy")
+    if paused then
+        if not existing then
+            local tag = Instance.new("Folder")
+            tag.Name = "OpeBusy"
+            tag:SetAttribute("J4F_FlyBoat", true)
+            tag.Parent = boat
+        end
+    else
+        if existing and existing:GetAttribute("J4F_FlyBoat") then
+            pcall(function() existing:Destroy() end)
+        end
+    end
+end
+
+local function setBoatNoClip(parts, enabled, seat)
     if type(parts) ~= "table" then return end
     if enabled then
+        -- Cho ShipService stamp __CanCollide (3s sau khi spawn thuyen) de khong lam hong fakeBoat floor
+        if seat and seat.Parent and seat:GetAttribute("__CanCollide") == nil then
+            local boatModel = seat:FindFirstAncestorOfClass("Model")
+            if boatModel then
+                local seen = runtime.boatFirstSeen[boatModel]
+                if not seen then
+                    runtime.boatFirstSeen[boatModel] = os.clock()
+                    return
+                elseif (os.clock() - seen) < 3.5 then
+                    return
+                end
+            end
+        end
         for _, v in ipairs(parts) do
             if v and v.Parent and v:IsA("BasePart") then
                 if runtime.boatOrigCollide[v] == nil then
-                    runtime.boatOrigCollide[v] = v.CanCollide
+                    local attrCC = v:GetAttribute("__CanCollide")
+                    runtime.boatOrigCollide[v] = (attrCC ~= nil) and attrCC or v.CanCollide
                 end
                 v.Anchored = false
                 if v.CanCollide then
@@ -3105,6 +3159,11 @@ local function setBoatNoClip(parts, enabled)
                 if orig ~= nil then
                     v.CanCollide = orig
                     runtime.boatOrigCollide[v] = nil
+                else
+                    local attrCC = v:GetAttribute("__CanCollide")
+                    if attrCC ~= nil then
+                        v.CanCollide = attrCC
+                    end
                 end
             end
         end
@@ -3129,11 +3188,14 @@ local function ensureBoatPhysics(seat, enabled, settleToWater)
     end
 
     local bp, bv, bg = getBoatMovers(seat)
+    local boatModel = runtime.currentBoat or seat:FindFirstAncestorOfClass("Model")
     if enabled then
-        -- Luu nguyen trang BodyPosition / BodyVelocity / BodyGyro goc cua thuyen (KHONG xoa hay zero BodyPosition!)
+        -- Tam dung Blox Fruits ShipController (RenderStep priority 0) bang client-only OpeBusy de khong bi ghi de BodyPosition/BodyVelocity/BodyGyro moi frame
+        setBoatShipControllerPaused(boatModel, true)
+
         local saved = runtime.boatOrigMovers[seat]
         if not saved then
-            local seaY = (bp and bp.Position.Y >= 2 and bp.Position.Y <= 60) and bp.Position.Y or 19
+            local seaY = getBoatSeaY(seat, bp)
             saved = {
                 seaY = seaY,
                 bpMaxForce = bp and bp.MaxForce or nil,
@@ -3149,22 +3211,23 @@ local function ensureBoatPhysics(seat, enabled, settleToWater)
             runtime.boatOrigMovers[seat] = saved
         end
 
+        -- Giu nguyen P/D goc cua Blox Fruits (10000 / 300 da critical-damped theo moi khoi luong thuyen), chi dam bao du luc nang
         if bp then
             local maxY = math.max((saved.bpMaxForce and saved.bpMaxForce.Y) or 0, 1e9)
             bp.MaxForce = Vector3.new(0, maxY, 0)
-            bp.P = math.max(saved.bpP or 10000, 22000)
-            bp.D = math.max(saved.bpD or 1000, 2600)
+            bp.P = saved.bpP or 10000
+            bp.D = saved.bpD or 300
         end
         if bv then
             local maxXZ = math.max((saved.bvMaxForce and saved.bvMaxForce.X) or 0, 1e9)
             bv.MaxForce = Vector3.new(maxXZ, 0, maxXZ)
-            bv.P = math.max(saved.bvP or 10000, 18000)
+            bv.P = saved.bvP or 10000
         end
         if bg then
             local maxT = math.max((saved.bgMaxTorque and saved.bgMaxTorque.Y) or 0, 1e9)
             bg.MaxTorque = Vector3.new(maxT, maxT, maxT)
-            bg.P = math.max(saved.bgP or 3000, 12000)
-            bg.D = math.max(saved.bgD or 500, 1200)
+            bg.P = saved.bgP or 10000
+            bg.D = saved.bgD or 300
         end
 
         -- Fallback LinearVelocity CHI khi thuyen khong co BodyPosition/BodyVelocity goc
@@ -3199,21 +3262,26 @@ local function ensureBoatPhysics(seat, enabled, settleToWater)
         end
 
         local saved = runtime.boatOrigMovers[seat]
-        local seaY = (saved and saved.seaY) or 19
+        local seaY = (saved and saved.seaY) or getBoatSeaY(seat, bp)
         local _, yaw = seat.CFrame:ToEulerAnglesYXZ()
         local uprightCF = CFrame.Angles(0, yaw, 0)
 
-        -- Ha thuyen an toan xuong mat bien voi van toc 0 truoc khi tha de KHONG bao gio roi xuong void khi nhay ra
-        if settleToWater ~= false and seat.Position.Y > seaY + 10 then
-            local boatModel = runtime.currentBoat or seat:FindFirstAncestorOfClass("Model")
+        pcall(function()
+            seat.AssemblyLinearVelocity = Vector3.zero
+            seat.AssemblyAngularVelocity = Vector3.zero
+        end)
+
+        -- Ha thuyen an toan xuong mat bien voi van toc 0 truoc khi tra lai ShipController de KHONG bao gio roi void
+        if settleToWater ~= false and seat.Position.Y > seaY + 6 then
             pcall(function()
                 if boatModel and boatModel:IsA("Model") then
                     local curPivot = boatModel:GetPivot()
-                    local dy = (seaY + 2) - seat.Position.Y
+                    local _, pYaw = curPivot:ToEulerAnglesYXZ()
+                    local dy = (seaY + 1) - seat.Position.Y
                     local flatPos = Vector3.new(curPivot.Position.X, curPivot.Position.Y + dy, curPivot.Position.Z)
-                    boatModel:PivotTo(CFrame.new(flatPos) * uprightCF)
+                    boatModel:PivotTo(CFrame.new(flatPos) * CFrame.Angles(0, pYaw, 0))
                 else
-                    seat.CFrame = CFrame.new(seat.Position.X, seaY + 2, seat.Position.Z) * uprightCF
+                    seat.CFrame = CFrame.new(seat.Position.X, seaY + 1, seat.Position.Z) * uprightCF
                 end
             end)
         end
@@ -3226,34 +3294,37 @@ local function ensureBoatPhysics(seat, enabled, settleToWater)
         if bp then
             pcall(function()
                 bp.MaxForce = (saved and saved.bpMaxForce) or Vector3.new(0, 6e8, 0)
-                if saved and saved.bpP then bp.P = saved.bpP end
-                if saved and saved.bpD then bp.D = saved.bpD end
-                bp.Position = Vector3.new(seat.Position.X, seaY, seat.Position.Z)
+                bp.P = (saved and saved.bpP) or 10000
+                bp.D = (saved and saved.bpD) or 300
+                bp.Position = Vector3.new(0, seaY, 0)
             end)
         end
         if bv then
             pcall(function()
                 bv.Velocity = Vector3.zero
                 if saved and saved.bvMaxForce then bv.MaxForce = saved.bvMaxForce end
-                if saved and saved.bvP then bv.P = saved.bvP end
+                bv.P = (saved and saved.bvP) or 10000
             end)
         end
         if bg then
             pcall(function()
                 bg.CFrame = uprightCF
                 if saved and saved.bgMaxTorque then bg.MaxTorque = saved.bgMaxTorque end
-                if saved and saved.bgP then bg.P = saved.bgP end
-                if saved and saved.bgD then bg.D = saved.bgD end
+                bg.P = (saved and saved.bgP) or 10000
+                bg.D = (saved and saved.bgD) or 300
             end)
         end
         runtime.boatOrigMovers[seat] = nil
+        setBoatShipControllerPaused(boatModel, false)
     end
 end
 
 local function driveBoatPhysics(seat, moveVelXZ, targetY, lookCF)
     if not seat or not seat.Parent then return end
     local bp, bv, bg = getBoatMovers(seat)
-    local antiSleepY = math.sin(os.clock() * 3.5) * 0.25 -- giu physics luon thuc de Server replicate 100%
+    -- Chi dung nhip giu thuc cuc nho khi dung yen tren khong de tranh rung camera/deck nhung van replicate len Server
+    local moving = (moveVelXZ.X * moveVelXZ.X + moveVelXZ.Z * moveVelXZ.Z) > 1
+    local antiSleepY = moving and 0 or (math.sin(os.clock() * 2.0) * 0.06)
     if bp and bv then
         bp.Position = Vector3.new(seat.Position.X, targetY + antiSleepY, seat.Position.Z)
         bv.Velocity = Vector3.new(moveVelXZ.X, 0, moveVelXZ.Z)
@@ -3271,9 +3342,11 @@ local function driveBoatPhysics(seat, moveVelXZ, targetY, lookCF)
 end
 
 local function releaseBoat()
+    local boat = runtime.currentBoat
     local seat = runtime.boatSeat
     local parts = runtime.boatParts
-    setBoatNoClip(parts, false)
+    runtime.boatFlyActive = false
+    runtime.boatHoldYaw = nil
     for _, v in ipairs(parts) do
         if v and v.Parent and v:IsA("BasePart") then
             pcall(function()
@@ -3283,50 +3356,22 @@ local function releaseBoat()
         end
     end
     ensureBoatPhysics(seat, false, true)
+    setBoatShipControllerPaused(boat, false)
+    setBoatNoClip(parts, false)
+    for _, v in ipairs(parts) do
+        if v and v.Parent and v:IsA("BasePart") then
+            pcall(function()
+                v.AssemblyLinearVelocity = Vector3.zero
+                v.AssemblyAngularVelocity = Vector3.zero
+            end)
+        end
+    end
     runtime.currentBoat = nil
     runtime.boatSeat = nil
     runtime.boatTarget = nil
     runtime.boatTargetY = nil
     runtime.boatHoverCFrame = nil
     table.clear(runtime.boatParts)
-end
-
-local function findActiveBoat(hum, hrp)
-    local boats = workspace:FindFirstChild("Boats")
-    if hum and hum.SeatPart then
-        local sp = hum.SeatPart
-        if boats and sp:IsDescendantOf(boats) then
-            local model = sp:FindFirstAncestorOfClass("Model")
-            while model and model.Parent ~= boats do
-                model = model.Parent and model.Parent:FindFirstAncestorOfClass("Model")
-            end
-            if model then return model, sp end
-        end
-    end
-    if runtime.currentBoat and runtime.currentBoat.Parent then
-        local seat = runtime.boatSeat
-        if not seat or seat.Parent ~= runtime.currentBoat then
-            seat = runtime.currentBoat:FindFirstChildOfClass("VehicleSeat") or runtime.currentBoat:FindFirstChild("VehicleSeat", true)
-        end
-        return runtime.currentBoat, seat
-    end
-    if boats and hrp then
-        local closest, bestDist = nil, 150
-        for _, boat in ipairs(boats:GetChildren()) do
-            if boat:IsA("Model") then
-                local part = boat.PrimaryPart or boat:FindFirstChildWhichIsA("BasePart")
-                if part then
-                    local d = (part.Position - hrp.Position).Magnitude
-                    if d < bestDist then bestDist = d closest = boat end
-                end
-            end
-        end
-        if closest then
-            local seat = closest:FindFirstChildOfClass("VehicleSeat") or closest:FindFirstChild("VehicleSeat", true)
-            return closest, seat
-        end
-    end
-    return nil, nil
 end
 
 local function findOwnedBoat()
@@ -3338,6 +3383,40 @@ local function findOwnedBoat()
             if owner and tostring(owner.Value) == player.Name then
                 local seat = boat:FindFirstChildOfClass("VehicleSeat") or boat:FindFirstChild("VehicleSeat", true)
                 return boat, seat
+            end
+        end
+    end
+    return nil, nil
+end
+
+local function findActiveBoat(hum, hrp)
+    local boats = workspace:FindFirstChild("Boats")
+    -- 1. Chi nhan khi ngoi dung VehicleSeat (ghe lai), KHONG nhan ghe hanh khach Seat
+    if hum and hum.SeatPart and hum.SeatPart:IsA("VehicleSeat") then
+        local sp = hum.SeatPart
+        if boats and sp:IsDescendantOf(boats) then
+            local model = sp:FindFirstAncestorOfClass("Model")
+            while model and model.Parent ~= boats do
+                model = model.Parent and model.Parent:FindFirstAncestorOfClass("Model")
+            end
+            if model then return model, sp end
+        end
+    end
+    -- 2. Giu thuyen minh da lai truoc do neu van ton tai
+    if runtime.currentBoat and runtime.currentBoat.Parent == boats then
+        local seat = runtime.boatSeat
+        if not seat or seat.Parent ~= runtime.currentBoat then
+            seat = runtime.currentBoat:FindFirstChildOfClass("VehicleSeat") or runtime.currentBoat:FindFirstChild("VehicleSeat", true)
+        end
+        return runtime.currentBoat, seat
+    end
+    -- 3. Fallback: CHI tim thuyen cua CHINH MINH (Owner == player.Name) trong 200 studs, KHONG bao gio cuop thuyen nguoi khac
+    if boats and hrp then
+        local myBoat, mySeat = findOwnedBoat()
+        if myBoat and mySeat then
+            local d = (mySeat.Position - hrp.Position).Magnitude
+            if d <= 200 then
+                return myBoat, mySeat
             end
         end
     end
@@ -3427,26 +3506,29 @@ local function resummonBoatAndReturn(flyBoatToggleRef)
             return abort("Khong ngoi duoc len ghe lai thuyen!")
         end
 
-        -- 5. Bay thuyen ve dung vi tri savedPos bang physics that (BodyVelocity + BodyPosition + BodyGyro -> Server sync 100%)
+        -- 5. Bay thuyen ve dung vi tri savedPos bang physics that + pause ShipController (OpeBusy)
         local boatParts = {}
         for _, v in ipairs(myBoat:GetDescendants()) do
             if v:IsA("BasePart") then table.insert(boatParts, v) end
         end
+        setBoatShipControllerPaused(myBoat, true)
         ensureBoatPhysics(seat, true)
-        setBoatNoClip(boatParts, true)
+        setBoatNoClip(boatParts, true, seat)
         local curY = seat.Position.Y
         notify("Boat Return", string.format("Dang bay ve vi tri cu (Speed %d, Cao %d)...", cfg.flyBoatSpeed, cfg.flyBoatHeight), "compass")
 
         while state.alive and runtime.boatReturnActive and myBoat.Parent and seat.Parent and seat.Occupant == hum do
-            local dt = RunService.Heartbeat:Wait()
+            local dt = math.min(RunService.Heartbeat:Wait(), 0.05)
             refreshSimRadius()
-            setBoatNoClip(boatParts, true)
+            setBoatShipControllerPaused(myBoat, true)
+            setBoatNoClip(boatParts, true, seat)
+            setNoClip(true)
 
             local speed = cfg.flyBoatSpeed or 250
             local wantY = cfg.flyBoatHeight or 135
             local dy = wantY - curY
             local maxVert = math.max(speed * 0.85, 160) * dt
-            curY = curY + math.clamp(dy, -maxVert, maxVert)
+            curY = math.clamp(curY + math.clamp(dy, -maxVert, maxVert), seat.Position.Y - 60, seat.Position.Y + 60)
 
             local horizDiff = Vector3.new(savedPos.X - seat.Position.X, 0, savedPos.Z - seat.Position.Z)
             local horizDist = horizDiff.Magnitude
@@ -3458,8 +3540,8 @@ local function resummonBoatAndReturn(flyBoatToggleRef)
                 moveVel = dir * effSpd
                 flatLook = dir
             end
-            if flatLook.Magnitude < 0.01 then flatLook = Vector3.new(0, 0, -1) end
-            driveBoatPhysics(seat, moveVel, curY, CFrame.lookAt(Vector3.zero, flatLook.Unit))
+            local yaw = (flatLook.Magnitude > 0.01) and math.atan2(-flatLook.X, -flatLook.Z) or 0
+            driveBoatPhysics(seat, moveVel, curY, CFrame.Angles(0, yaw, 0))
 
             if horizDist <= 24 and math.abs(wantY - seat.Position.Y) <= 12 then
                 break
@@ -3471,7 +3553,10 @@ local function resummonBoatAndReturn(flyBoatToggleRef)
             runtime.boatSeat = seat
             runtime.boatTarget = seat.Position
             runtime.boatTargetY = curY
-            runtime.boatHoverCFrame = seat.CFrame
+            local _, curYaw = seat.CFrame:ToEulerAnglesYXZ()
+            runtime.boatHoldYaw = curYaw
+            runtime.boatFlyActive = true
+            runtime.boatHoverCFrame = CFrame.Angles(0, curYaw, 0)
             table.clear(runtime.boatParts)
             for _, v in ipairs(boatParts) do table.insert(runtime.boatParts, v) end
             cfg.flyBoatEnabled = true
@@ -3480,6 +3565,7 @@ local function resummonBoatAndReturn(flyBoatToggleRef)
         else
             setBoatNoClip(boatParts, false)
             ensureBoatPhysics(seat, false, true)
+            setBoatShipControllerPaused(myBoat, false)
         end
         runtime.boatReturnActive = false
     end)
@@ -7233,7 +7319,7 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
         applyFastM1()
     end
 
-    if cfg.tpEnabled and hum.MoveDirection.Magnitude > 0 then
+    if cfg.tpEnabled and not hum.SeatPart and hum.MoveDirection.Magnitude > 0 then
         local extra = (cfg.tpSpeed - 1) * hum.WalkSpeed
         if extra > 0 then
             hrp.CFrame = hrp.CFrame + (hum.MoveDirection * extra * dt)
@@ -7242,7 +7328,7 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
 
     -- Water walk & anti water
     if cfg.waterWalkEnabled then
-        if cfg.antiWaterEnabled and not state.noclipActive and not runtime.manualTrialGlide and not runtime.boatReturnActive and hrp.Position.Y < cfg.antiWaterThreshold then
+        if cfg.antiWaterEnabled and not hum.SeatPart and not state.noclipActive and not runtime.manualTrialGlide and not runtime.boatReturnActive and hrp.Position.Y < cfg.antiWaterThreshold then
             hrp.AssemblyLinearVelocity = Vector3.new(hrp.AssemblyLinearVelocity.X, 0, hrp.AssemblyLinearVelocity.Z)
             hrp.CFrame = CFrame.new(hrp.Position.X, 1, hrp.Position.Z) * hrp.CFrame.Rotation
         end
@@ -7352,7 +7438,7 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- 3. Fly Boat Pro (Pure Physics BodyVelocity + BodyPosition + BodyGyro -> Server sync 100%, NO CFrame spam, safe water landing)
+    -- 3. Fly Boat Pro (Pause Blox Fruits ShipController bang client-only OpeBusy + lai bang BodyPosition/BodyVelocity/BodyGyro goc -> muot & server sync 100%)
     if cfg.flyBoatEnabled and not runtime.boatReturnActive then
         local boat, seat = findActiveBoat(hum, hrp)
         if boat ~= runtime.currentBoat then
@@ -7363,7 +7449,10 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
                 local p = seat or boat.PrimaryPart or boat:FindFirstChildWhichIsA("BasePart")
                 runtime.boatTarget = p and p.Position or nil
                 runtime.boatTargetY = p and p.Position.Y or cfg.flyBoatHeight
-                runtime.boatHoverCFrame = p and p.CFrame or nil
+                local _, initYaw = (p and p.CFrame or CFrame.identity):ToEulerAnglesYXZ()
+                runtime.boatHoldYaw = initYaw
+                runtime.boatHoverCFrame = CFrame.Angles(0, initYaw, 0)
+                runtime.boatFlyActive = false
                 for _, v in ipairs(boat:GetDescendants()) do
                     if v:IsA("BasePart") then
                         table.insert(runtime.boatParts, v)
@@ -7376,23 +7465,29 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
 
         if runtime.currentBoat and runtime.currentBoat.Parent and seat then
             refreshSimRadius()
+            local stepDt = math.min(dt, 0.05)
 
             if seat.Occupant == hum then
+                runtime.boatFlyActive = true
+                setBoatShipControllerPaused(runtime.currentBoat, true)
                 ensureBoatPhysics(seat, true)
-                setBoatNoClip(runtime.boatParts, true)
+                setBoatNoClip(runtime.boatParts, true, seat)
+                setNoClip(true) -- noclip luon nhan vat dang ngoi de khong dap vao vach dao khi bay xuyen
+
                 if not runtime.boatTargetY then runtime.boatTargetY = seat.Position.Y end
                 local cam = workspace.CurrentCamera
                 local moveDir = Vector3.zero
                 local typing = UserInputService:GetFocusedTextBox() ~= nil
 
                 if cam then
-                    local look = cam.CFrame.LookVector
+                    local camLook = cam.CFrame.LookVector
+                    local flatCamLook = Vector3.new(camLook.X, 0, camLook.Z)
+                    local flatCamRight = Vector3.new(cam.CFrame.RightVector.X, 0, cam.CFrame.RightVector.Z)
+                    local look = camLook
                     local right = cam.CFrame.RightVector
                     if cfg.flyBoatStyle ~= "Follow Camera Look" then
-                        look = Vector3.new(look.X, 0, look.Z)
-                        look = (look.Magnitude > 0.01) and look.Unit or Vector3.new(0, 0, -1)
-                        right = Vector3.new(right.X, 0, right.Z)
-                        right = (right.Magnitude > 0.01) and right.Unit or Vector3.new(1, 0, 0)
+                        look = (flatCamLook.Magnitude > 0.01) and flatCamLook.Unit or Vector3.new(0, 0, -1)
+                        right = (flatCamRight.Magnitude > 0.01) and flatCamRight.Unit or Vector3.new(1, 0, 0)
                     end
 
                     if not typing then
@@ -7406,9 +7501,8 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
                     if moveDir.Magnitude < 0.01 and hum.MoveDirection.Magnitude > 0.05 then
                         local md = hum.MoveDirection
                         if cfg.flyBoatStyle == "Follow Camera Look" then
-                            local flatCam = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
-                            local fwdAmt = (flatCam.Magnitude > 0.01) and md:Dot(flatCam.Unit) or 1
-                            moveDir = (fwdAmt >= -0.2) and cam.CFrame.LookVector or -cam.CFrame.LookVector
+                            local fwdAmt = (flatCamLook.Magnitude > 0.01) and md:Dot(flatCamLook.Unit) or 1
+                            moveDir = (fwdAmt >= -0.2) and camLook or -camLook
                         else
                             moveDir = Vector3.new(md.X, 0, md.Z)
                         end
@@ -7420,27 +7514,37 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
                     end
 
                     local savedM = runtime.boatOrigMovers[seat]
-                    local minSeaY = (savedM and savedM.seaY) or 19
+                    local minSeaY = (savedM and savedM.seaY) or getBoatSeaY(seat, seat:FindFirstChildOfClass("BodyPosition"))
                     if cfg.flyBoatStyle == "Follow Camera Look" then
                         if math.abs(moveVel.Y) > 1 then
-                            runtime.boatTargetY = math.clamp(runtime.boatTargetY + (moveVel.Y * dt), minSeaY, 650)
+                            runtime.boatTargetY = math.clamp(runtime.boatTargetY + (moveVel.Y * stepDt), minSeaY, 650)
                         end
+                        runtime.boatTargetY = math.clamp(runtime.boatTargetY, seat.Position.Y - 45, seat.Position.Y + 45)
                     else
                         local dy = cfg.flyBoatHeight - runtime.boatTargetY
-                        local maxVertStep = math.max(cfg.flyBoatSpeed * 0.85, 160) * dt
+                        local maxVertStep = math.max(cfg.flyBoatSpeed * 0.85, 160) * stepDt
                         runtime.boatTargetY = runtime.boatTargetY + math.clamp(dy, -maxVertStep, maxVertStep)
+                        runtime.boatTargetY = math.clamp(runtime.boatTargetY, seat.Position.Y - 60, seat.Position.Y + 60)
                     end
 
+                    -- Tinh yaw/pitch an toan (khong bao gio NaN gimbal lock khi nhin thang len/xuong)
+                    local yaw
+                    if flatCamLook.Magnitude > 0.01 then
+                        yaw = math.atan2(-flatCamLook.X, -flatCamLook.Z)
+                    else
+                        local _, seatYaw = seat.CFrame:ToEulerAnglesYXZ()
+                        yaw = seatYaw
+                    end
                     local desiredRot
                     if cfg.flyBoatStyle == "Follow Camera Look" then
-                        desiredRot = CFrame.lookAt(Vector3.zero, cam.CFrame.LookVector)
+                        local pitch = math.clamp(math.asin(math.clamp(camLook.Y, -1, 1)), -math.rad(45), math.rad(45))
+                        desiredRot = CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0)
                     else
-                        local flatLook = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
-                        if flatLook.Magnitude < 0.01 then flatLook = Vector3.new(0, 0, -1) end
-                        desiredRot = CFrame.lookAt(Vector3.zero, flatLook.Unit)
+                        desiredRot = CFrame.Angles(0, yaw, 0)
                     end
 
                     driveBoatPhysics(seat, moveVel, runtime.boatTargetY, desiredRot)
+                    runtime.boatHoldYaw = yaw
                     runtime.boatTarget = seat.Position
                     runtime.boatHoverCFrame = desiredRot
                     movedByHub = true
@@ -7448,34 +7552,53 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
             else
                 -- Da roi ghe lai:
                 if cfg.flyBoatOffSeatMode == "Ha Xuong Bien" then
-                    setBoatNoClip(runtime.boatParts, false)
-                    ensureBoatPhysics(seat, false, true)
-                    runtime.boatTarget = seat.Position
-                    runtime.boatTargetY = seat.Position.Y
-                    runtime.boatHoverCFrame = seat.CFrame
-                else
-                    ensureBoatPhysics(seat, true)
-                    setBoatNoClip(runtime.boatParts, true)
-                    if cfg.flyBoatOffSeatMode == "Bay Theo Minh" then
-                        local goal = hrp.Position + Vector3.new(0, 35, 0)
-                        local diffXZ = Vector3.new(goal.X - seat.Position.X, 0, goal.Z - seat.Position.Z)
-                        local distXZ = diffXZ.Magnitude
-                        local followVel = Vector3.zero
-                        if distXZ > 10 then
-                            local spd = math.clamp(distXZ * 4, 40, math.max(cfg.flyBoatSpeed, 300))
-                            followVel = diffXZ.Unit * spd
-                        end
-                        runtime.boatTargetY = goal.Y
-                        local flatLook = Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
-                        if flatLook.Magnitude < 0.01 then flatLook = Vector3.new(0, 0, -1) end
-                        local followRot = CFrame.lookAt(Vector3.zero, flatLook.Unit)
-                        driveBoatPhysics(seat, followVel, runtime.boatTargetY, followRot)
-                    else
-                        -- Lo lung tai cho bang BodyPosition goc (server sync on dinh, khong roi void)
-                        local holdY = runtime.boatTargetY or seat.Position.Y
-                        local _, yaw = seat.CFrame:ToEulerAnglesYXZ()
-                        driveBoatPhysics(seat, Vector3.zero, holdY, CFrame.Angles(0, yaw, 0))
+                    -- CHI ha xuong bien & tra ve ShipController 1 LAN duy nhat, khong spam moi frame
+                    if runtime.boatFlyActive then
+                        runtime.boatFlyActive = false
+                        ensureBoatPhysics(seat, false, true)
+                        setBoatShipControllerPaused(runtime.currentBoat, false)
+                        setBoatNoClip(runtime.boatParts, false)
+                        runtime.boatTarget = seat.Position
+                        runtime.boatTargetY = seat.Position.Y
+                        runtime.boatHoverCFrame = seat.CFrame
                     end
+                elseif cfg.flyBoatOffSeatMode == "Bay Theo Minh" then
+                    runtime.boatFlyActive = true
+                    setBoatShipControllerPaused(runtime.currentBoat, true)
+                    ensureBoatPhysics(seat, true)
+                    setBoatNoClip(runtime.boatParts, true, seat)
+                    local savedM = runtime.boatOrigMovers[seat]
+                    local minSeaY = (savedM and savedM.seaY) or getBoatSeaY(seat, seat:FindFirstChildOfClass("BodyPosition"))
+                    local goalY = math.max(hrp.Position.Y + 35, minSeaY + 10)
+                    local curY = runtime.boatTargetY or seat.Position.Y
+                    local maxVertStep = math.max(cfg.flyBoatSpeed * 0.85, 160) * stepDt
+                    runtime.boatTargetY = math.clamp(curY + math.clamp(goalY - curY, -maxVertStep, maxVertStep), seat.Position.Y - 60, seat.Position.Y + 60)
+
+                    local diffXZ = Vector3.new(hrp.Position.X - seat.Position.X, 0, hrp.Position.Z - seat.Position.Z)
+                    local distXZ = diffXZ.Magnitude
+                    local followVel = Vector3.zero
+                    if distXZ > 10 then
+                        local spd = math.clamp(distXZ * 4, 40, math.max(cfg.flyBoatSpeed, 300))
+                        followVel = diffXZ.Unit * spd
+                    end
+                    local flatLook = Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
+                    local yaw = (flatLook.Magnitude > 0.01) and math.atan2(-flatLook.X, -flatLook.Z) or (runtime.boatHoldYaw or 0)
+                    runtime.boatHoldYaw = yaw
+                    driveBoatPhysics(seat, followVel, runtime.boatTargetY, CFrame.Angles(0, yaw, 0))
+                    runtime.boatTarget = seat.Position
+                elseif runtime.boatFlyActive then
+                    -- Lo lung tai cho: chi kich hoat sau khi nguoi choi da ngoi bay (khong tu nhac thuyen dang dau o ben)
+                    setBoatShipControllerPaused(runtime.currentBoat, true)
+                    ensureBoatPhysics(seat, true)
+                    setBoatNoClip(runtime.boatParts, true, seat)
+                    local holdY = runtime.boatTargetY or seat.Position.Y
+                    local holdYaw = runtime.boatHoldYaw
+                    if not holdYaw then
+                        local _, seatYaw = seat.CFrame:ToEulerAnglesYXZ()
+                        holdYaw = seatYaw
+                        runtime.boatHoldYaw = holdYaw
+                    end
+                    driveBoatPhysics(seat, Vector3.zero, holdY, CFrame.Angles(0, holdYaw, 0))
                     runtime.boatTarget = seat.Position
                 end
             end
