@@ -195,6 +195,15 @@ local function applyNoClipFrame()
     if state.charPartsOwner ~= c or #charParts == 0 then
         refreshCharParts(c)
     end
+    -- Luon quet truc tiep c:GetChildren() (~18 part than chinh: HRP, UpperTorso, LowerTorso, Head...) de KHONG BAO GIO sot khi spawn/transform
+    for _, p in ipairs(c:GetChildren()) do
+        if p:IsA("BasePart") and p.CanCollide then
+            if state.noclipTouched[p] == nil then
+                state.noclipTouched[p] = true
+            end
+            p.CanCollide = false
+        end
+    end
     for _, p in ipairs(charParts) do
         if p and p.Parent and p.CanCollide then
             if state.noclipTouched[p] == nil then
@@ -207,9 +216,6 @@ local function applyNoClipFrame()
     if hum and not hum.SeatPart and not hum.Sit and hum.Health > 0 then
         pcall(function()
             hum:SetStateEnabled(Enum.HumanoidStateType.Climbing, false)
-            if hum:GetState() ~= Enum.HumanoidStateType.StrafingNoPhysics then
-                hum:ChangeState(Enum.HumanoidStateType.StrafingNoPhysics)
-            end
         end)
     end
 end
@@ -236,9 +242,6 @@ local function setNoClip(enabled)
         if hum then
             pcall(function()
                 hum:SetStateEnabled(Enum.HumanoidStateType.Climbing, true)
-                if not hum.SeatPart and hum:GetState() == Enum.HumanoidStateType.StrafingNoPhysics then
-                    hum:ChangeState(Enum.HumanoidStateType.Freefall)
-                end
             end)
         end
     end
@@ -443,6 +446,7 @@ cfg = {
     auraTargetPlayers = false,
     auraRadius = 1000,
     auraDelay = 0.01,
+    auraSpeedStyle = "Super Fast (3-Phase)",
     auraMode = "Unencode",
 
     -- Aura Fruit (Upgraded)
@@ -615,6 +619,12 @@ local runtime = {
     attackRemoteDirect = nil,
     hitRemoteDirect = nil,
     auraConnection = nil,
+    auraRenderConnection = nil,
+    auraSteppedConnection = nil,
+    auraComboIndex = 0,
+    auraTargetCache = nil,
+    auraTargetCacheAt = 0,
+    auraTargetCacheKey = "",
     fruitConnection = nil,
     gunShootConnection = nil,
     lastGunShootAttempt = 0,
@@ -783,7 +793,7 @@ cfgMgr.PREF_KEYS = {
     "uiTheme", "uiTransparency", "uiAcrylic", "uiMinimizeKey", "fpsBoostEnabled",
     -- Combat prefs
     "autoEquipEnabled", "autoEquipType",
-    "auraTargetMobs", "auraTargetPlayers", "auraRadius", "auraDelay", "auraMode",
+    "auraTargetMobs", "auraTargetPlayers", "auraRadius", "auraDelay", "auraSpeedStyle", "auraMode",
     "autoEquipFruit", "auraFruitRadius", "auraFruitDelay", "fruitAimMode", "fruitSelectedSkill", "fruitSweep360",
     "autoEquipGun", "autoShootGunRange",
     "fastMeleeMultiplier", "fastFruitMultiplier",
@@ -1547,7 +1557,7 @@ local function findFruitTool(equipIfNeeded)
     return nil, nil
 end
 
-local BODY_PARTS = { "RightUpperArm", "RightFoot", "RightHand", "LeftUpperArm", "HumanoidRootPart", "Torso", "UpperTorso" }
+local BODY_PARTS = { "Head", "UpperTorso", "RightUpperArm", "RightLowerArm", "RightHand", "LeftUpperArm", "LowerTorso", "ModelHitbox", "RightFoot", "HumanoidRootPart", "Torso" }
 
 local function getBodyPart(model)
     for _, name in ipairs(BODY_PARTS) do
@@ -1624,12 +1634,38 @@ local function getSendHitsToServer()
     return cachedSendHitsFn or nil
 end
 
+local function getAuraTargetsCached(maxRange, includeMobs, includePlayers)
+    local now = os.clock()
+    local key = tostring(maxRange) .. ":" .. tostring(includeMobs) .. ":" .. tostring(includePlayers)
+    if runtime.auraTargetCache and runtime.auraTargetCacheKey == key and (now - runtime.auraTargetCacheAt) < 0.035 then
+        local valid = {}
+        for _, t in ipairs(runtime.auraTargetCache) do
+            if t.model and t.model.Parent and t.part and t.part.Parent then
+                local eHum = t.model:FindFirstChildOfClass("Humanoid")
+                if eHum and eHum.Health > 0 then
+                    table.insert(valid, t)
+                end
+            end
+        end
+        return valid
+    end
+    local fresh = getAuraTargets(maxRange, includeMobs, includePlayers)
+    runtime.auraTargetCache = fresh
+    runtime.auraTargetCacheKey = key
+    runtime.auraTargetCacheAt = now
+    return fresh
+end
+
 local function fireCombatControllerHit(targets, weaponTool)
     if #targets == 0 then return false end
-    local count = math.min(#targets, 25)
+    local count = math.min(#targets, 16)
+    local hrp = getHRP()
+    local nearCap = (hrp and hrp:FindFirstChild("Buddha")) and 125 or 75
+
+    -- Chi uu tien owned trong tam melee that (<= nearCap) de tranh quai o xa 400-800 studs cuop firstPart lam server huy goi hit
     local primaryIdx = 1
     for i = 1, count do
-        if targets[i].owned then
+        if targets[i].dist <= nearCap and targets[i].owned then
             primaryIdx = i
             break
         end
@@ -1653,34 +1689,38 @@ local function fireCombatControllerHit(targets, weaponTool)
     if not firstPart then return false end
 
     local attackDur = (weaponTool and 0.45) or 0
-
-    if cfg.auraMode == "Encode" and runtime.proxyRemote and runtime.seedVal then
+    local sendHits = getSendHitsToServer()
+    local useEncodeAtk = (cfg.auraMode == "Encode" and runtime.proxyRemote and runtime.seedVal)
+    local atkN, arg2 = nil, nil
+    if useEncodeAtk then
         local rId = tonumber(runtime.proxyRemote:GetAttribute("Id"))
         if rId then
-            local hitToken = generateHitId()
-            local atkN = encodeNetName("RE/RegisterAttack")
-            local hitN = encodeNetName("RE/RegisterHit")
-            local arg2 = bit32.bxor(rId + 909090, runtime.seedVal * 2)
-            pcall(function()
-                runtime.proxyRemote:FireServer(atkN, arg2, attackDur)
-                runtime.proxyRemote:FireServer(hitN, arg2, firstPart, otherTargets, nil, hitToken)
-            end)
+            atkN = encodeNetName("RE/RegisterAttack")
+            arg2 = bit32.bxor(rId + 909090, runtime.seedVal * 2)
+        else
+            useEncodeAtk = false
         end
     end
 
-    if runtime.attackRemoteDirect then
+    runtime.auraComboIndex = (runtime.auraComboIndex % 4) + 1
+    if useEncodeAtk then
         pcall(function()
-            runtime.attackRemoteDirect:FireServer(attackDur)
+            runtime.proxyRemote:FireServer(atkN, arg2, attackDur, runtime.auraComboIndex)
         end)
-        local sendHits = getSendHitsToServer()
-        if sendHits then
-            pcall(sendHits, firstPart, otherTargets)
-        elseif runtime.hitRemoteDirect then
-            local hitToken = generateHitId()
-            pcall(function()
-                runtime.hitRemoteDirect:FireServer(firstPart, otherTargets, nil, hitToken)
-            end)
-        end
+    elseif runtime.attackRemoteDirect then
+        pcall(function()
+            runtime.attackRemoteDirect:FireServer(attackDur, runtime.auraComboIndex)
+        end)
+    end
+
+    -- Global.SendHitsToServer da tu di qua Net virtual proxy + dung token v3 dang ky voi server
+    if sendHits then
+        pcall(sendHits, firstPart, otherTargets)
+    elseif runtime.hitRemoteDirect then
+        local hitToken = generateHitId()
+        pcall(function()
+            runtime.hitRemoteDirect:FireServer(firstPart, otherTargets, nil, hitToken)
+        end)
     end
     return true
 end
@@ -1694,10 +1734,11 @@ local function performMeleeAura(forceRun)
         end
     end
     local now = os.clock()
-    if now - runtime.lastHitTime < cfg.auraDelay then return end
+    local delaySec = math.max(tonumber(cfg.auraDelay) or 0, 0)
+    if delaySec > 0 and (now - runtime.lastHitTime) < delaySec then return end
     runtime.lastHitTime = now
 
-    local targets = getAuraTargets(cfg.auraRadius, cfg.auraTargetMobs, cfg.auraTargetPlayers)
+    local targets = getAuraTargetsCached(cfg.auraRadius, cfg.auraTargetMobs, cfg.auraTargetPlayers)
     if #targets == 0 then return end
     fireCombatControllerHit(targets, nil)
 end
@@ -2014,11 +2055,27 @@ local function performSmartMasteryAttack()
 end
 
 local function syncCombatConnections()
-    if cfg.auraEnabled and not runtime.auraConnection then
-        runtime.auraConnection = RunService.Heartbeat:Connect(function() performMeleeAura(false) end)
-    elseif not cfg.auraEnabled and runtime.auraConnection then
+    if runtime.auraConnection then
         pcall(function() runtime.auraConnection:Disconnect() end)
         runtime.auraConnection = nil
+    end
+    if runtime.auraRenderConnection then
+        pcall(function() runtime.auraRenderConnection:Disconnect() end)
+        runtime.auraRenderConnection = nil
+    end
+    if runtime.auraSteppedConnection then
+        pcall(function() runtime.auraSteppedConnection:Disconnect() end)
+        runtime.auraSteppedConnection = nil
+    end
+    if cfg.auraEnabled then
+        local style = tostring(cfg.auraSpeedStyle or "Thuong (Heartbeat)")
+        runtime.auraConnection = RunService.Heartbeat:Connect(function() performMeleeAura(false) end)
+        if style:find("Nhanh") or style:find("Super") then
+            runtime.auraRenderConnection = RunService.RenderStepped:Connect(function() performMeleeAura(false) end)
+        end
+        if style:find("Super") then
+            runtime.auraSteppedConnection = RunService.Stepped:Connect(function() performMeleeAura(false) end)
+        end
     end
 
     if cfg.auraFruitEnabled and not runtime.fruitConnection then
@@ -3990,18 +4047,9 @@ end
 
 local function attachCharacter(c)
     clearCharConns()
-    refreshCharParts(c)
-    local hum = c:WaitForChild("Humanoid", 10)
-    if not state.alive or player.Character ~= c then return end
-    if hum then
-        trackCharConn(hum.Died:Connect(function()
-            runtime.lastDeath = os.clock()
-            ensureAntiGravity(nil, false)
-            setNoClip(false)
-        end))
-    end
+    -- Gan DescendantAdded/Removing TRUOC WaitForChild de khong bao gio bo sot HRP/UpperTorso/LowerTorso luc character dang spawn
     trackCharConn(c.DescendantAdded:Connect(function(inst)
-        if inst:IsA("BasePart") then
+        if inst:IsA("BasePart") and not table.find(charParts, inst) then
             table.insert(charParts, inst)
         end
     end))
@@ -4011,6 +4059,19 @@ local function attachCharacter(c)
             if idx then table.remove(charParts, idx) end
         end
     end))
+    refreshCharParts(c)
+    local hum = c:WaitForChild("Humanoid", 10)
+    if not state.alive or player.Character ~= c then return end
+    c:WaitForChild("HumanoidRootPart", 5)
+    if not state.alive or player.Character ~= c then return end
+    refreshCharParts(c)
+    if hum then
+        trackCharConn(hum.Died:Connect(function()
+            runtime.lastDeath = os.clock()
+            ensureAntiGravity(nil, false)
+            setNoClip(false)
+        end))
+    end
     task.spawn(function()
         local energy = c:WaitForChild("RaceEnergy", 10)
         if not state.alive or player.Character ~= c then return end
@@ -5296,10 +5357,23 @@ bindSync(SecCombatMelee:Slider({
 }), function() return cfg.auraRadius end)
 bindSync(SecCombatMelee:Slider({
     Title = "Aura Melee Delay (giay)",
-    Value = { Min = 0.01, Max = 1.0, Default = cfg.auraDelay },
+    Value = { Min = 0, Max = 1.0, Default = cfg.auraDelay },
     Step = 0.01,
     Callback = function(v) cfg.auraDelay = v end,
 }), function() return cfg.auraDelay end)
+bindSync(SecCombatMelee:Dropdown({
+    Title = "Kieu Toc Do Aura (Style)",
+    Desc = "Super Fast chay 3 pha (RenderStepped + Stepped + Heartbeat), tach khoi gioi han FPS",
+    Values = { "Super Fast (3-Phase)", "Nhanh (Render + Heartbeat)", "Thuong (Heartbeat)" },
+    Value = cfg.auraSpeedStyle,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then
+            cfg.auraSpeedStyle = s
+            syncCombatConnections()
+        end
+    end,
+}), function() return cfg.auraSpeedStyle end)
 bindSync(SecCombatMelee:Dropdown({
     Title = "Melee Attack Mode",
     Values = { "Unencode (CombatUtil)", "Encode (Net Proxy XOR)" },
@@ -8548,6 +8622,14 @@ cleanupSelf = function()
     if runtime.auraConnection then
         pcall(function() runtime.auraConnection:Disconnect() end)
         runtime.auraConnection = nil
+    end
+    if runtime.auraRenderConnection then
+        pcall(function() runtime.auraRenderConnection:Disconnect() end)
+        runtime.auraRenderConnection = nil
+    end
+    if runtime.auraSteppedConnection then
+        pcall(function() runtime.auraSteppedConnection:Disconnect() end)
+        runtime.auraSteppedConnection = nil
     end
     if runtime.fruitConnection then
         pcall(function() runtime.fruitConnection:Disconnect() end)
