@@ -139,6 +139,7 @@ end
 local charParts = {}
 local function refreshCharParts(c)
     table.clear(charParts)
+    state.charPartsOwner = c
     if not c then return end
     for _, v in ipairs(c:GetDescendants()) do
         if v:IsA("BasePart") then
@@ -187,36 +188,13 @@ end
 --============================================================
 -- ANTI-RUBBERBAND TWEEN / NOCLIP / FLY HELPERS
 --============================================================
-local function setNoClip(enabled)
-    local nextActive = (enabled == true)
-    if not nextActive and not state.noclipActive and next(state.noclipTouched) == nil then
-        return
-    end
-    state.noclipActive = nextActive
+local function applyNoClipFrame()
+    if not state.alive or not state.noclipActive then return end
     local c = getChar()
     if not c then return end
-    if #charParts == 0 then refreshCharParts(c) end
-    if nextActive then
-        for _, p in ipairs(charParts) do
-            if p and p.Parent then
-                if state.noclipTouched[p] == nil then
-                    state.noclipTouched[p] = p.CanCollide
-                end
-                p.CanCollide = false
-            end
-        end
-    else
-        for p, orig in pairs(state.noclipTouched) do
-            if p and p.Parent then
-                p.CanCollide = orig
-            end
-            state.noclipTouched[p] = nil
-        end
+    if state.charPartsOwner ~= c or #charParts == 0 then
+        refreshCharParts(c)
     end
-end
-
-trackConn(RunService.Stepped:Connect(function()
-    if not state.alive or not state.noclipActive then return end
     for _, p in ipairs(charParts) do
         if p and p.Parent and p.CanCollide then
             if state.noclipTouched[p] == nil then
@@ -225,7 +203,54 @@ trackConn(RunService.Stepped:Connect(function()
             p.CanCollide = false
         end
     end
-end))
+    local hum = getHum(c)
+    if hum and not hum.SeatPart and not hum.Sit and hum.Health > 0 then
+        pcall(function()
+            hum:SetStateEnabled(Enum.HumanoidStateType.Climbing, false)
+            if hum:GetState() ~= Enum.HumanoidStateType.StrafingNoPhysics then
+                hum:ChangeState(Enum.HumanoidStateType.StrafingNoPhysics)
+            end
+        end)
+    end
+end
+
+local function setNoClip(enabled)
+    local nextActive = (enabled == true)
+    if not nextActive and not state.noclipActive and next(state.noclipTouched) == nil then
+        return
+    end
+    state.noclipActive = nextActive
+    local c = getChar()
+    if not c then return end
+    if state.charPartsOwner ~= c or #charParts == 0 then refreshCharParts(c) end
+    if nextActive then
+        applyNoClipFrame()
+    else
+        for p, orig in pairs(state.noclipTouched) do
+            if p and p.Parent then
+                p.CanCollide = orig
+            end
+            state.noclipTouched[p] = nil
+        end
+        local hum = getHum(c)
+        if hum then
+            pcall(function()
+                hum:SetStateEnabled(Enum.HumanoidStateType.Climbing, true)
+                if not hum.SeatPart and hum:GetState() == Enum.HumanoidStateType.StrafingNoPhysics then
+                    hum:ChangeState(Enum.HumanoidStateType.Freefall)
+                end
+            end)
+        end
+    end
+end
+
+trackConn(RunService.Stepped:Connect(applyNoClipFrame))
+do
+    local okPre, preSim = pcall(function() return RunService.PreSimulation end)
+    if okPre and preSim then
+        trackConn(preSim:Connect(applyNoClipFrame))
+    end
+end
 
 local function ensureAntiGravity(hrp, enabled)
     if enabled then
@@ -7588,18 +7613,30 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
                     runtime.boatTarget = seat.Position
                 elseif runtime.boatFlyActive then
                     -- Lo lung tai cho: chi kich hoat sau khi nguoi choi da ngoi bay (khong tu nhac thuyen dang dau o ben)
-                    setBoatShipControllerPaused(runtime.currentBoat, true)
-                    ensureBoatPhysics(seat, true)
-                    setBoatNoClip(runtime.boatParts, true, seat)
-                    local holdY = runtime.boatTargetY or seat.Position.Y
-                    local holdYaw = runtime.boatHoldYaw
-                    if not holdYaw then
-                        local _, seatYaw = seat.CFrame:ToEulerAnglesYXZ()
-                        holdYaw = seatYaw
-                        runtime.boatHoldYaw = holdYaw
+                    local owned = true
+                    if type(isnetworkowner) == "function" then
+                        local ok, res = pcall(isnetworkowner, seat)
+                        if ok and res == false then owned = false end
                     end
-                    driveBoatPhysics(seat, Vector3.zero, holdY, CFrame.Angles(0, holdYaw, 0))
-                    runtime.boatTarget = seat.Position
+                    if not owned then
+                        -- Server da thu hoi Network Ownership khi roi ghe: tra CanCollide de dung duoc len thuyen & dong bo boatTargetY cho lan ngoi lai
+                        setBoatNoClip(runtime.boatParts, false)
+                        runtime.boatTargetY = seat.Position.Y
+                        runtime.boatTarget = seat.Position
+                    else
+                        setBoatShipControllerPaused(runtime.currentBoat, true)
+                        ensureBoatPhysics(seat, true)
+                        setBoatNoClip(runtime.boatParts, true, seat)
+                        local holdY = runtime.boatTargetY or seat.Position.Y
+                        local holdYaw = runtime.boatHoldYaw
+                        if not holdYaw then
+                            local _, seatYaw = seat.CFrame:ToEulerAnglesYXZ()
+                            holdYaw = seatYaw
+                            runtime.boatHoldYaw = holdYaw
+                        end
+                        driveBoatPhysics(seat, Vector3.zero, holdY, CFrame.Angles(0, holdYaw, 0))
+                        runtime.boatTarget = seat.Position
+                    end
                 end
             end
         end
