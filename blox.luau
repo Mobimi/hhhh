@@ -97,6 +97,7 @@ local state = {
     fpsBoost = {
         active = false,
         origGlobalShadows = nil,
+        origWater = nil,
         origEffects = setmetatable({}, { __mode = "k" }),
         descConn = nil,
     },
@@ -1031,6 +1032,7 @@ end
 
 -- Nut mo/an nhanh nhe (ho tro ca Mobile & PC)
 local toggleBtnGui
+local toggleBtnRef
 pcall(function()
     local parentGui = (gethui and gethui()) or game:GetService("CoreGui") or player:FindFirstChildOfClass("PlayerGui")
     if parentGui then
@@ -1050,7 +1052,7 @@ pcall(function()
         btn.TextColor3 = Color3.fromRGB(235, 240, 255)
         btn.Font = Enum.Font.GothamBold
         btn.TextSize = 12
-        btn.Text = "J4F Hub"
+        btn.Text = "Load 0/8"
         btn.AutoButtonColor = true
         btn.Active = true
         btn.Draggable = true
@@ -1068,9 +1070,28 @@ pcall(function()
         btn.MouseButton1Click:Connect(function()
             pcall(function() Window:Minimize() end)
         end)
+        toggleBtnRef = btn
         toggleBtnGui = sg
     end
 end)
+
+-- Dang ky cleanup som de neu reload giua luc dang load dan 4-5s van huy sach khong de UI ma
+cleanupSelf = function()
+    if not state.alive then return end
+    state.alive = false
+    for _, conn in ipairs(state.connections) do pcall(function() conn:Disconnect() end) end
+    table.clear(state.connections)
+    if toggleBtnGui then pcall(function() toggleBtnGui:Destroy() end); toggleBtnGui = nil end
+    if Fluent and not Fluent.Unloaded then pcall(function() Fluent:Destroy() end) end
+    if _G.J4F_WINDOW == Window then _G.J4F_WINDOW = nil end
+    if _G.J4F_BF_CLEANUP_V2 == cleanupSelf then _G.J4F_BF_CLEANUP_V2 = nil end
+end
+_G.J4F_BF_CLEANUP_V2 = cleanupSelf
+if STATE and STATE.onCleanup then
+    STATE.onCleanup(function()
+        if cleanupSelf then pcall(cleanupSelf) end
+    end)
+end
 
 local function notify(title, content, _icon, duration)
     pcall(function()
@@ -1845,6 +1866,7 @@ end
 _G.J4F_GUN_FARM_SILENT = { active = false, pos = nil }
 
 local function ensureGunTargetHook()
+    if state.gunTargetHooked then return end
     local okCU, cu = pcall(function()
         local mod = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("CombatUtil")
         return mod and require(mod) or nil
@@ -1867,6 +1889,7 @@ local function ensureGunTargetHook()
             return origGetTargetPos(self, originPos, aimPos, range, ...)
         end
         _G.J4F_GUN_SILENT_HOOKED = true
+        state.gunTargetHooked = true
     end
 end
 
@@ -2340,43 +2363,57 @@ local function formatShortNum(n)
     return tostring(math.floor(n))
 end
 
+local function refreshAllyCache()
+    local now = os.clock()
+    if now - (runtime.allyCacheAt or 0) < 0.5 then return end
+    runtime.allyCacheAt = now
+    local cache = runtime.allyCacheSet
+    if not cache then
+        cache = {}
+        runtime.allyCacheSet = cache
+    else
+        table.clear(cache)
+    end
+    local pg = player:FindFirstChild("PlayerGui")
+    local main = pg and pg:FindFirstChild("Main")
+    local alliesFrame = main and main:FindFirstChild("Allies")
+    local container = alliesFrame and alliesFrame:FindFirstChild("Container")
+    local alliesTab = container and container:FindFirstChild("Allies")
+    if not alliesTab then return end
+    local scroll = alliesTab:FindFirstChild("ScrollingFrame")
+    local listRoot = (scroll and scroll:FindFirstChild("Frame")) or scroll or alliesTab
+    for _, child in ipairs(listRoot:GetChildren()) do
+        if child.Name ~= "Template" and child:IsA("GuiObject") then
+            cache[child.Name:lower()] = true
+            local nameLbl = child:FindFirstChild("TextLabel")
+            if nameLbl and nameLbl:IsA("TextLabel") and nameLbl.Text ~= "" then
+                cache[nameLbl.Text:lower()] = true
+            end
+        end
+    end
+end
+
 local function isPlayerAlly(other)
     if not other or other == player then return true end
     if player.Team and other.Team and player.Team == other.Team and player.Team.Name == "Marines" then
         return true
     end
-    local ok, allied = pcall(function()
-        local pg = player:FindFirstChild("PlayerGui")
-        local main = pg and pg:FindFirstChild("Main")
-        local alliesFrame = main and main:FindFirstChild("Allies")
-        local container = alliesFrame and alliesFrame:FindFirstChild("Container")
-        local alliesTab = container and container:FindFirstChild("Allies")
-        if not alliesTab then return false end
-
-        local scroll = alliesTab:FindFirstChild("ScrollingFrame")
-        local listRoot = (scroll and scroll:FindFirstChild("Frame")) or scroll or alliesTab
-
-        local direct = listRoot:FindFirstChild(other.Name)
-        if direct and direct.Name ~= "Template" then
-            return true
-        end
-
-        local targetLower = other.Name:lower()
-        for _, child in ipairs(listRoot:GetChildren()) do
-            if child.Name ~= "Template" and (child:IsA("GuiObject")) then
-                if child.Name:lower() == targetLower then
-                    return true
-                end
-                local nameLbl = child:FindFirstChild("TextLabel")
-                if nameLbl and nameLbl:IsA("TextLabel") and nameLbl.Text:lower() == targetLower then
-                    return true
-                end
-            end
-        end
-        return false
-    end)
-    return ok and allied == true
+    refreshAllyCache()
+    return runtime.allyCacheSet ~= nil and runtime.allyCacheSet[other.Name:lower()] == true
 end
+
+local ESP_COLORS = {
+    white = Color3.fromRGB(255, 255, 255),
+    safe = Color3.fromRGB(96, 200, 255),
+    pvpOff = Color3.fromRGB(165, 175, 190),
+    combat = Color3.fromRGB(255, 105, 115),
+    ally = Color3.fromRGB(90, 230, 145),
+    pvpOn = Color3.fromRGB(255, 220, 110),
+    fovLocked = Color3.fromRGB(248, 113, 113),
+    fovIdle = Color3.fromRGB(96, 165, 250),
+}
+local espIntelScratch = {}
+local espMetaByBB = setmetatable({}, { __mode = "k" })
 
 local function getPlayerPvpIntel(p, c)
     local isSafe = (c:FindFirstChildOfClass("ForceField") ~= nil) or (c:GetAttribute("InSafeZone") == true)
@@ -2388,54 +2425,54 @@ local function getPlayerPvpIntel(p, c)
 
     local statusTag, statusColor
     if isSafe then
-        statusTag, statusColor = "[SAFE]", Color3.fromRGB(96, 200, 255)
+        statusTag, statusColor = "[SAFE]", ESP_COLORS.safe
     elseif pvpDisabled then
-        statusTag, statusColor = "[PvP OFF]", Color3.fromRGB(165, 175, 190)
+        statusTag, statusColor = "[PvP OFF]", ESP_COLORS.pvpOff
     elseif inCombat then
-        statusTag, statusColor = "[COMBAT]", Color3.fromRGB(255, 105, 115)
+        statusTag, statusColor = "[COMBAT]", ESP_COLORS.combat
     elseif isAlly then
-        statusTag, statusColor = "[ALLY]", Color3.fromRGB(90, 230, 145)
+        statusTag, statusColor = "[ALLY]", ESP_COLORS.ally
     else
-        statusTag, statusColor = "[PvP ON]", Color3.fromRGB(255, 220, 110)
+        statusTag, statusColor = "[PvP ON]", ESP_COLORS.pvpOn
     end
 
-    local intel = {}
+    table.clear(espIntelScratch)
     local ls = p:FindFirstChild("leaderstats")
     local bountyVal = ls and (ls:FindFirstChild("Bounty/Honor") or ls:FindFirstChild("Bounty"))
     if bountyVal and bountyVal:IsA("ValueBase") then
         local num = tonumber(bountyVal.Value) or 0
         if num > 0 then
-            table.insert(intel, "B:" .. formatShortNum(num))
+            table.insert(espIntelScratch, "B:" .. formatShortNum(num))
         end
     end
 
     if c:FindFirstChild("KenDisabled") then
-        table.insert(intel, "Ken:VO")
+        table.insert(espIntelScratch, "Ken:VO")
     elseif c:HasTag("Ken") or c:GetAttribute("KenActive") == true or c:FindFirstChild("ObservationActive") then
-        table.insert(intel, "Ken:ON")
+        table.insert(espIntelScratch, "Ken:ON")
     end
 
     local v4Trans = c:FindFirstChild("RaceTransformed")
     local v4Energy = c:FindFirstChild("RaceEnergy")
     if v4Trans and v4Trans:IsA("BoolValue") and v4Trans.Value then
-        table.insert(intel, "V4:AWAKE!")
+        table.insert(espIntelScratch, "V4:AWAKE!")
     elseif v4Energy and v4Energy:IsA("NumberValue") and v4Energy.Value > 0.01 then
-        table.insert(intel, string.format("V4:%d%%", math.clamp(math.floor(v4Energy.Value * 100 + 0.5), 0, 100)))
+        table.insert(espIntelScratch, string.format("V4:%d%%", math.clamp(math.floor(v4Energy.Value * 100 + 0.5), 0, 100)))
     end
 
     local stun = c:FindFirstChild("Stun")
     if stun and stun:IsA("ValueBase") and (tonumber(stun.Value) or 0) > 0 then
-        table.insert(intel, "STUN")
+        table.insert(espIntelScratch, "STUN")
     end
 
     local tool = c:FindFirstChildOfClass("Tool")
     if tool and tool.Name ~= "" then
         local tName = tool.Name
         if #tName > 18 then tName = tName:sub(1, 16) .. ".." end
-        table.insert(intel, tName)
+        table.insert(espIntelScratch, tName)
     end
 
-    return statusTag, statusColor, table.concat(intel, " | ")
+    return statusTag, statusColor, (#espIntelScratch > 0 and table.concat(espIntelScratch, " | ") or "")
 end
 
 local function updatePlayerESP()
@@ -2444,15 +2481,24 @@ local function updatePlayerESP()
         return
     end
     local hrp = getHRP()
+    local myPos = hrp and hrp.Position or nil
+    local wantText = cfg.espShowText == true
+    local wantBar = cfg.espShowBar == true
+    local wantIntel = cfg.espShowIntel == true
+    local anyVisual = wantText or wantBar or wantIntel
+
     for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= player and p.Character then
+        if p ~= player then
             local pChar = p.Character
-            local pHRP = pChar:FindFirstChild("HumanoidRootPart")
-            local pHum = pChar:FindFirstChildOfClass("Humanoid")
-            if pHRP and pHum and pHum.Health > 0 then
+            local pHRP = pChar and pChar:FindFirstChild("HumanoidRootPart")
+            local pHum = pChar and pChar:FindFirstChildOfClass("Humanoid")
+            if pChar and pHRP and pHum and pHum.Health > 0 then
                 local bb = state.espBillboards[p]
-                if not bb or not bb.Parent then
-                    local newBB, lbl = createLabelBillboard("J4F_PlayerESP", pHRP, Color3.fromRGB(255, 255, 255))
+                local meta = bb and espMetaByBB[bb] or nil
+                -- Tu tao lai neu nguoi choi vua hoi sinh (bb cu khac character)
+                if not bb or not bb.Parent or bb.Parent ~= pChar or not meta then
+                    if bb and bb.Parent then pcall(function() bb:Destroy() end) end
+                    local newBB, lbl = createLabelBillboard("J4F_PlayerESP", pHRP, ESP_COLORS.white)
                     newBB.Size = UDim2.new(0, 270, 0, 50)
                     newBB.StudsOffset = Vector3.new(0, 3.8, 0)
                     if lbl then
@@ -2490,48 +2536,96 @@ local function updatePlayerESP()
                     newBB.Parent = pChar
                     state.espBillboards[p] = newBB
                     bb = newBB
+                    meta = {
+                        lbl = lbl,
+                        barBg = barBg,
+                        barFill = barFill,
+                        intelLbl = intelLbl,
+                        lastEnabled = true,
+                        lastShowText = nil,
+                        lastShowBar = nil,
+                        lastShowIntel = nil,
+                        lastText = nil,
+                        lastColor = nil,
+                        lastPctInt = -1,
+                        lastIntel = nil,
+                    }
+                    espMetaByBB[bb] = meta
                 end
-                local lbl = bb:FindFirstChild("InfoLabel")
-                local barBg = bb:FindFirstChild("BarBg")
-                local intelLbl = bb:FindFirstChild("IntelLabel")
-                local pct = math.clamp(pHum.Health / math.max(pHum.MaxHealth, 1), 0, 1)
-                local statusTag, statusColor, intelText = getPlayerPvpIntel(p, pChar)
-                if lbl then
-                    lbl.Visible = cfg.espShowText
-                    if cfg.espShowText then
-                        local dist = hrp and math.floor((hrp.Position - pHRP.Position).Magnitude) or 0
-                        local nextText = cfg.espShowIntel
-                            and string.format("%s [%dm] • %d%% %s", p.DisplayName, dist, math.floor(pct * 100), statusTag)
-                            or string.format("%s [%dm] • %d%%", p.DisplayName, dist, math.floor(pct * 100))
-                        if lbl.Text ~= nextText then lbl.Text = nextText end
-                        local nextColor = cfg.espShowIntel and statusColor or Color3.fromRGB(255, 255, 255)
-                        if lbl.TextColor3 ~= nextColor then lbl.TextColor3 = nextColor end
+
+                if meta.lastEnabled ~= anyVisual then
+                    meta.lastEnabled = anyVisual
+                    bb.Enabled = anyVisual
+                end
+                if anyVisual then
+                    local pct = math.clamp(pHum.Health / math.max(pHum.MaxHealth, 1), 0, 1)
+                    local pctInt = math.floor(pct * 100 + 0.5)
+                    local statusTag, statusColor, intelText = nil, ESP_COLORS.white, ""
+                    if wantIntel then
+                        statusTag, statusColor, intelText = getPlayerPvpIntel(p, pChar)
                     end
-                end
-                if barBg then
-                    barBg.Visible = cfg.espShowBar
-                    local fill = barBg:FindFirstChild("BarFill")
-                    if fill then
-                        fill.Size = UDim2.new(pct, 0, 1, 0)
-                        fill.BackgroundColor3 = Color3.fromHSV(pct * 0.33, 0.85, 0.95)
+
+                    local lbl = meta.lbl
+                    if lbl then
+                        if meta.lastShowText ~= wantText then
+                            meta.lastShowText = wantText
+                            lbl.Visible = wantText
+                        end
+                        if wantText then
+                            local dist = myPos and math.floor((myPos - pHRP.Position).Magnitude) or 0
+                            local nextText = wantIntel
+                                and string.format("%s [%dm] • %d%% %s", p.DisplayName, dist, pctInt, statusTag)
+                                or string.format("%s [%dm] • %d%%", p.DisplayName, dist, pctInt)
+                            if meta.lastText ~= nextText then
+                                meta.lastText = nextText
+                                lbl.Text = nextText
+                            end
+                            local nextColor = wantIntel and statusColor or ESP_COLORS.white
+                            if meta.lastColor ~= nextColor then
+                                meta.lastColor = nextColor
+                                lbl.TextColor3 = nextColor
+                            end
+                        end
                     end
-                end
-                if intelLbl then
-                    local showIntel = cfg.espShowIntel and intelText ~= ""
-                    intelLbl.Visible = showIntel
-                    if showIntel and intelLbl.Text ~= intelText then
-                        intelLbl.Text = intelText
+
+                    local barBg = meta.barBg
+                    if barBg then
+                        if meta.lastShowBar ~= wantBar then
+                            meta.lastShowBar = wantBar
+                            barBg.Visible = wantBar
+                        end
+                        if wantBar and meta.lastPctInt ~= pctInt then
+                            meta.lastPctInt = pctInt
+                            local fill = meta.barFill
+                            if fill then
+                                fill.Size = UDim2.new(pct, 0, 1, 0)
+                                fill.BackgroundColor3 = Color3.fromHSV(pct * 0.33, 0.85, 0.95)
+                            end
+                        end
+                    end
+
+                    local intelLbl = meta.intelLbl
+                    if intelLbl then
+                        local showIntel = wantIntel and intelText ~= ""
+                        if meta.lastShowIntel ~= showIntel then
+                            meta.lastShowIntel = showIntel
+                            intelLbl.Visible = showIntel
+                        end
+                        if showIntel and meta.lastIntel ~= intelText then
+                            meta.lastIntel = intelText
+                            intelLbl.Text = intelText
+                        end
                     end
                 end
             elseif state.espBillboards[p] then
-                state.espBillboards[p]:Destroy()
+                pcall(function() state.espBillboards[p]:Destroy() end)
                 state.espBillboards[p] = nil
             end
         end
     end
     for p, bb in pairs(state.espBillboards) do
         if not p.Parent or not p.Character then
-            if bb then bb:Destroy() end
+            if bb and bb.Parent then pcall(function() bb:Destroy() end) end
             state.espBillboards[p] = nil
         end
     end
@@ -2570,7 +2664,8 @@ local function updateIslandESP()
                     end
                     local lbl = bb:FindFirstChild("InfoLabel")
                     if lbl and hrp then
-                        lbl.Text = string.format("%s [%dm]", name, math.floor((hrp.Position - part.Position).Magnitude))
+                        local nextText = string.format("%s [%dm]", name, math.floor((hrp.Position - part.Position).Magnitude))
+                        if lbl.Text ~= nextText then lbl.Text = nextText end
                     end
                 end
             end
@@ -2606,7 +2701,8 @@ local function updateFruitESP()
                 local lbl = bb:FindFirstChild("InfoLabel")
                 if lbl and hrp then
                     local fname = obj:GetAttribute("OriginalName") or obj.Name
-                    lbl.Text = string.format("Fruit: %s [%dm]", tostring(fname), math.floor((hrp.Position - part.Position).Magnitude))
+                    local nextText = string.format("Fruit: %s [%dm]", tostring(fname), math.floor((hrp.Position - part.Position).Magnitude))
+                    if lbl.Text ~= nextText then lbl.Text = nextText end
                 end
             end
         end
@@ -5134,6 +5230,7 @@ _G.J4F_SKILL_FARM_SILENT = { active = false, pos = nil, part = nil }
 
 -- Hook truc tiep ReplicatedStorage.Mouse (skill Z/X/C/V/F) + CombatUtil.GetTargetPosition (Gun M1 click ban thuong PC & Mobile)
 local function ensureSilentAimHook()
+    if state.silentAimHooked then return end
     ensureGunTargetHook()
 
     local ok, rsMouse = pcall(function()
@@ -5202,6 +5299,7 @@ local function ensureSilentAimHook()
     end
 
     _G.J4F_RS_MOUSE_HOOKED = true
+    state.silentAimHooked = true
 end
 
 local function restoreSpectateCamera()
@@ -5264,6 +5362,7 @@ local function ensureFovCircle()
         local lastRadius = 220
         local lastColor = stroke.Color
         local lastVisible = false
+        local lastX, lastY = -1, -1
 
         return {
             gui = sg,
@@ -5284,7 +5383,12 @@ local function ensureFovCircle()
                 end
                 if not visible then return end
                 if center then
-                    ring.Position = UDim2.fromOffset(math.floor(center.X + 0.5), math.floor(center.Y + 0.5))
+                    local cx = math.floor(center.X + 0.5)
+                    local cy = math.floor(center.Y + 0.5)
+                    if cx ~= lastX or cy ~= lastY then
+                        lastX, lastY = cx, cy
+                        ring.Position = UDim2.fromOffset(cx, cy)
+                    end
                 end
                 if radius and radius ~= lastRadius then
                     lastRadius = radius
@@ -5308,19 +5412,26 @@ local function ensureFovCircle()
 end
 
 --============================================================
--- [15] BUILD FLUENT TABS & SECTIONS
+-- [15] BUILD FLUENT TABS & SECTIONS (STAGED LOAD 4-5 GIAY)
 --============================================================
-local TabCombat   = wrapFluentTab(Window:AddTab({ Title = "Combat & Aura", Icon = "swords" }))
-local TabPvP      = wrapFluentTab(Window:AddTab({ Title = "PvP", Icon = "crosshair" }))
-local TabFarm     = wrapFluentTab(Window:AddTab({ Title = "Farm & Boss", Icon = "skull" }))
-local TabIslands  = wrapFluentTab(Window:AddTab({ Title = "Islands & Trial", Icon = "compass" }))
-local TabFruit    = wrapFluentTab(Window:AddTab({ Title = "Fruit & Sea", Icon = "anchor" }))
-local TabHitbox   = wrapFluentTab(Window:AddTab({ Title = "Hitbox", Icon = "box" }))
-local TabUtils    = wrapFluentTab(Window:AddTab({ Title = "Player & Utils", Icon = "user" }))
-local TabSettings = wrapFluentTab(Window:AddTab({ Title = "Settings", Icon = "settings" }))
+local loadStartedAt = os.clock()
+local function waitLoadStage(stepIdx, totalSteps, waitSec)
+    if not state.alive or (Fluent and Fluent.Unloaded) then return false end
+    if toggleBtnRef and toggleBtnRef.Parent then
+        pcall(function() toggleBtnRef.Text = string.format("Load %d/%d", stepIdx, totalSteps) end)
+    end
+    if waitSec and waitSec > 0 then
+        task.wait(waitSec)
+    end
+    return state.alive and not (Fluent and Fluent.Unloaded)
+end
 
--- ---------------- TAB: COMBAT & AURA ----------------
+notify("J4F Blox Fruits", "Dang tai menu dan dan (4-5 giay) de giam giat khung hinh...", nil, 4)
+
+-- ---------------- TAB 1/8: COMBAT & AURA ----------------
+if not waitLoadStage(1, 8, 0.45) then return end
 do
+local TabCombat = wrapFluentTab(Window:AddTab({ Title = "Combat & Aura", Icon = "swords" }))
 local SecCombatMelee = TabCombat:Section("Aura Melee / Sword")
 bindSync(SecCombatMelee:Dropdown({
     Title = "Auto Equip Khi Farm",
@@ -5592,10 +5703,13 @@ bindSync(SecCombatBuffs:Toggle({
     Value = cfg.autoActiveV4Enabled,
     Callback = function(v) cfg.autoActiveV4Enabled = v if v then tryActivateRaceV4(getChar()) end end,
 }), function() return cfg.autoActiveV4Enabled end)
+pcall(function() Window:SelectTab(1) end)
 end
 
--- ---------------- TAB: PVP ----------------
+-- ---------------- TAB 2/8: PVP ----------------
+if not waitLoadStage(2, 8, 0.48) then return end
 do
+local TabPvP = wrapFluentTab(Window:AddTab({ Title = "PvP", Icon = "crosshair" }))
 local SecPvpAim = TabPvP:Section("Aimbot & Target Lock")
 uiRefs.pvpStatusPara = SecPvpAim:Paragraph({
     Title = "Trang Thai Muc Tieu PvP",
@@ -5872,8 +5986,10 @@ bindSync(SecPvpSurvive:Toggle({
 }), function() return cfg.pvpAutoEnablePvp end)
 end
 
--- ---------------- TAB: FARM & BOSS ----------------
+-- ---------------- TAB 3/8: FARM & BOSS ----------------
+if not waitLoadStage(3, 8, 0.48) then return end
 do
+local TabFarm = wrapFluentTab(Window:AddTab({ Title = "Farm & Boss", Icon = "skull" }))
 local SecFarmCore = TabFarm:Section("Dieu Khien & Thong So Farm")
 uiRefs.farmStatusPara = SecFarmCore:Paragraph({
     Title = "Trang Thai Farm",
@@ -5882,6 +5998,7 @@ uiRefs.farmStatusPara = SecFarmCore:Paragraph({
 
 function uiRefs.updateFarmStatus()
     if not uiRefs.farmStatusPara then return end
+    if Window and Window.Minimized then return end
     local text = "Dang nghi (Idle)"
     local activeIsland = nil
     for _, name in ipairs({ "Mirage Island", "Kitsune Island", "Prehistoric Island" }) do
@@ -6296,8 +6413,10 @@ uiRefs.autoDungeonToggle = bindSync(SecFarmRaid:Toggle({
 }), function() return cfg.autoDungeonEnabled end)
 end
 
--- ---------------- TAB: ISLANDS & TRIAL ----------------
+-- ---------------- TAB 4/8: ISLANDS & TRIAL ----------------
+if not waitLoadStage(4, 8, 0.48) then return end
 do
+local TabIslands = wrapFluentTab(Window:AddTab({ Title = "Islands & Trial", Icon = "compass" }))
 local SecIslSecret = TabIslands:Section("Secret Islands (ESP & Tween)")
 uiRefs.islandTweenSlider = bindSync(SecIslSecret:Slider({
     Title = "Toc Do Tween (Dung Chung Toan Hub)",
@@ -6529,8 +6648,10 @@ uiRefs.autoSoulGuitarToggle = bindSync(SecIslWeapons:Toggle({
 }), function() return cfg.autoSoulGuitarEnabled end)
 end
 
--- ---------------- TAB: FRUIT & SEA ----------------
+-- ---------------- TAB 5/8: FRUIT & SEA ----------------
+if not waitLoadStage(5, 8, 0.48) then return end
 do
+local TabFruit = wrapFluentTab(Window:AddTab({ Title = "Fruit & Sea", Icon = "anchor" }))
 local SecFruitMain = TabFruit:Section("Trai Ac Quy & Berry")
 bindSync(SecFruitMain:Toggle({
     Title = "Fruit ESP (Trai Roi Tren Map)",
@@ -6810,8 +6931,10 @@ SecBoatBuy:Button({
 })
 end
 
--- ---------------- TAB: HITBOX ----------------
+-- ---------------- TAB 6/8: HITBOX ----------------
+if not waitLoadStage(6, 8, 0.48) then return end
 do
+local TabHitbox = wrapFluentTab(Window:AddTab({ Title = "Hitbox", Icon = "box" }))
 local SecHitboxCfg = TabHitbox:Section("Cau Hinh Hitbox")
 local hbToggleUi, hbSizeUi, hbShowUi, hbMobInput
 local partToggleUis = {}
@@ -6899,8 +7022,10 @@ for _, pName in ipairs(bodyPartNames) do
 end
 end
 
--- ---------------- TAB: PLAYER & UTILS ----------------
+-- ---------------- TAB 7/8: PLAYER & UTILS ----------------
+if not waitLoadStage(7, 8, 0.48) then return end
 do
+local TabUtils = wrapFluentTab(Window:AddTab({ Title = "Player & Utils", Icon = "user" }))
 local SecUtilMove = TabUtils:Section("Di Chuyen & Nhan Vat")
 bindSync(SecUtilMove:Toggle({
     Title = "TP Walk Speed",
@@ -6989,6 +7114,7 @@ uiRefs.serverStatusPara = SecUtilHop:Paragraph({
 
 function uiRefs.updateServerStatus()
     if not uiRefs.serverStatusPara then return end
+    if Window and Window.Minimized then return end
     local pingMs = nil
     pcall(function()
         local net = Stats and Stats:FindFirstChild("Network")
@@ -7130,14 +7256,23 @@ SecUtilMisc:Button({
 })
 end
 
--- ---------------- TAB: SETTINGS ----------------
+-- ---------------- TAB 8/8: SETTINGS ----------------
+if not waitLoadStage(8, 8, 0.48) then return end
 do
+local TabSettings = wrapFluentTab(Window:AddTab({ Title = "Settings", Icon = "settings" }))
 local FPS_BOOST_CLASSES = {
     ParticleEmitter = true,
     Trail = true,
+    Beam = true,
     Smoke = true,
     Fire = true,
     Sparkles = true,
+}
+local FPS_BOOST_POST_CLASSES = {
+    BloomEffect = true,
+    BlurEffect = true,
+    SunRaysEffect = true,
+    DepthOfFieldEffect = true,
 }
 
 function uiRefs.setFpsBoost(enabled)
@@ -7151,24 +7286,51 @@ function uiRefs.setFpsBoost(enabled)
         if fb.origGlobalShadows == nil then
             fb.origGlobalShadows = Lighting.GlobalShadows
         end
-        pcall(function() Lighting.GlobalShadows = false end)
+        Lighting.GlobalShadows = false
 
-        local function disableEffect(inst)
-            if inst and FPS_BOOST_CLASSES[inst.ClassName] then
-                if fb.origEffects[inst] == nil then
-                    local okG, cur = pcall(function() return inst.Enabled end)
-                    if okG then fb.origEffects[inst] = cur end
+        -- Tat Bloom/Blur/SunRays/DoF (giu nguyen ColorCorrection de nhin ro Full Moon / Mirage)
+        for _, ch in ipairs(Lighting:GetChildren()) do
+            if FPS_BOOST_POST_CLASSES[ch.ClassName] then
+                if fb.origEffects[ch] == nil then
+                    fb.origEffects[ch] = ch.Enabled
                 end
-                pcall(function()
-                    if inst.Enabled then inst.Enabled = false end
-                end)
+                if ch.Enabled then ch.Enabled = false end
+            end
+        end
+
+        -- Giam shader song nuoc tren bien Sea 3 (luu gia tri goc de khoi phuc khi tat)
+        local terrain = workspace.Terrain
+        if terrain and not fb.origWater then
+            fb.origWater = {
+                waveSize = terrain.WaterWaveSize,
+                waveSpeed = terrain.WaterWaveSpeed,
+                refl = terrain.WaterReflectance,
+            }
+            terrain.WaterWaveSize = 0
+            terrain.WaterWaveSpeed = 0
+            terrain.WaterReflectance = 0
+        end
+
+        -- Zero-allocation fast path: khong tao closure pcall moi frame khi game spawn hang tram hieu ung
+        local function disableEffect(inst)
+            if not inst or not FPS_BOOST_CLASSES[inst.ClassName] then return end
+            if fb.origEffects[inst] == nil then
+                fb.origEffects[inst] = inst.Enabled
+            end
+            if inst.Enabled then
+                inst.Enabled = false
             end
         end
 
         if not fb.descConn then
             fb.descConn = workspace.DescendantAdded:Connect(function(inst)
-                if fb.active and state.alive then
-                    disableEffect(inst)
+                if not fb.active or not state.alive then return end
+                if not FPS_BOOST_CLASSES[inst.ClassName] then return end
+                if fb.origEffects[inst] == nil then
+                    fb.origEffects[inst] = inst.Enabled
+                end
+                if inst.Enabled then
+                    inst.Enabled = false
                 end
             end)
         end
@@ -7178,23 +7340,35 @@ function uiRefs.setFpsBoost(enabled)
             for i = 1, #list do
                 if not fb.active or not state.alive or fb.token ~= myToken then return end
                 disableEffect(list[i])
-                if i % 400 == 0 then
+                if i % 1000 == 0 then
                     task.wait()
                 end
             end
+            list = nil
         end)
     else
         if fb.descConn then
             pcall(function() fb.descConn:Disconnect() end)
             fb.descConn = nil
         end
-        if not fb.active and fb.origGlobalShadows == nil and next(fb.origEffects) == nil then
+        if not fb.active and fb.origGlobalShadows == nil and not fb.origWater and next(fb.origEffects) == nil then
             return
         end
         fb.active = false
         if fb.origGlobalShadows ~= nil then
             pcall(function() Lighting.GlobalShadows = fb.origGlobalShadows end)
             fb.origGlobalShadows = nil
+        end
+        if fb.origWater then
+            local terrain = workspace.Terrain
+            if terrain then
+                pcall(function()
+                    terrain.WaterWaveSize = fb.origWater.waveSize
+                    terrain.WaterWaveSpeed = fb.origWater.waveSpeed
+                    terrain.WaterReflectance = fb.origWater.refl
+                end)
+            end
+            fb.origWater = nil
         end
         for inst, origEnabled in pairs(fb.origEffects) do
             if inst and inst.Parent then
@@ -7395,6 +7569,8 @@ SecSetSys:Button({
     end,
 })
 end
+
+if not waitLoadStage(8, 8, 0.42) then return end
 
 --============================================================
 -- [16] MAIN LOOPS (HEARTBEAT TWEEN + FARM + BACKGROUND POLLERS)
@@ -8388,7 +8564,7 @@ spawnLoop(1.0, function()
     updateBerryESP()
     features.updateFlowerESP()
     features.updateMirageGearESP()
-    if uiRefs.moonStatusPara then
+    if uiRefs.moonStatusPara and not (Window and Window.Minimized) then
         local _, moonStr = features.getMoonInfo()
         local clockH = math.floor(Lighting.ClockTime or 0)
         local clockM = math.floor(((Lighting.ClockTime or 0) - clockH) * 60)
@@ -8510,7 +8686,7 @@ trackConn(RunService.RenderStepped:Connect(function()
         if fov then
             local cam = workspace.CurrentCamera
             local center = (cfg.pvpFovCenter and cam) and Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5) or UserInputService:GetMouseLocation()
-            local ringColor = (cfg.pvpAimEnabled and tPlayer) and Color3.fromRGB(248, 113, 113) or Color3.fromRGB(96, 165, 250)
+            local ringColor = (cfg.pvpAimEnabled and tPlayer) and ESP_COLORS.fovLocked or ESP_COLORS.fovIdle
             fov:Update(center, cfg.pvpFovRadius or 220, ringColor, true)
         end
     elseif fov then
@@ -8555,20 +8731,22 @@ trackConn(RunService.RenderStepped:Connect(function()
         end
     end
 
-    -- Cap nhat trang thai muc tieu tren UI (chi ghi khi thay doi chuoi)
-    local statusStr
-    if tPlayer and tHRP and tHum then
-        local myHRP = getHRP()
-        local dist = myHRP and math.floor((myHRP.Position - tHRP.Position).Magnitude) or 0
-        statusStr = string.format("[%s] %s | HP: %d/%d | %dm", cfg.pvpAimMode, tPlayer.Name, math.floor(tHum.Health), math.floor(tHum.MaxHealth), dist)
-    elseif runtime.pvpEvading then
-        statusStr = "Dang Sky-Evade ne don cho hoi mau..."
-    else
-        statusStr = "Chua khoa muc tieu nao."
-    end
-    if statusStr ~= runtime.pvpStatusText then
-        runtime.pvpStatusText = statusStr
-        if uiRefs.pvpStatusPara then pcall(function() uiRefs.pvpStatusPara:SetDesc(statusStr) end) end
+    -- Cap nhat trang thai muc tieu tren UI (chi ghi khi menu dang mo va chuoi thay doi)
+    if not (Window and Window.Minimized) then
+        local statusStr
+        if tPlayer and tHRP and tHum then
+            local myHRP = getHRP()
+            local dist = myHRP and math.floor((myHRP.Position - tHRP.Position).Magnitude) or 0
+            statusStr = string.format("[%s] %s | HP: %d/%d | %dm", cfg.pvpAimMode, tPlayer.Name, math.floor(tHum.Health), math.floor(tHum.MaxHealth), dist)
+        elseif runtime.pvpEvading then
+            statusStr = "Dang Sky-Evade ne don cho hoi mau..."
+        else
+            statusStr = "Chua khoa muc tieu nao."
+        end
+        if statusStr ~= runtime.pvpStatusText then
+            runtime.pvpStatusText = statusStr
+            if uiRefs.pvpStatusPara then pcall(function() uiRefs.pvpStatusPara:SetDesc(statusStr) end) end
+        end
     end
 end))
 
@@ -8707,14 +8885,6 @@ cleanupSelf = function()
 end
 _G.J4F_BF_CLEANUP_V2 = cleanupSelf
 
-if STATE and STATE.onCleanup then
-    STATE.onCleanup(function()
-        if cleanupSelf then
-            pcall(cleanupSelf)
-        end
-    end)
-end
-
 if _G.J4F_DEBUG == true then
     _G.J4F_DIAG = { cfg = cfg, runtime = runtime, state = state, scanServers = scanServerBrowser, filterServers = filterAndSortServers }
 else
@@ -8729,11 +8899,13 @@ end
 if cfg.autoShootGunEnabled or cfg.smartMasteryEnabled then
     ensureGunTargetHook()
 end
-pcall(function() Window:SelectTab(1) end)
+if toggleBtnRef and toggleBtnRef.Parent then
+    pcall(function() toggleBtnRef.Text = "J4F Hub" end)
+end
 syncCombatConnections()
 applyFastM1()
 uiRefs.updateFarmStatus()
 uiRefs.updateServerStatus()
 uiRefs.updateConfigStatus()
 updateEliteStatus()
-notify("J4F Blox Fruits", "Da tai Fluent Hub sieu nhe! Moi tinh nang da san sang.", nil, 4)
+notify("J4F Blox Fruits", string.format("Da tai xong 8/8 tab (%.1fs)! Moi tinh nang da san sang.", os.clock() - loadStartedAt), nil, 4)
