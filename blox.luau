@@ -91,6 +91,8 @@ local state = {
     tweenRbCooldownUntil = 0,
     gliding = false,
     noclipActive = false,
+    noclipSteppedConn = nil,
+    noclipPreSimConn = nil,
     noclipTouched = setmetatable({}, { __mode = "k" }),
     lastFoamState = nil,
     dashModified = false,
@@ -221,12 +223,36 @@ local function applyNoClipFrame()
     end
 end
 
+local function syncNoClipConns(active)
+    if active then
+        if not state.noclipSteppedConn then
+            state.noclipSteppedConn = RunService.Stepped:Connect(applyNoClipFrame)
+        end
+        if not state.noclipPreSimConn then
+            local okPre, preSim = pcall(function() return RunService.PreSimulation end)
+            if okPre and preSim then
+                state.noclipPreSimConn = preSim:Connect(applyNoClipFrame)
+            end
+        end
+    else
+        if state.noclipSteppedConn then
+            pcall(function() state.noclipSteppedConn:Disconnect() end)
+            state.noclipSteppedConn = nil
+        end
+        if state.noclipPreSimConn then
+            pcall(function() state.noclipPreSimConn:Disconnect() end)
+            state.noclipPreSimConn = nil
+        end
+    end
+end
+
 local function setNoClip(enabled)
     local nextActive = (enabled == true)
-    if not nextActive and not state.noclipActive and next(state.noclipTouched) == nil then
+    if not nextActive and not state.noclipActive and not state.noclipSteppedConn and not state.noclipPreSimConn and next(state.noclipTouched) == nil then
         return
     end
     state.noclipActive = nextActive
+    syncNoClipConns(nextActive)
     local c = getChar()
     if not c then return end
     if state.charPartsOwner ~= c or #charParts == 0 then refreshCharParts(c) end
@@ -245,14 +271,6 @@ local function setNoClip(enabled)
                 hum:SetStateEnabled(Enum.HumanoidStateType.Climbing, true)
             end)
         end
-    end
-end
-
-trackConn(RunService.Stepped:Connect(applyNoClipFrame))
-do
-    local okPre, preSim = pcall(function() return RunService.PreSimulation end)
-    if okPre and preSim then
-        trackConn(preSim:Connect(applyNoClipFrame))
     end
 end
 
@@ -278,6 +296,9 @@ local function ensureAntiGravity(hrp, enabled)
         end
     else
         local hadAntiGrav = (state.tweenVelocity ~= nil) or (state.tweenAttachment ~= nil)
+        if not hadAntiGrav and state.tweenLastPos == nil and state.tweenCurVel == Vector3.zero then
+            return
+        end
         state.tweenCurVel = Vector3.zero
         state.tweenLastPos = nil
         if state.tweenVelocity then
@@ -719,6 +740,7 @@ local runtime = {
     pvpLastEnableTry = 0,
     pvpStatusText = "",
     pvpIdleCleaned = false,
+    pvpDropdownDirty = false,
     lastBoatStatusDesc = "",
     fruitStoreFailAt = {},
     lastServerStatusText = "",
@@ -1069,6 +1091,10 @@ pcall(function()
 
         btn.MouseButton1Click:Connect(function()
             pcall(function() Window:Minimize() end)
+            if runtime.pvpDropdownDirty and not (Window and Window.Minimized) and uiRefs and uiRefs.refreshPvpDropdowns then
+                runtime.pvpDropdownDirty = false
+                task.defer(uiRefs.refreshPvpDropdowns)
+            end
         end)
         toggleBtnRef = btn
         toggleBtnGui = sg
@@ -1079,6 +1105,8 @@ end)
 cleanupSelf = function()
     if not state.alive then return end
     state.alive = false
+    if uiRefs then uiRefs.activeSliderApply = nil end
+    syncNoClipConns(false)
     for _, conn in ipairs(state.connections) do pcall(function() conn:Disconnect() end) end
     table.clear(state.connections)
     if toggleBtnGui then pcall(function() toggleBtnGui:Destroy() end); toggleBtnGui = nil end
@@ -1108,7 +1136,26 @@ uiRefs = {
     syncFns = {},
     syncing = false,
     islandTweenToggles = {},
+    activeSliderApply = nil,
 }
+-- Gom 52 listener chuot cua 26 slider ve duy nhat 2 listener dung chung (0 overhead khi PvP/di chuyen)
+trackConn(UserInputService.InputChanged:Connect(function(input)
+    local applyFn = uiRefs.activeSliderApply
+    if applyFn and (
+        input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch
+    ) then
+        applyFn(input.Position.X)
+    end
+end))
+trackConn(UserInputService.InputEnded:Connect(function(input)
+    if uiRefs.activeSliderApply and (
+        input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch
+    ) then
+        uiRefs.activeSliderApply = nil
+    end
+end))
 function uiRefs.regSync(fn)
     table.insert(uiRefs.syncFns, fn)
 end
@@ -1211,7 +1258,6 @@ local function wrapFluentTab(ftab)
                     end
                 end
                 if sliderInner then
-                    local draggingBar = false
                     local hitBtn = Instance.new("TextButton")
                     hitBtn.Name = "J4F_SliderHit"
                     hitBtn.Text = ""
@@ -1245,26 +1291,10 @@ local function wrapFluentTab(ftab)
                     hitBtn.InputBegan:Connect(function(input)
                         if input.UserInputType == Enum.UserInputType.MouseButton1
                             or input.UserInputType == Enum.UserInputType.Touch then
-                            draggingBar = true
+                            uiRefs.activeSliderApply = applyAtX
                             applyAtX(input.Position.X)
                         end
                     end)
-                    trackConn(UserInputService.InputChanged:Connect(function(input)
-                        if draggingBar and (
-                            input.UserInputType == Enum.UserInputType.MouseMovement
-                            or input.UserInputType == Enum.UserInputType.Touch
-                        ) then
-                            applyAtX(input.Position.X)
-                        end
-                    end))
-                    trackConn(UserInputService.InputEnded:Connect(function(input)
-                        if draggingBar and (
-                            input.UserInputType == Enum.UserInputType.MouseButton1
-                            or input.UserInputType == Enum.UserInputType.Touch
-                        ) then
-                            draggingBar = false
-                        end
-                    end))
                 end
             end
         end)
@@ -1475,7 +1505,10 @@ local function refreshSimRadius()
     end)
 end
 
-local function refreshCombatRemotes()
+local function refreshCombatRemotes(force)
+    if not force and not (cfg.auraEnabled or cfg.auraFruitEnabled or cfg.autoShootGunEnabled or cfg.smartMasteryEnabled) then
+        return
+    end
     local needDirect = not (runtime.attackRemoteDirect and runtime.attackRemoteDirect.Parent and runtime.hitRemoteDirect and runtime.hitRemoteDirect.Parent)
     local needEncode = (cfg.auraMode == "Encode") and (not (runtime.proxyRemote and runtime.proxyRemote.Parent) or not runtime.seedVal)
     if not needDirect and not needEncode then return end
@@ -2134,6 +2167,14 @@ local function syncCombatConnections()
                 _G.J4F_GUN_FARM_SILENT.active = false
                 _G.J4F_GUN_FARM_SILENT.pos = nil
             end
+        end
+    end
+
+    if cfg.auraEnabled or cfg.auraFruitEnabled or cfg.autoShootGunEnabled or cfg.smartMasteryEnabled then
+        local missingDirect = not (runtime.attackRemoteDirect and runtime.attackRemoteDirect.Parent and runtime.hitRemoteDirect and runtime.hitRemoteDirect.Parent)
+        local missingEncode = (cfg.auraMode == "Encode") and (not (runtime.proxyRemote and runtime.proxyRemote.Parent) or not runtime.seedVal)
+        if missingDirect or missingEncode then
+            task.spawn(refreshCombatRemotes, true)
         end
     end
 end
@@ -3749,13 +3790,44 @@ local function resummonBoatAndReturn(flyBoatToggleRef)
     end)
 end
 
-local function updateBoatSpeeds()
-    local boats = workspace:FindFirstChild("Boats")
-    if not boats then
-        local desc = "Khong thay folder Boats"
+local function updateBoatSpeeds(forceScan)
+    if not forceScan then
+        local hum = getHum()
+        local seat = hum and hum.SeatPart
+        if seat and seat:IsA("VehicleSeat") then
+            if seat.MaxSpeed ~= cfg.boatSpeed then
+                seat.MaxSpeed = cfg.boatSpeed
+            end
+            if boatStatusPara and not (Window and Window.Minimized) then
+                local desc = "Dang lai thuyen (MaxSpeed: " .. tostring(cfg.boatSpeed) .. ")"
+                if desc ~= runtime.lastBoatStatusDesc then
+                    runtime.lastBoatStatusDesc = desc
+                    pcall(function() boatStatusPara:SetDesc(desc) end)
+                end
+            end
+            return
+        end
+        if Window and Window.Minimized then return end
+        local boats = workspace:FindFirstChild("Boats")
+        local count = boats and #boats:GetChildren() or 0
+        local desc = count > 0
+            and ("San sang tang toc " .. count .. " thuyen (" .. cfg.boatSpeed .. ") khi ngoi lai")
+            or "Chua co thuyen nao trong map"
         if boatStatusPara and desc ~= runtime.lastBoatStatusDesc then
             runtime.lastBoatStatusDesc = desc
             pcall(function() boatStatusPara:SetDesc(desc) end)
+        end
+        return
+    end
+
+    local boats = workspace:FindFirstChild("Boats")
+    if not boats then
+        if boatStatusPara and not (Window and Window.Minimized) then
+            local desc = "Khong thay folder Boats"
+            if desc ~= runtime.lastBoatStatusDesc then
+                runtime.lastBoatStatusDesc = desc
+                pcall(function() boatStatusPara:SetDesc(desc) end)
+            end
         end
         return
     end
@@ -3769,10 +3841,12 @@ local function updateBoatSpeeds()
             count += 1
         end
     end
-    local desc = count > 0 and ("Dang tang toc " .. count .. " thuyen (" .. cfg.boatSpeed .. ")") or "Chua co thuyen nao trong map"
-    if boatStatusPara and desc ~= runtime.lastBoatStatusDesc then
-        runtime.lastBoatStatusDesc = desc
-        pcall(function() boatStatusPara:SetDesc(desc) end)
+    if boatStatusPara and not (Window and Window.Minimized) then
+        local desc = count > 0 and ("Dang tang toc " .. count .. " thuyen (" .. cfg.boatSpeed .. ")") or "Chua co thuyen nao trong map"
+        if desc ~= runtime.lastBoatStatusDesc then
+            runtime.lastBoatStatusDesc = desc
+            pcall(function() boatStatusPara:SetDesc(desc) end)
+        end
     end
 end
 
@@ -5493,7 +5567,7 @@ bindSync(SecCombatMelee:Dropdown({
         local s = extractDropdownSingle(v)
         if s then
             cfg.auraMode = s:find("Encode") and "Encode" or "Unencode"
-            if cfg.auraMode == "Encode" then task.spawn(refreshCombatRemotes) end
+            if cfg.auraMode == "Encode" and cfg.auraEnabled then task.spawn(refreshCombatRemotes, true) end
         end
     end,
 }), function() return (cfg.auraMode == "Encode") and "Encode (Net Proxy XOR)" or "Unencode (CombatUtil)" end)
@@ -5799,6 +5873,7 @@ end
 
 local pvpWhitelistDropdown, pvpBlacklistDropdown
 local function refreshPvpPlayerDropdowns()
+    runtime.pvpDropdownDirty = false
     local fresh = getPvpPlayerNames()
     if pvpTargetDropdown then pvpTargetDropdown:Refresh(fresh) end
     local prevSync = uiRefs.syncing
@@ -5814,6 +5889,7 @@ local function refreshPvpPlayerDropdowns()
     uiRefs.syncing = prevSync
     return fresh
 end
+uiRefs.refreshPvpDropdowns = refreshPvpPlayerDropdowns
 uiRefs.regSync(refreshPvpPlayerDropdowns)
 
 SecPvpAim:Button({
@@ -5922,10 +5998,20 @@ pvpBlacklistDropdown = SecPvpFilter:Dropdown({
     end,
 })
 trackConn(Players.PlayerAdded:Connect(function()
-    if state.alive then task.defer(refreshPvpPlayerDropdowns) end
+    if not state.alive then return end
+    if Window and Window.Minimized then
+        runtime.pvpDropdownDirty = true
+    else
+        task.defer(refreshPvpPlayerDropdowns)
+    end
 end))
 trackConn(Players.PlayerRemoving:Connect(function()
-    if state.alive then task.defer(refreshPvpPlayerDropdowns) end
+    if not state.alive then return end
+    if Window and Window.Minimized then
+        runtime.pvpDropdownDirty = true
+    else
+        task.defer(refreshPvpPlayerDropdowns)
+    end
 end))
 bindSync(SecPvpFilter:Toggle({
     Title = "Bo Qua Dong Minh / Team",
@@ -6000,13 +6086,10 @@ function uiRefs.updateFarmStatus()
     if not uiRefs.farmStatusPara then return end
     if Window and Window.Minimized then return end
     local text = "Dang nghi (Idle)"
-    local activeIsland = nil
-    for _, name in ipairs({ "Mirage Island", "Kitsune Island", "Prehistoric Island" }) do
-        if cfg.islandTweenEnabled[name] then
-            activeIsland = name
-            break
-        end
-    end
+    local activeIsland = (cfg.islandTweenEnabled["Mirage Island"] and "Mirage Island")
+        or (cfg.islandTweenEnabled["Kitsune Island"] and "Kitsune Island")
+        or (cfg.islandTweenEnabled["Prehistoric Island"] and "Prehistoric Island")
+        or nil
     if activeIsland then
         local obj = (activeIsland == "Mirage Island" and runtime.mirage)
             or (activeIsland == "Kitsune Island" and runtime.kitsune)
@@ -6708,7 +6791,7 @@ bindSync(SecBoatFly:Slider({
     Title = "Toc Do Thuyen (Boat MaxSpeed)",
     Value = { Min = 150, Max = 700, Default = cfg.boatSpeed },
     Step = 10,
-    Callback = function(v) cfg.boatSpeed = v updateBoatSpeeds() end,
+    Callback = function(v) cfg.boatSpeed = v updateBoatSpeeds(true) end,
 }), function() return cfg.boatSpeed end)
 local flyBoatToggle
 flyBoatToggle = bindSync(SecBoatFly:Toggle({
@@ -7397,7 +7480,7 @@ function uiRefs.applyLoadedConfigEffects()
     end
     syncCombatConnections()
     applyFastM1()
-    updateBoatSpeeds()
+    updateBoatSpeeds(true)
     if not cfg.bringMobEnabled then releaseAllBroughtMobs() end
     if not cfg.flyBoatEnabled then releaseBoat() end
     if not cfg.pvpSpectateEnabled then restoreSpectateCamera() end
@@ -7662,7 +7745,7 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
     end
 
     -- 1. Island Tween (khong spike 1500 studs/s de tranh rubberband; uu tien nhuong cho manualTrialGlide)
-    if not movedByHub then
+    if not movedByHub and (cfg.islandTweenEnabled["Mirage Island"] or cfg.islandTweenEnabled["Kitsune Island"] or cfg.islandTweenEnabled["Prehistoric Island"]) then
         for name, enabled in pairs(cfg.islandTweenEnabled) do
             if enabled then
                 local obj = (name == "Mirage Island" and runtime.mirage) or (name == "Kitsune Island" and runtime.kitsune) or (name == "Prehistoric Island" and runtime.prehistoric)
@@ -8353,7 +8436,7 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
 
             runtime.autoRaidTarget = found
         end
-    else
+    elseif runtime.autoRaidTarget ~= nil or runtime.raidLaneX ~= nil or runtime.raidIslandEmptySince ~= 0 or runtime.raidFoughtOnIsland or next(runtime.clearedRaidIslands) ~= nil then
         runtime.autoRaidTarget = nil
         runtime.raidIslandEmptySince = 0
         runtime.raidFoughtOnIsland = false
@@ -8559,6 +8642,10 @@ spawnLoop(1.0, function()
         return
     end
     local now = os.clock()
+    if runtime.pvpDropdownDirty and not (Window and Window.Minimized) and uiRefs.refreshPvpDropdowns then
+        runtime.pvpDropdownDirty = false
+        pcall(uiRefs.refreshPvpDropdowns)
+    end
     uiRefs.updateServerStatus()
     updateFruitESP()
     updateBerryESP()
@@ -8830,6 +8917,8 @@ cleanupSelf = function()
         runtime.seaRockExcludeZone = nil
     end
     runtime.masteryFinishActive = false
+    if uiRefs then uiRefs.activeSliderApply = nil end
+    syncNoClipConns(false)
     for _, conn in ipairs(state.connections) do
         pcall(function() conn:Disconnect() end)
     end
