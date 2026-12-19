@@ -397,7 +397,7 @@ local function stepMoveTowards(hrp, targetPos, speed, dt, allowCloseBurst)
     end
 
     -- 2. Tang toc tam gan (12..150 studs KHI FARM QUAI): khoi phuc CFrame burst 1500 studs/s
-    if isFarmHover and dist < 150 then
+    if isFarmHover and dist < 150 and os.clock() >= (state.tweenRbCooldownUntil or 0) then
         if state.tweenVelocity then state.tweenVelocity.VectorVelocity = Vector3.zero end
         hrp.AssemblyLinearVelocity = Vector3.zero
         hrp.AssemblyAngularVelocity = Vector3.zero
@@ -512,6 +512,7 @@ cfg = {
     autoSpawnKatakuri = false,
     autoFarmBonesEnabled = false,
     autoTradeBonesEnabled = false,
+    autoEctoplasmEnabled = false,
     autoBossEnabled = false,
     autoBossHopEnabled = false,
     customBossEnabled = false,
@@ -627,6 +628,73 @@ cfg = {
     autoLoadConfig = true,
     autoLoadFarmToggles = false,
     fpsBoostEnabled = false,
+
+    -- [S1/S3] Sea Event & Shark Anchor (Granular)
+    autoSeaEventEnabled = false,
+    autoSharkAnchorEnabled = false,
+    seaEventTargets = {
+        ["Anchored Terror Shark"] = true,
+        ["Terror Shark"] = true,
+        ["Piranha"] = true,
+        ["Sea Beast"] = true,
+        ["Shark"] = true,
+        ["Ghost Ship / Shipwreck"] = true,
+    },
+    seaEventZone = "Zone 6",
+    seaEventAutoSail = false,
+    seaEventAutoReturnSeat = true,
+    seaEventSafeHeight = 72,
+
+    -- [F2/F3] Berry Collector & Server Events (Pirate Raid / Factory)
+    autoBerryEnabled = false,
+    berryCollectFilter = { ["Tat Ca (All)"] = true },
+    berryCollectStyle = "Tween",
+    autoBerryHop = false,
+    autoPirateRaidEnabled = false,
+    autoFactoryEnabled = false,
+
+    -- [R1/R3] Trial V4, Standalone Blaze Ember, Dragon Dojo & Draco
+    autoTrialV4Enabled = false,
+    trialV4RaceMode = "Auto Theo Toc Hien Tai",
+    autoBlazeEmberEnabled = false,
+    blazeEmberStyle = "Tween",
+    autoDojoTrainerEnabled = false,
+    autoDragonTalonV2Enabled = false,
+    autoDracoUpgradeEnabled = false,
+    dracoGearBranch = "Alpha",
+
+    -- [W2/W3/W4/W5/W6] Dropped Fruit, Remote Craft, Upgrade/Enchant, Fighting Styles, Legendary Swords
+    autoGrabFruitEnabled = false,
+    autoStoreGrabbedFruit = true,
+    autoHopFindFruit = false,
+    selectedCraftRecipe = "Mythical Scroll",
+    craftQuantity = 1,
+    autoCraftEnabled = false,
+    selectedEnchantWeapon = "",
+    selectedEnchantScroll = "Legendary Scroll",
+    selectedFightingStyle = "Godhuman",
+    autoChainGodhumanEnabled = false,
+    autoBuyLegendSwordEnabled = false,
+    autoAssembleTTK = true,
+    selectedBossSword = "Hallow Scythe",
+    autoBossSwordEnabled = false,
+
+    -- [U1/U3/U4] Smart Teleport, Haki Colors, Auto Fishing & Discord Webhook
+    selectedTpIsland = "Castle on the Sea",
+    selectedTpNpc = "Blox Fruit Dealer",
+    smartTpUsePortals = true,
+    autoBuyHakiColorEnabled = false,
+    autoFishingEnabled = false,
+    autoFishGrabTreasure = true,
+    autoFishGotoSpot = false,
+    webhookEnabled = false,
+    webhookUrl = "",
+    webhookEvents = {
+        ["God's Chalice / Fist of Darkness"] = true,
+        ["Trai Roi / Nhat Trai"] = true,
+        ["Mirage / Kitsune / Prehistoric"] = true,
+        ["Blue Gear / Dragon Egg"] = true,
+    },
 }
 
 local runtime = {
@@ -749,6 +817,62 @@ local runtime = {
     configSavePending = false,
     lastConfigSaveTime = nil,
     lastConfigStatusText = "",
+    -- New modular feature runtime state
+    blazeEmberConn = nil,
+    blazeEmberQueue = {},
+    lastEmberTp = 0,
+    fishingConn = nil,
+    lastFishActionAt = 0,
+    cachedFishComp = nil,
+    lastBerryClaim = 0,
+    berryEmptySince = 0,
+    pirateRaidLastSeen = 0,
+    fruitMissingSince = 0,
+    seaEventBoatDriving = false,
+    seaEventTargetActive = false,
+    lastSharkAnchorCraftTry = 0,
+    lastSeaSkillCast = 0,
+    lastDojoTry = 0,
+    lastDracoTry = 0,
+    lastCraftAutoTry = 0,
+    lastStyleChainTry = 0,
+    lastSwordDealerTry = 0,
+    lastHakiDealerTry = 0,
+    smartTpActive = false,
+    smartTpToken = 0,
+    webhookSentCache = {},
+    lastCraftStatusText = "",
+    lastEnchantStatusText = "",
+    lastStyleStatusText = "",
+    autoEctoplasmTarget = nil,
+    farmPatrolPos = nil,
+    farmPatrolLabel = nil,
+    patrolState = {},
+    cachedSpawnEntries = {},
+    lastSpawnCacheAt = 0,
+    seenBossSpawnNames = {},
+    lastBringScanAt = 0,
+    bringReleaseScratch = {},
+    berrySeenScratch = {},
+    berryActiveScratch = {},
+    berryCountsScratch = {},
+    berryPartsScratch = {},
+    cachedBlueGearPart = nil,
+    cachedBlueGearIsland = nil,
+    lastBlueGearScanAt = 0,
+    cachedMirageHighPart = nil,
+    cachedKitsuneIsland = nil,
+    cachedKitsuneEmbers = {},
+    cachedKitsuneShrine = nil,
+    lastKitsuneScanAt = 0,
+    cachedPrehistoricIsland = nil,
+    cachedPrehistoricEggs = {},
+    cachedPrehistoricPrompts = {},
+    lastPrehistoricScanAt = 0,
+    cachedTrialGoalPos = nil,
+    cachedTrialGoalRace = nil,
+    lastTrialGoalScanAt = 0,
+    lastHauntedShipPortalTry = 0,
 }
 
 local boneMobs = { "Reborn Skeleton", "Demonic Soul", "Posessed Mummy", "Living Zombie" }
@@ -846,15 +970,31 @@ cfgMgr.PREF_KEYS = {
     "jumpHeightValue", "dashLengthValue", "antiAfkEnabled",
     "espEnabled", "espShowText", "espShowBar", "espShowIntel",
     "hopRegion", "hopSortMode", "hopAutoReexec",
+    -- New modular prefs (S1/S3, F2, R1/R3, W2-W6, U1/U3/U4)
+    "seaEventTargets", "seaEventZone", "seaEventAutoSail", "seaEventAutoReturnSeat", "seaEventSafeHeight",
+    "berryCollectFilter", "berryCollectStyle", "autoBerryHop",
+    "trialV4RaceMode", "blazeEmberStyle", "dracoGearBranch",
+    "autoStoreGrabbedFruit", "autoHopFindFruit",
+    "selectedCraftRecipe", "craftQuantity", "autoCraftEnabled",
+    "selectedEnchantWeapon", "selectedEnchantScroll",
+    "selectedFightingStyle", "autoChainGodhumanEnabled",
+    "autoBuyLegendSwordEnabled", "autoAssembleTTK", "selectedBossSword",
+    "selectedTpIsland", "selectedTpNpc", "smartTpUsePortals",
+    "autoBuyHakiColorEnabled", "autoFishGrabTreasure", "autoFishGotoSpot",
+    "webhookEnabled", "webhookUrl", "webhookEvents",
 }
 
 cfgMgr.FARM_TOGGLE_KEYS = {
     "auraEnabled", "auraFruitEnabled", "autoShootGunEnabled", "fastM1Enabled", "autoSkillEnabled", "smartMasteryEnabled",
-    "autoEliteBossEnabled", "autoKatakuriEnabled", "autoFarmBonesEnabled", "autoBossEnabled", "autoRaidEnabled", "autoDungeonEnabled",
+    "autoEliteBossEnabled", "autoKatakuriEnabled", "autoFarmBonesEnabled", "autoEctoplasmEnabled", "autoBossEnabled", "autoRaidEnabled", "autoDungeonEnabled",
     "autoMaterialEnabled", "autoChestAllMap", "autoKitsuneEmberEnabled", "autoPrehistoricEnabled",
     "autoIndraEnabled", "autoSoulReaperEnabled", "autoTyrantEnabled", "autoDragonHunterEnabled",
     "autoYamaPullEnabled", "autoTushitaEnabled", "autoCdkHelperEnabled", "autoSoulGuitarEnabled",
     "autoRaceV2Enabled", "autoRaceV3QuestEnabled", "autoMirageGearEnabled",
+    "autoSeaEventEnabled", "autoSharkAnchorEnabled", "autoBerryEnabled",
+    "autoPirateRaidEnabled", "autoFactoryEnabled", "autoTrialV4Enabled",
+    "autoBlazeEmberEnabled", "autoDojoTrainerEnabled", "autoDragonTalonV2Enabled", "autoDracoUpgradeEnabled",
+    "autoGrabFruitEnabled", "autoBossSwordEnabled", "autoFishingEnabled",
     "islandTweenEnabled", "autoChestMirage",
     "flyBoatEnabled", "hitboxEnabled", "pvpAimEnabled", "pvpSkyEvadeEnabled", "pvpSpectateEnabled",
     "tpEnabled", "infinityJumpEnabled", "jumpHeightEnabled",
@@ -863,7 +1003,8 @@ cfgMgr.FARM_TOGGLE_KEYS = {
 local function applyConfigKey(key, rawVal)
     local defVal = cfgMgr.defaults[key]
     if defVal == nil or rawVal == nil then return end
-    if key == "selectedBosses" or key == "pvpWhitelist" or key == "pvpBlacklist" then
+    if key == "selectedBosses" or key == "pvpWhitelist" or key == "pvpBlacklist"
+        or key == "seaEventTargets" or key == "berryCollectFilter" or key == "webhookEvents" then
         if type(rawVal) == "table" and type(cfg[key]) == "table" then
             table.clear(cfg[key])
             for k, v in pairs(rawVal) do
@@ -1074,7 +1215,7 @@ pcall(function()
         btn.TextColor3 = Color3.fromRGB(235, 240, 255)
         btn.Font = Enum.Font.GothamBold
         btn.TextSize = 12
-        btn.Text = "Load 0/8"
+        btn.Text = "Load 0/9"
         btn.AutoButtonColor = true
         btn.Active = true
         btn.Draggable = true
@@ -1106,6 +1247,8 @@ cleanupSelf = function()
     if not state.alive then return end
     state.alive = false
     if uiRefs then uiRefs.activeSliderApply = nil end
+    if runtime.blazeEmberConn then pcall(function() runtime.blazeEmberConn:Disconnect() end); runtime.blazeEmberConn = nil end
+    if runtime.fishingConn then pcall(function() runtime.fishingConn:Disconnect() end); runtime.fishingConn = nil end
     syncNoClipConns(false)
     for _, conn in ipairs(state.connections) do pcall(function() conn:Disconnect() end) end
     table.clear(state.connections)
@@ -2373,6 +2516,8 @@ local function clearBillboardMap(tbl)
     end
 end
 
+local espMetaByBB = setmetatable({}, { __mode = "k" })
+
 local function createLabelBillboard(name, adornee, textColor)
     local bb = Instance.new("BillboardGui")
     bb.Name = name
@@ -2391,6 +2536,7 @@ local function createLabelBillboard(name, adornee, textColor)
     lbl.TextStrokeTransparency = 0.25
     lbl.Parent = bb
 
+    espMetaByBB[bb] = { lbl = lbl, lastText = nil }
     return bb, lbl
 end
 
@@ -2454,7 +2600,6 @@ local ESP_COLORS = {
     fovIdle = Color3.fromRGB(96, 165, 250),
 }
 local espIntelScratch = {}
-local espMetaByBB = setmetatable({}, { __mode = "k" })
 
 local function getPlayerPvpIntel(p, c)
     local isSafe = (c:FindFirstChildOfClass("ForceField") ~= nil) or (c:GetAttribute("InSafeZone") == true)
@@ -2703,10 +2848,14 @@ local function updateIslandESP()
                         state.islandEspBillboards[obj] = newBB
                         bb = newBB
                     end
-                    local lbl = bb:FindFirstChild("InfoLabel")
+                    local meta = espMetaByBB[bb]
+                    local lbl = (meta and meta.lbl) or bb:FindFirstChild("InfoLabel")
                     if lbl and hrp then
                         local nextText = string.format("%s [%dm]", name, math.floor((hrp.Position - part.Position).Magnitude))
-                        if lbl.Text ~= nextText then lbl.Text = nextText end
+                        if not meta or meta.lastText ~= nextText then
+                            if meta then meta.lastText = nextText end
+                            lbl.Text = nextText
+                        end
                     end
                 end
             end
@@ -2739,11 +2888,15 @@ local function updateFruitESP()
                     state.fruitEspBillboards[obj] = newBB
                     bb = newBB
                 end
-                local lbl = bb:FindFirstChild("InfoLabel")
+                local meta = espMetaByBB[bb]
+                local lbl = (meta and meta.lbl) or bb:FindFirstChild("InfoLabel")
                 if lbl and hrp then
                     local fname = obj:GetAttribute("OriginalName") or obj.Name
                     local nextText = string.format("Fruit: %s [%dm]", tostring(fname), math.floor((hrp.Position - part.Position).Magnitude))
-                    if lbl.Text ~= nextText then lbl.Text = nextText end
+                    if not meta or meta.lastText ~= nextText then
+                        if meta then meta.lastText = nextText end
+                        lbl.Text = nextText
+                    end
                 end
             end
         end
@@ -2793,18 +2946,24 @@ local function updateBerryESP()
         or player:FindFirstChildOfClass("PlayerGui")
         or terrain
 
-    local seenBushes = {}
-    local active = {}
+    local seenBushes = runtime.berrySeenScratch
+    local active = runtime.berryActiveScratch
+    local counts = runtime.berryCountsScratch
+    local parts = runtime.berryPartsScratch
+    table.clear(seenBushes)
+    table.clear(active)
+
     local function processBush(bush)
         if not bush or not bush.Parent or seenBushes[bush] then return end
         seenBushes[bush] = true
 
-        local counts = nil
+        table.clear(counts)
+        local hasAny = false
         local primaryName = nil
         local primaryAttrKey = nil
         for attrName, attrVal in pairs(bush:GetAttributes()) do
             if type(attrName) == "string" and attrName:sub(1, 12) == "_BerryCFrame" and type(attrVal) == "string" and attrVal:find("Berry", 1, true) then
-                if not counts then counts = {} end
+                hasAny = true
                 counts[attrVal] = (counts[attrVal] or 0) + 1
                 if not primaryName then
                     primaryName = attrVal
@@ -2812,7 +2971,7 @@ local function updateBerryESP()
                 end
             end
         end
-        if not counts then return end
+        if not hasAny then return end
 
         local parentModel = bush.Parent
         local pos = nil
@@ -2831,13 +2990,14 @@ local function updateBerryESP()
         if not pos then return end
 
         active[bush] = true
-        local parts = {}
+        table.clear(parts)
         for bName, cnt in pairs(counts) do
             table.insert(parts, cnt > 1 and (bName .. " x" .. tostring(cnt)) or bName)
         end
         table.sort(parts)
         local displayName = table.concat(parts, " + ")
         local berryColor = BERRY_COLORS[primaryName] or Color3.fromRGB(255, 190, 240)
+        local targetWorldPos = pos + Vector3.new(0, 2.5, 0)
 
         local entry = state.berryEspBillboards[bush]
         if not entry or not entry.att or not entry.att.Parent or not entry.bb or not entry.bb.Parent then
@@ -2847,7 +3007,7 @@ local function updateBerryESP()
             end
             local att = Instance.new("Attachment")
             att.Name = "J4F_BerryAnchor"
-            att.WorldPosition = pos + Vector3.new(0, 2.5, 0)
+            att.WorldPosition = targetWorldPos
             att.Parent = terrain
 
             local newBB, lbl = createLabelBillboard("J4F_BerryESP", att, berryColor)
@@ -2858,18 +3018,23 @@ local function updateBerryESP()
             if lbl then
                 lbl.Size = UDim2.new(1, 0, 1, 0)
             end
-            entry = { att = att, bb = newBB, lbl = lbl }
+            entry = { att = att, bb = newBB, lbl = lbl, lastPos = targetWorldPos, lastColor = berryColor, lastText = nil }
             state.berryEspBillboards[bush] = entry
-        else
-            entry.att.WorldPosition = pos + Vector3.new(0, 2.5, 0)
+        elseif not entry.lastPos or (entry.lastPos - targetWorldPos).Magnitude > 0.1 then
+            entry.lastPos = targetWorldPos
+            entry.att.WorldPosition = targetWorldPos
         end
 
-        local lbl = entry.lbl or (entry.bb and entry.bb:FindFirstChild("InfoLabel"))
+        local lbl = entry.lbl
         if lbl then
-            lbl.TextColor3 = berryColor
+            if entry.lastColor ~= berryColor then
+                entry.lastColor = berryColor
+                lbl.TextColor3 = berryColor
+            end
             local dist = hrp and math.floor((hrp.Position - pos).Magnitude) or 0
             local text = string.format("%s [%dm]", displayName, dist)
-            if lbl.Text ~= text then
+            if entry.lastText ~= text then
+                entry.lastText = text
                 lbl.Text = text
             end
         end
@@ -2889,6 +3054,10 @@ local function updateBerryESP()
             state.berryEspBillboards[bush] = nil
         end
     end
+    table.clear(seenBushes)
+    table.clear(active)
+    table.clear(counts)
+    table.clear(parts)
 end
 
 --============================================================
@@ -3899,13 +4068,16 @@ end
 
 local function releaseAllBroughtMobs()
     runtime.bringAnchorPos = nil
-    local list = {}
+    runtime.lastBringScanAt = 0
+    local list = runtime.bringReleaseScratch
+    table.clear(list)
     for model in pairs(runtime.broughtMobs) do
         table.insert(list, model)
     end
     for _, model in ipairs(list) do
         releaseMob(model)
     end
+    table.clear(list)
 end
 
 local function bringNearbyMobs(targetPos)
@@ -3920,47 +4092,66 @@ local function bringNearbyMobs(targetPos)
 
     if not runtime.bringAnchorPos or (targetPos - runtime.bringAnchorPos).Magnitude > 40 then
         runtime.bringAnchorPos = targetPos
+        runtime.lastBringScanAt = 0
     end
     local anchorPos = runtime.bringAnchorPos
+    local radius = cfg.bringMobRadius or 400
 
     refreshSimRadius()
 
-    local activeSet = {}
-    for _, e in ipairs(enemies:GetChildren()) do
-        if e:IsA("Model") and not e.Name:find("%[Boss%]") and e.Name ~= "PropHitboxPlaceholder" then
-            local eHRP = e:FindFirstChild("HumanoidRootPart")
-            local eHum = e:FindFirstChildOfClass("Humanoid")
-            if eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
-                local distToAnchor = (eHRP.Position - anchorPos).Magnitude
-                if distToAnchor <= cfg.bringMobRadius then
-                    activeSet[e] = true
-                    if not runtime.broughtMobs[e] then
-                        runtime.broughtMobs[e] = {
-                            walkSpeed = eHum.WalkSpeed,
-                            jumpPower = eHum.JumpPower,
-                        }
+    -- Quet tim quai moi moi 0.15s (hoac tuc thi khi doi bai), cache san hum & hrp
+    local now = os.clock()
+    if now - (runtime.lastBringScanAt or 0) >= 0.15 then
+        runtime.lastBringScanAt = now
+        for _, e in ipairs(enemies:GetChildren()) do
+            if e:IsA("Model") and not e.Name:find("%[Boss%]") and e.Name ~= "PropHitboxPlaceholder" then
+                local existing = runtime.broughtMobs[e]
+                local eHRP = (existing and existing.hrp and existing.hrp.Parent == e) and existing.hrp or e:FindFirstChild("HumanoidRootPart")
+                local eHum = (existing and existing.hum and existing.hum.Parent == e) and existing.hum or e:FindFirstChildOfClass("Humanoid")
+                if eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
+                    if (eHRP.Position - anchorPos).Magnitude <= radius then
+                        if not existing then
+                            runtime.broughtMobs[e] = {
+                                walkSpeed = eHum.WalkSpeed,
+                                jumpPower = eHum.JumpPower,
+                                hum = eHum,
+                                hrp = eHRP,
+                            }
+                        else
+                            existing.hum = eHum
+                            existing.hrp = eHRP
+                        end
                     end
-                    eHum.WalkSpeed = 0
-                    eHum.JumpPower = 0
-                    eHRP.CanCollide = false
-                    eHRP.AssemblyLinearVelocity = Vector3.zero
-                    eHRP.AssemblyAngularVelocity = Vector3.zero
-                    eHRP.CFrame = CFrame.new(anchorPos)
                 end
             end
         end
     end
 
-    -- Auto-release any previously brought mob that died or left bringMobRadius
-    local toRelease = {}
-    for model in pairs(runtime.broughtMobs) do
-        if not activeSet[model] then
+    -- Giu khoa cung CFrame/Velocity o du 60fps & nha tuc thi trong cung frame neu quai chet/ra xa (0 cap phat bang)
+    local toRelease = runtime.bringReleaseScratch
+    table.clear(toRelease)
+    local holdCF = CFrame.new(anchorPos)
+    local maxHoldDist = radius + 35
+    for model, saved in pairs(runtime.broughtMobs) do
+        local eHRP = saved.hrp
+        local eHum = saved.hum
+        if model and model.Parent and eHRP and eHRP.Parent and eHum and eHum.Parent
+            and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead
+            and (eHRP.Position - anchorPos).Magnitude <= maxHoldDist then
+            if eHum.WalkSpeed ~= 0 then eHum.WalkSpeed = 0 end
+            if eHum.JumpPower ~= 0 then eHum.JumpPower = 0 end
+            if eHRP.CanCollide then eHRP.CanCollide = false end
+            eHRP.AssemblyLinearVelocity = Vector3.zero
+            eHRP.AssemblyAngularVelocity = Vector3.zero
+            eHRP.CFrame = holdCF
+        else
             table.insert(toRelease, model)
         end
     end
     for _, model in ipairs(toRelease) do
         releaseMob(model)
     end
+    table.clear(toRelease)
 end
 
 local function pressKeyHold(keyEnum, holdSec)
@@ -4290,6 +4481,7 @@ end
 local features = {}
 
 features.MATERIAL_LIST = {
+    "Ectoplasm (Haunted Ship)",
     "Dragon Scale",
     "Conjured Cocoa",
     "Scrap Metal",
@@ -4367,6 +4559,137 @@ function features.hasInventoryItem(itemName)
     return false, nil
 end
 
+-- Unified Spawn Cache (EnemySpawns + FortBuilderReplicatedSpawnPositionsFolder, TTL 3s) & Cluster Patrol
+function features.refreshSpawnCache(force)
+    local now = os.clock()
+    if not force and (now - (runtime.lastSpawnCacheAt or 0)) < 3.0 and #runtime.cachedSpawnEntries > 0 then
+        return runtime.cachedSpawnEntries
+    end
+    runtime.lastSpawnCacheAt = now
+    local entries = runtime.cachedSpawnEntries
+    table.clear(entries)
+
+    local function ingestFolder(folder)
+        if not folder then return end
+        for _, s in ipairs(folder:GetChildren()) do
+            if s:IsA("BasePart") then
+                local n = s.Name
+                if n ~= "Part" and n ~= "HumanoidRootPart" then
+                    if n:find("%[Boss%]") and not runtime.seenBossSpawnNames[n] then
+                        runtime.seenBossSpawnNames[n] = true
+                        local clean = n:gsub("%[.-%]", ""):match("^%s*(.-)%s*$")
+                        if clean and clean ~= "" then
+                            runtime.masterBossList[clean] = n
+                        end
+                    end
+                    local pos = s.Position
+                    local dup = false
+                    for i = 1, #entries do
+                        local ex = entries[i]
+                        if (ex.pos - pos).Magnitude < 8 then
+                            dup = true
+                            break
+                        end
+                    end
+                    if not dup then
+                        table.insert(entries, { name = n, pos = pos, part = s })
+                    end
+                end
+            end
+        end
+    end
+
+    local wo = workspace:FindFirstChild("_WorldOrigin")
+    ingestFolder(wo and wo:FindFirstChild("EnemySpawns"))
+    ingestFolder(ReplicatedStorage:FindFirstChild("FortBuilderReplicatedSpawnPositionsFolder"))
+    return entries
+end
+
+function features.resetPatrol(patrolKey)
+    local st = runtime.patrolState[patrolKey]
+    if st then
+        st.arrivedAt = 0
+        st.locked = false
+    end
+end
+
+function features.pickPatrolSpawnPos(myHRP, nameList, patrolKey, fallbackPoints)
+    local entries = features.refreshSpawnCache(false)
+    local clusters = {}
+    for i = 1, #entries do
+        local entry = entries[i]
+        local matched = false
+        for _, pat in ipairs(nameList) do
+            if entry.name:find(pat, 1, true) then
+                matched = true
+                break
+            end
+        end
+        if matched then
+            local grouped = false
+            for j = 1, #clusters do
+                if (clusters[j] - entry.pos).Magnitude < 95 then
+                    grouped = true
+                    break
+                end
+            end
+            if not grouped then
+                table.insert(clusters, entry.pos)
+            end
+        end
+    end
+
+    if #clusters == 0 and type(fallbackPoints) == "table" then
+        for _, pt in ipairs(fallbackPoints) do
+            table.insert(clusters, pt)
+        end
+    end
+    if #clusters == 0 then return nil, 0, 0 end
+
+    local st = runtime.patrolState[patrolKey]
+    if not st then
+        st = { idx = 1, arrivedAt = 0, locked = false }
+        runtime.patrolState[patrolKey] = st
+    end
+    if st.idx < 1 or st.idx > #clusters then
+        st.idx = 1
+        st.arrivedAt = 0
+    end
+
+    -- Khi bay tu xa toi lan dau -> chon cum gan nhat truoc roi khoa vong tuan tra de quet sach cac phong/bai
+    if not st.locked then
+        local bestIdx, bestDist = 1, math.huge
+        for j = 1, #clusters do
+            local d = (myHRP.Position - clusters[j]).Magnitude
+            if d < bestDist then
+                bestDist = d
+                bestIdx = j
+            end
+        end
+        st.idx = bestIdx
+        st.arrivedAt = 0
+        st.locked = true
+    end
+
+    local targetBase = clusters[st.idx]
+    local hoverPos = targetBase + Vector3.new(0, 18, 0)
+    local dist = (myHRP.Position - hoverPos).Magnitude
+    local now = os.clock()
+    if dist <= 26 then
+        if st.arrivedAt == 0 then
+            st.arrivedAt = now
+        elseif #clusters > 1 and (now - st.arrivedAt) >= 1.8 then
+            st.idx = (st.idx % #clusters) + 1
+            st.arrivedAt = 0
+            targetBase = clusters[st.idx]
+            hoverPos = targetBase + Vector3.new(0, 18, 0)
+        end
+    elseif dist > 90 then
+        st.arrivedAt = 0
+    end
+    return hoverPos, st.idx, #clusters
+end
+
 function features.findMobFromList(myHRP, nameList, allowSpawns)
     local enemies = workspace:FindFirstChild("Enemies")
     local bestMob, minDist = nil, math.huge
@@ -4388,20 +4711,15 @@ function features.findMobFromList(myHRP, nameList, allowSpawns)
             end
         end
     end
-    if bestMob then return bestMob, nil end
+    local patrolKey = "list:" .. tostring(nameList[1] or "mob")
+    if bestMob then
+        features.resetPatrol(patrolKey)
+        return bestMob, nil
+    end
     if allowSpawns ~= false then
-        local spawns = workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("EnemySpawns")
-        local bestSp, minSDist = nil, math.huge
-        if spawns then
-            for _, s in ipairs(spawns:GetChildren()) do
-                if matches(s.Name) then
-                    local d = (myHRP.Position - s.Position).Magnitude
-                    if d < minSDist then minSDist = d; bestSp = s end
-                end
-            end
-        end
-        if bestSp and minSDist > 260 then
-            return nil, bestSp.Position + Vector3.new(0, 45, 0)
+        local pPos = features.pickPatrolSpawnPos(myHRP, nameList, patrolKey)
+        if pPos then
+            return nil, pPos
         end
     end
     return nil, nil
@@ -4436,9 +4754,120 @@ function features.triggerPromptOn(inst)
     end
 end
 
+-- [ECTOPLASM] Auto Farm Ectoplasm (Haunted Ship - Sea 2: quet diet toan bo quai tren thuyen ma)
+features.ECTOPLASM_MOBS = { "Cursed Captain", "Ship Deckhand", "Ship Engineer", "Ship Steward", "Ship Officer" }
+features.HAUNTED_SHIP_PORTAL = Vector3.new(923.21252441406, 126.9760055542, 32852.83203125)
+features.HAUNTED_SHIP_ROOMS = {
+    Vector3.new(923, 126, 32853),
+    Vector3.new(1195, 126, 32980),
+    Vector3.new(915, 45, 32950),
+    Vector3.new(720, 126, 33080),
+}
+
+function features.scanEctoplasm(myHRP)
+    local map = workspace:FindFirstChild("Map")
+    local shipInt = map and map:FindFirstChild("GhostShipInterior")
+    local shipExt = map and map:FindFirstChild("GhostShip")
+
+    local hasShipData = (shipInt ~= nil) or (shipExt ~= nil) or (game.PlaceId == 4442272183)
+    if not hasShipData then
+        local entries = features.refreshSpawnCache(false)
+        for i = 1, #entries do
+            local n = entries[i].name
+            if n:find("Ship Deckhand", 1, true) or n:find("Ship Steward", 1, true) or n:find("Ship Engineer", 1, true) then
+                hasShipData = true
+                break
+            end
+        end
+    end
+    if not hasShipData then
+        return nil, nil, "Auto Ectoplasm | Hay qua Sea 2 (Haunted Ship)!"
+    end
+
+    local tpInt = shipInt and shipInt:FindFirstChild("TeleportSpawn")
+    local portalPos = (tpInt and getInstancePos(tpInt)) or features.HAUNTED_SHIP_PORTAL
+
+    -- Neu dang o ngoai Haunted Ship -> dich chuyen nhanh vao ben trong qua requestEntrance (khop TeleportQuests)
+    if (myHRP.Position - portalPos).Magnitude > 2500 then
+        local now = os.clock()
+        if now - (runtime.lastHauntedShipPortalTry or 0) >= 1.5 then
+            runtime.lastHauntedShipPortalTry = now
+            local dest = portalPos
+            task.spawn(function()
+                local commF = getCommF()
+                if commF then
+                    pcall(function() commF:InvokeServer("requestEntrance", dest) end)
+                end
+            end)
+        end
+        local tpExt = shipExt and shipExt:FindFirstChild("TeleportSpawn")
+        local extPos = tpExt and getInstancePos(tpExt)
+        if extPos then
+            return nil, extPos + Vector3.new(0, 3, 0), "Auto Ectoplasm | Dang vao cong Haunted Ship..."
+        end
+        return nil, nil, "Auto Ectoplasm | Dang dich chuyen vao Haunted Ship..."
+    end
+
+    -- Ben trong Haunted Ship: uu tien Cursed Captain, sau do diet toan bo quai gan nhat tren thuyen ma
+    local bestMob, bestPrio, minDist = nil, 99, math.huge
+    local function considerShipMob(e)
+        if not e:IsA("Model") then return end
+        local matched, prio = false, 2
+        if e.Name:find("Cursed Captain", 1, true) then
+            matched, prio = true, 1
+        else
+            for _, pat in ipairs(features.ECTOPLASM_MOBS) do
+                if e.Name:find(pat, 1, true) then
+                    matched = true
+                    break
+                end
+            end
+        end
+        if not matched then return end
+        local eHRP = e:FindFirstChild("HumanoidRootPart") or e.PrimaryPart
+        local eHum = e:FindFirstChildOfClass("Humanoid")
+        if not eHRP or (eHum and (eHum.Health <= 0 or eHum:GetState() == Enum.HumanoidStateType.Dead)) then return end
+        if (eHRP.Position - portalPos).Magnitude > 2500 then return end
+        local d = (myHRP.Position - eHRP.Position).Magnitude
+        if prio < bestPrio or (prio == bestPrio and d < minDist) then
+            bestPrio = prio
+            minDist = d
+            bestMob = e
+        end
+    end
+
+    local enemies = workspace:FindFirstChild("Enemies")
+    if enemies then
+        for _, e in ipairs(enemies:GetChildren()) do
+            considerShipMob(e)
+        end
+    end
+    if not bestMob then
+        for _, e in ipairs(ReplicatedStorage:GetChildren()) do
+            if e:IsA("Model") and e.Name:find("Cursed Captain", 1, true) then
+                considerShipMob(e)
+            end
+        end
+    end
+
+    if bestMob then
+        features.resetPatrol("ectoplasm")
+        return bestMob, nil, "Auto Ectoplasm | Diet " .. bestMob.Name
+    end
+
+    local pPos, idx, tot = features.pickPatrolSpawnPos(myHRP, features.ECTOPLASM_MOBS, "ectoplasm", features.HAUNTED_SHIP_ROOMS)
+    if pPos then
+        return nil, pPos, string.format("Auto Ectoplasm | Quet phong Haunted Ship (%d/%d)...", idx, tot)
+    end
+    return nil, portalPos + Vector3.new(0, 18, 0), "Auto Ectoplasm | Cho quai Haunted Ship spawn..."
+end
+
 -- [A3] Auto Farm Materials
 function features.scanMaterial(myHRP)
     local mat = cfg.selectedMaterial or "Dragon Scale"
+    if mat == "Ectoplasm (Haunted Ship)" then
+        return features.scanEctoplasm(myHRP)
+    end
     local mobList = features.MATERIAL_MOBS[mat]
     if not mobList then return nil, nil, nil end
     local mob, spawnPos = features.findMobFromList(myHRP, mobList, true)
@@ -4532,14 +4961,35 @@ function features.scanAllMapChest(myHRP)
     return nil, nil, "Auto Chest All | Dang quet ruong..."
 end
 
--- [B5] Auto Kitsune Shrine & Azure Ember
+-- [B5] Auto Kitsune Shrine & Azure Ember (cache kit:GetDescendants 2.0s)
 function features.scanKitsuneShrine(myHRP)
     local kit = runtime.kitsune or findIsland("Kitsune Island")
     if not kit then
+        runtime.cachedKitsuneIsland = nil
+        runtime.cachedKitsuneShrine = nil
+        table.clear(runtime.cachedKitsuneEmbers)
         return nil, nil, "Kitsune Shrine | Dang cho Kitsune Island..."
     end
 
-    -- 1. Thu gom Azure Ember dang roi
+    local now = os.clock()
+    if runtime.cachedKitsuneIsland ~= kit or (now - (runtime.lastKitsuneScanAt or 0)) >= 2.0 then
+        runtime.cachedKitsuneIsland = kit
+        runtime.lastKitsuneScanAt = now
+        table.clear(runtime.cachedKitsuneEmbers)
+        runtime.cachedKitsuneShrine = nil
+        for _, ch in ipairs(kit:GetDescendants()) do
+            if ch:IsA("BasePart") or ch:IsA("Model") then
+                local n = ch.Name:lower()
+                if n:find("azureember") or n:find("embertemplate") or n:find("blueember") then
+                    table.insert(runtime.cachedKitsuneEmbers, ch)
+                elseif not runtime.cachedKitsuneShrine and (ch.Name == "ShrineActive" or ch.Name == "KitsuneStatue") then
+                    runtime.cachedKitsuneShrine = ch
+                end
+            end
+        end
+    end
+
+    -- 1. Thu gom Azure Ember dang roi (workspace:GetChildren moi 0.4s + cache kit)
     local bestEmber, bestPos, bestDist = nil, nil, math.huge
     local function checkEmber(obj)
         if not obj or not obj.Parent then return end
@@ -4553,8 +5003,13 @@ function features.scanKitsuneShrine(myHRP)
         end
     end
     for _, ch in ipairs(workspace:GetChildren()) do checkEmber(ch) end
-    for _, ch in ipairs(kit:GetDescendants()) do
-        if ch:IsA("BasePart") or ch:IsA("Model") then checkEmber(ch) end
+    for i = #runtime.cachedKitsuneEmbers, 1, -1 do
+        local ch = runtime.cachedKitsuneEmbers[i]
+        if ch and ch.Parent then
+            checkEmber(ch)
+        else
+            table.remove(runtime.cachedKitsuneEmbers, i)
+        end
     end
 
     if bestEmber and bestPos then
@@ -4576,7 +5031,7 @@ function features.scanKitsuneShrine(myHRP)
             if tool then emberCount = cfg.kitsuneTradeMin end
         end
         if emberCount >= (cfg.kitsuneTradeMin or 15) then
-            local shrine = kit:FindFirstChild("ShrineActive", true) or kit:FindFirstChild("KitsuneStatue", true) or kit
+            local shrine = (runtime.cachedKitsuneShrine and runtime.cachedKitsuneShrine.Parent and runtime.cachedKitsuneShrine) or kit
             local sPos = getInstancePos(shrine)
             if sPos then
                 if (myHRP.Position - sPos).Magnitude <= 25 and os.clock() - (runtime.lastKitsunePrayTry or 0) >= 3 then
@@ -4600,18 +5055,43 @@ function features.scanKitsuneShrine(myHRP)
     return nil, nil, "Kitsune | Cho Azure Ember spawn..."
 end
 
--- [B6] Auto Prehistoric Island & Volcano Event
+-- [B6] Auto Prehistoric Island & Volcano Event (gom 2 vong GetDescendants thanh 1 lan quet moi 1.5s)
 function features.scanPrehistoric(myHRP)
     local pre = runtime.prehistoric or findIsland("Prehistoric Island")
     if not pre then
+        runtime.cachedPrehistoricIsland = nil
+        table.clear(runtime.cachedPrehistoricEggs)
+        table.clear(runtime.cachedPrehistoricPrompts)
         return nil, nil, "Prehistoric | Dang cho Prehistoric Island..."
     end
 
-    -- 1. Nhat Dragon Egg / Dinosaur Bones
-    if cfg.autoCollectDragonEgg then
+    local now = os.clock()
+    if runtime.cachedPrehistoricIsland ~= pre or (now - (runtime.lastPrehistoricScanAt or 0)) >= 1.5 then
+        runtime.cachedPrehistoricIsland = pre
+        runtime.lastPrehistoricScanAt = now
+        table.clear(runtime.cachedPrehistoricEggs)
+        table.clear(runtime.cachedPrehistoricPrompts)
         for _, d in ipairs(pre:GetDescendants()) do
-            local n = d.Name:lower()
-            if (d:IsA("Model") or d:IsA("BasePart")) and (n:find("dragonegg") or n:find("dinosaurbone")) then
+            if d:IsA("ProximityPrompt") then
+                local p = d.Parent
+                local pn = p and p.Name:lower() or ""
+                if pn:find("lava") or pn:find("crack") or pn:find("hole") or pn:find("volcano") or pn:find("pressure") or pn:find("skull") or pn:find("relic") then
+                    table.insert(runtime.cachedPrehistoricPrompts, d)
+                end
+            elseif d:IsA("Model") or d:IsA("BasePart") then
+                local n = d.Name:lower()
+                if n:find("dragonegg") or n:find("dinosaurbone") then
+                    table.insert(runtime.cachedPrehistoricEggs, d)
+                end
+            end
+        end
+    end
+
+    -- 1. Nhat Dragon Egg / Dinosaur Bones (O(1) tren danh sach da cache)
+    if cfg.autoCollectDragonEgg then
+        for i = #runtime.cachedPrehistoricEggs, 1, -1 do
+            local d = runtime.cachedPrehistoricEggs[i]
+            if d and d.Parent then
                 local pos = getInstancePos(d)
                 if pos then
                     if (myHRP.Position - pos).Magnitude <= 18 then
@@ -4621,24 +5101,26 @@ function features.scanPrehistoric(myHRP)
                     end
                     return nil, pos + Vector3.new(0, 4, 0), "Prehistoric | Nhat " .. d.Name
                 end
+            else
+                table.remove(runtime.cachedPrehistoricEggs, i)
             end
         end
     end
 
-    -- 2. Va vet nut nui lua (Volcano Pressure / Lava Cracks)
-    local core = pre:FindFirstChild("Core") or pre
+    -- 2. Va vet nut nui lua (Volcano Pressure / Lava Cracks - O(1) kiem tra Enabled)
     local bestCrack, crackPos, crackDist = nil, nil, math.huge
-    for _, d in ipairs(core:GetDescendants()) do
-        if d:IsA("ProximityPrompt") and d.Enabled then
-            local p = d.Parent
-            local pn = p and p.Name:lower() or ""
-            if pn:find("lava") or pn:find("crack") or pn:find("hole") or pn:find("volcano") or pn:find("pressure") or pn:find("skull") or pn:find("relic") then
-                local pos = getInstancePos(p)
+    for i = #runtime.cachedPrehistoricPrompts, 1, -1 do
+        local d = runtime.cachedPrehistoricPrompts[i]
+        if d and d.Parent then
+            if d.Enabled then
+                local pos = getInstancePos(d.Parent)
                 if pos then
                     local dist = (myHRP.Position - pos).Magnitude
                     if dist < crackDist then crackDist = dist; bestCrack = d; crackPos = pos end
                 end
             end
+        else
+            table.remove(runtime.cachedPrehistoricPrompts, i)
         end
     end
     if bestCrack and crackPos then
@@ -4918,9 +5400,14 @@ function features.updateFlowerESP()
                     state.flowerEspBillboards[obj] = newBB
                     bb = newBB
                 end
-                local lbl = bb:FindFirstChild("InfoLabel")
+                local bbMeta = espMetaByBB[bb]
+                local lbl = (bbMeta and bbMeta.lbl) or bb:FindFirstChild("InfoLabel")
                 if lbl and hrp then
-                    lbl.Text = string.format("%s [%dm]", meta.label, math.floor((hrp.Position - part.Position).Magnitude))
+                    local nextText = string.format("%s [%dm]", meta.label, math.floor((hrp.Position - part.Position).Magnitude))
+                    if not bbMeta or bbMeta.lastText ~= nextText then
+                        if bbMeta then bbMeta.lastText = nextText end
+                        lbl.Text = nextText
+                    end
                 end
             end
         end
@@ -4935,13 +5422,41 @@ end
 
 function features.findMirageBlueGear()
     local mir = runtime.mirage or findIsland("Mirage Island")
-    if not mir then return nil end
+    if not mir then
+        runtime.cachedBlueGearIsland = nil
+        runtime.cachedBlueGearPart = nil
+        runtime.cachedMirageHighPart = nil
+        return nil
+    end
+    if runtime.cachedBlueGearIsland ~= mir then
+        runtime.cachedBlueGearIsland = mir
+        runtime.cachedBlueGearPart = nil
+        runtime.cachedMirageHighPart = nil
+        runtime.lastBlueGearScanAt = 0
+    end
+    local cached = runtime.cachedBlueGearPart
+    if cached and cached.Parent and cached:IsDescendantOf(mir) and cached.Transparency < 0.99 then
+        return cached
+    end
+    local now = os.clock()
+    if (now - (runtime.lastBlueGearScanAt or 0)) < 2.5 then
+        return nil
+    end
+    runtime.lastBlueGearScanAt = now
+    local foundGear = nil
     for _, d in ipairs(mir:GetDescendants()) do
-        if d:IsA("BasePart") and (d.Name == "Gear" or d.Name:lower():find("bluegear")) and d.Transparency < 0.99 then
-            return d
+        if d:IsA("BasePart") then
+            if not foundGear and (d.Name == "Gear" or d.Name:lower():find("bluegear")) and d.Transparency < 0.99 then
+                foundGear = d
+            elseif not runtime.cachedMirageHighPart and d.Name == "HighestPoint" then
+                runtime.cachedMirageHighPart = d
+            end
+        elseif not runtime.cachedMirageHighPart and d.Name == "HighestPoint" then
+            runtime.cachedMirageHighPart = d
         end
     end
-    return nil
+    runtime.cachedBlueGearPart = foundGear
+    return foundGear
 end
 
 function features.updateMirageGearESP()
@@ -4961,9 +5476,14 @@ function features.updateMirageGearESP()
             state.gearEspBillboards[gear] = newBB
             bb = newBB
         end
-        local lbl = bb:FindFirstChild("InfoLabel")
+        local meta = espMetaByBB[bb]
+        local lbl = (meta and meta.lbl) or bb:FindFirstChild("InfoLabel")
         if lbl and hrp then
-            lbl.Text = string.format("BLUE GEAR [%dm]", math.floor((hrp.Position - gear.Position).Magnitude))
+            local nextText = string.format("BLUE GEAR [%dm]", math.floor((hrp.Position - gear.Position).Magnitude))
+            if not meta or meta.lastText ~= nextText then
+                if meta then meta.lastText = nextText end
+                lbl.Text = nextText
+            end
         end
     else
         clearBillboardMap(state.gearEspBillboards)
@@ -5035,7 +5555,8 @@ function features.scanMirageGear(myHRP)
     if gear then
         return nil, gear.Position + Vector3.new(0, 2.5, 0), "Mirage Gear | Dang bay nhat BLUE GEAR!"
     end
-    local highPart = mir:FindFirstChild("HighestPoint", true)
+    local highPart = (runtime.cachedMirageHighPart and runtime.cachedMirageHighPart.Parent and runtime.cachedMirageHighPart) or mir:FindFirstChild("HighestPoint", true)
+    if highPart then runtime.cachedMirageHighPart = highPart end
     local destPos = highPart and getInstancePos(highPart) or (getInstancePos(mir) and (getInstancePos(mir) + Vector3.new(0, 145, 0)))
     if destPos then
         if (myHRP.Position - destPos).Magnitude <= 25 then
@@ -5062,9 +5583,1475 @@ function features.scanMirageGear(myHRP)
     return nil, nil, "Mirage Gear | Dang quet Mirage..."
 end
 
--- Unified Extended Farm Dispatcher (uu tien Boss hiem -> Su kien dao -> Quest/Materials/Chest)
+--============================================================
+-- [13C] MODULAR FEATURE ENGINES (S1/S3, F2/F3, R1/R3, W2-W6, U1/U3/U4)
+--============================================================
+
+-- Helper: dung Net:RemoteFunction / RemoteEvent truc tiep cua Blox Fruits (ho tro ca Virtual Remote)
+function features.getNetWrapper(kind, name)
+    local ok, rem = pcall(function()
+        local netMod = require(ReplicatedStorage.Modules.Net)
+        if kind == "RF" then
+            return netMod:RemoteFunction(name)
+        else
+            return netMod:RemoteEvent(name, true)
+        end
+    end)
+    if ok and rem then return rem end
+    return features.getNetRemote((kind == "RF" and "RF/" or "RE/") .. name)
+end
+
+-- Helper: cast skill + silent aim khi danh Sea Beast / Ghost Ship / Trial Shark
+function features.castRangedSkillsOn(tPart)
+    if not tPart or not tPart.Parent then return end
+    local now = os.clock()
+    if now - (runtime.lastSeaSkillCast or 0) < math.max(cfg.autoSkillDelay or 0.4, 0.25) then return end
+    runtime.lastSeaSkillCast = now
+    if uiRefs and uiRefs.ensureSilentAimHook then
+        uiRefs.ensureSilentAimHook()
+    end
+    local vel = tPart.AssemblyLinearVelocity
+    _G.J4F_SKILL_FARM_SILENT.active = true
+    _G.J4F_SKILL_FARM_SILENT.pos = tPart.Position + Vector3.new(vel.X, math.clamp(vel.Y, -40, 40), vel.Z) * 0.08
+    _G.J4F_SKILL_FARM_SILENT.part = tPart
+    runtime.skillSilentToken = (runtime.skillSilentToken or 0) + 1
+    local myTok = runtime.skillSilentToken
+    task.delay(0.3, function()
+        if runtime.skillSilentToken == myTok and _G.J4F_SKILL_FARM_SILENT then
+            _G.J4F_SKILL_FARM_SILENT.active = false
+            _G.J4F_SKILL_FARM_SILENT.pos = nil
+            _G.J4F_SKILL_FARM_SILENT.part = nil
+        end
+    end)
+    local keyMap = {
+        Z = Enum.KeyCode.Z, X = Enum.KeyCode.X, C = Enum.KeyCode.C, V = Enum.KeyCode.V, F = Enum.KeyCode.F,
+    }
+    local anyKey = false
+    for kName, kEnum in pairs(keyMap) do
+        if cfg.autoSkillKeys[kName] then
+            anyKey = true
+            castSkillNative(kEnum, 0.06)
+        end
+    end
+    if not anyKey then
+        castSkillNative(Enum.KeyCode.Z, 0.06)
+        castSkillNative(Enum.KeyCode.X, 0.06)
+        castSkillNative(Enum.KeyCode.C, 0.06)
+    end
+end
+
+-- [U4] Discord Webhook Notifier (async, non-blocking, dedup TTL)
+function features.sendWebhook(title, desc, colorDec, dedupKey, ttlSec)
+    if not cfg.webhookEnabled and dedupKey ~= "test" then return false, "Webhook dang tat" end
+    local url = tostring(cfg.webhookUrl or ""):match("^%s*(.-)%s*$")
+    if url == "" or not url:find("^https?://") then
+        return false, "URL Webhook khong hop le"
+    end
+    local now = os.clock()
+    if dedupKey and dedupKey ~= "test" then
+        local lastAt = runtime.webhookSentCache[dedupKey]
+        if lastAt and (now - lastAt) < (ttlSec or 180) then
+            return false, "Cooldown"
+        end
+        runtime.webhookSentCache[dedupKey] = now
+    end
+    local reqFn = request or http_request or (syn and syn.request) or (http and http.request)
+    if type(reqFn) ~= "function" then
+        return false, "Executor khong ho tro request HTTP"
+    end
+    local payload = {
+        username = "J4F Blox Fruits Notifier",
+        embeds = {
+            {
+                title = tostring(title or "J4F Alert"),
+                description = tostring(desc or ""),
+                color = tonumber(colorDec) or 3447003,
+                fields = {
+                    { name = "Player", value = player.Name, inline = true },
+                    { name = "PlaceId", value = tostring(game.PlaceId), inline = true },
+                    { name = "JobId", value = "```" .. tostring(game.JobId or "N/A") .. "```", inline = false },
+                },
+                footer = { text = "J4F Hub • " .. formatClockStamp() },
+            },
+        },
+    }
+    task.spawn(function()
+        pcall(function()
+            reqFn({
+                Url = url,
+                Method = "POST",
+                Headers = { ["Content-Type"] = "application/json" },
+                Body = HttpService:JSONEncode(payload),
+            })
+        end)
+    end)
+    return true, "Da gui"
+end
+
+function features.pollWebhookEvents()
+    if not cfg.webhookEnabled or tostring(cfg.webhookUrl or "") == "" then return end
+    local evs = cfg.webhookEvents
+    if type(evs) ~= "table" then return end
+
+    if evs["God's Chalice / Fist of Darkness"] then
+        if features.hasInventoryItem("God's Chalice") then
+            features.sendWebhook("Vat Pham Hiem: God's Chalice!", "Da phat hien **God's Chalice** trong balo!", 16766720, "item_chalice", 300)
+        end
+        if features.hasInventoryItem("Fist of Darkness") then
+            features.sendWebhook("Vat Pham Hiem: Fist of Darkness!", "Da phat hien **Fist of Darkness** trong balo!", 9109759, "item_fist", 300)
+        end
+    end
+
+    if evs["Trai Roi / Nhat Trai"] then
+        for _, obj in ipairs(workspace:GetChildren()) do
+            if (obj:IsA("Tool") or obj:IsA("Model")) and (obj.Name:find("Fruit") or obj:GetAttribute("OriginalName")) then
+                local fname = tostring(obj:GetAttribute("OriginalName") or obj.Name)
+                features.sendWebhook("Trai Ac Quy Roi Tren Map!", "Phat hien trai: **" .. fname .. "**", 16753920, "fruit_" .. fname, 180)
+                break
+            end
+        end
+    end
+
+    if evs["Mirage / Kitsune / Prehistoric"] then
+        local m = runtime.mirage or findIsland("Mirage Island")
+        if m then features.sendWebhook("Secret Island: Mirage Island!", "Mirage Island da xuat hien trong server!", 5299455, "isl_mirage", 600) end
+        local k = runtime.kitsune or findIsland("Kitsune Island")
+        if k then features.sendWebhook("Secret Island: Kitsune Island!", "Kitsune Island da xuat hien trong server!", 10846975, "isl_kitsune", 600) end
+        local p = runtime.prehistoric or findIsland("Prehistoric Island")
+        if p then features.sendWebhook("Secret Island: Prehistoric Island!", "Prehistoric Island da xuat hien trong server!", 16752715, "isl_prehistoric", 600) end
+    end
+
+    if evs["Blue Gear / Dragon Egg"] then
+        local gear = features.findMirageBlueGear()
+        if gear then
+            features.sendWebhook("Mirage Blue Gear!", "Blue Gear da spawn tren Mirage Island!", 3729663, "blue_gear", 600)
+        end
+        if features.hasInventoryItem("Dragon Egg") then
+            features.sendWebhook("Dragon Egg!", "Da nhat duoc **Dragon Egg**!", 16734208, "dragon_egg", 300)
+        end
+    end
+
+    if evs["Full Moon"] then
+        local isFull = features.getMoonInfo()
+        if isFull then
+            features.sendWebhook("FULL MOON (100%)!", "Server hien tai dang **Full Moon**!", 16772736, "full_moon", 900)
+        end
+    end
+end
+
+-- [STANDALONE] Auto Lum Cuc Lua (Blaze Ember) - Event-driven RE/DragonDojoEmber + Workspace scan
+function features.syncBlazeEmberConn()
+    local want = (cfg.autoBlazeEmberEnabled == true) or (cfg.autoDragonHunterEnabled == true)
+    if want and not runtime.blazeEmberConn then
+        local rem = features.getNetRemote("RE/DragonDojoEmber")
+        if rem and rem:IsA("RemoteEvent") then
+            runtime.blazeEmberConn = rem.OnClientEvent:Connect(function(payload)
+                if not state.alive then return end
+                if type(payload) == "table" and payload.Context == "SpawnEmber" and type(payload.Embers) == "table" then
+                    local exp = os.clock() + 35
+                    for _, cf in ipairs(payload.Embers) do
+                        if typeof(cf) == "CFrame" then
+                            table.insert(runtime.blazeEmberQueue, { pos = cf.Position, expires = exp })
+                        elseif typeof(cf) == "Vector3" then
+                            table.insert(runtime.blazeEmberQueue, { pos = cf, expires = exp })
+                        end
+                    end
+                end
+            end)
+        end
+    elseif not want and runtime.blazeEmberConn then
+        pcall(function() runtime.blazeEmberConn:Disconnect() end)
+        runtime.blazeEmberConn = nil
+        table.clear(runtime.blazeEmberQueue)
+    end
+end
+
+function features.scanBlazeEmber(myHRP)
+    features.syncBlazeEmberConn()
+    local now = os.clock()
+    local bestPos, bestDist, bestQIdx, bestObj = nil, math.huge, nil, nil
+
+    -- 1. Quet danh sach Blaze Ember nhan tu su kien RE/DragonDojoEmber.OnClientEvent
+    for i = #runtime.blazeEmberQueue, 1, -1 do
+        local entry = runtime.blazeEmberQueue[i]
+        if not entry or now > (entry.expires or 0) then
+            table.remove(runtime.blazeEmberQueue, i)
+        else
+            local d = (myHRP.Position - entry.pos).Magnitude
+            if d < bestDist then
+                bestDist = d
+                bestPos = entry.pos
+                bestQIdx = i
+                bestObj = nil
+            end
+        end
+    end
+
+    -- 2. Quet truc tiep children cua workspace & _WorldOrigin cho Ember da spawn san
+    for _, root in ipairs({ workspace, workspace:FindFirstChild("_WorldOrigin") }) do
+        if root then
+            for _, ch in ipairs(root:GetChildren()) do
+                if (ch:IsA("BasePart") or ch:IsA("Model")) then
+                    local low = ch.Name:lower()
+                    if low:find("ember", 1, true) and not low:find("azure", 1, true) and not low:find("blue", 1, true) then
+                        local pos = getInstancePos(ch)
+                        if pos then
+                            local d = (myHRP.Position - pos).Magnitude
+                            if d <= 2200 and d < bestDist then
+                                bestDist = d
+                                bestPos = pos
+                                bestQIdx = nil
+                                bestObj = ch
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if bestPos then
+        if cfg.blazeEmberStyle == "TP" and (now - (runtime.lastEmberTp or 0) >= 0.45) then
+            runtime.lastEmberTp = now
+            myHRP.CFrame = CFrame.new(bestPos + Vector3.new(0, 2, 0))
+            bestDist = 0
+        end
+        if bestDist <= 16 then
+            local rem = features.getNetWrapper("RE", "DragonDojoEmber")
+            if rem then pcall(function() rem:FireServer() end) end
+            if bestObj and type(firetouchinterest) == "function" then
+                local bp = resolvePart(bestObj)
+                if bp then
+                    pcall(function()
+                        firetouchinterest(myHRP, bp, 0)
+                        firetouchinterest(myHRP, bp, 1)
+                    end)
+                end
+            end
+            if bestQIdx then
+                table.remove(runtime.blazeEmberQueue, bestQIdx)
+            end
+        end
+        return nil, bestPos + Vector3.new(0, 2, 0), string.format("Blaze Ember | Lum cuc lua (%dm)", math.floor(bestDist))
+    end
+    return nil, nil, nil
+end
+
+-- [F3] Auto Pirate Raid (Castle Sea 3) & Auto Factory (Core Sea 2) - 2 chuc nang tach biet
+function features.scanPirateRaid(myHRP)
+    local castlePos = Vector3.new(-5543, 314, -2964)
+    local enemies = workspace:FindFirstChild("Enemies")
+    local bestMob, bestScore = nil, -1
+    if enemies then
+        for _, e in ipairs(enemies:GetChildren()) do
+            if e:IsA("Model") and not e.Name:find("%[Boss%]") then
+                local eHRP = e:FindFirstChild("HumanoidRootPart")
+                local eHum = e:FindFirstChildOfClass("Humanoid")
+                if eHRP and eHum and eHum.Health > 0 and (eHRP.Position - castlePos).Magnitude <= 850 then
+                    -- Uu tien con Tanky mau trau giu trai cuoi, sau do con gan nhat
+                    local dist = (myHRP.Position - eHRP.Position).Magnitude
+                    local score = (eHum.MaxHealth >= 60000 and 1e6 or 0) - dist
+                    if score > bestScore then
+                        bestScore = score
+                        bestMob = e
+                    end
+                end
+            end
+        end
+    end
+    local now = os.clock()
+    if bestMob then
+        runtime.pirateRaidLastSeen = now
+        return bestMob, nil, "Pirate Raid | Diet " .. bestMob.Name
+    end
+    if runtime.pirateRaidLastSeen > 0 and (now - runtime.pirateRaidLastSeen) <= 15 then
+        return nil, castlePos + Vector3.new(0, 35, 0), "Pirate Raid | Cho wave tiep theo tai Castle..."
+    end
+    return nil, nil, nil
+end
+
+function features.scanFactory(myHRP)
+    local enemies = workspace:FindFirstChild("Enemies")
+    local core = enemies and enemies:FindFirstChild("Core")
+    if core and core:IsA("Model") then
+        local cHum = core:FindFirstChildOfClass("Humanoid")
+        local cPart = resolvePart(core)
+        if cPart and (not cHum or cHum.Health > 0) then
+            return core, nil, "Auto Factory | Dang pha Core!"
+        end
+    end
+    return nil, nil, nil
+end
+
+-- [W2] Auto Grab Dropped Fruit
+function features.scanDroppedFruit(myHRP)
+    local bestObj, bestPart, bestDist = nil, nil, math.huge
+    for _, obj in ipairs(workspace:GetChildren()) do
+        if (obj:IsA("Tool") or obj:IsA("Model")) and (obj.Name:find("Fruit") or obj:GetAttribute("OriginalName")) then
+            local part = resolvePart(obj)
+            if part then
+                local d = (myHRP.Position - part.Position).Magnitude
+                if d < bestDist then
+                    bestDist = d
+                    bestObj = obj
+                    bestPart = part
+                end
+            end
+        end
+    end
+    if bestObj and bestPart then
+        runtime.fruitMissingSince = 0
+        local fname = tostring(bestObj:GetAttribute("OriginalName") or bestObj.Name)
+        if bestDist <= 18 then
+            local hum = getHum()
+            if bestObj:IsA("Tool") and hum then
+                pcall(function() hum:EquipTool(bestObj) end)
+            end
+            if type(firetouchinterest) == "function" then
+                pcall(function()
+                    firetouchinterest(myHRP, bestPart, 0)
+                    firetouchinterest(myHRP, bestPart, 1)
+                end)
+            end
+            if cfg.autoStoreGrabbedFruit then
+                task.delay(0.35, function()
+                    if state.alive then storeAllFruits(true) end
+                end)
+            end
+        end
+        return nil, bestPart.Position + Vector3.new(0, 2, 0), string.format("Auto Fruit | Nhat %s (%dm)", fname, math.floor(bestDist))
+    end
+    if cfg.autoHopFindFruit then
+        local now = os.clock()
+        if runtime.fruitMissingSince == 0 then
+            runtime.fruitMissingSince = now
+        elseif (now - runtime.fruitMissingSince) >= 8 then
+            runtime.fruitMissingSince = 0
+            executeHop()
+        end
+    else
+        runtime.fruitMissingSince = 0
+    end
+    return nil, nil, nil
+end
+
+-- [F2] Auto Collect Berry (RF/ClaimBerry + BerryBush tag - 100% khop BerryBushClient)
+features.BERRY_FILTER_VALUES = {
+    "Tat Ca (All)",
+    "White Cloud Berry",
+    "Pink Pig Berry",
+    "Blue Icicle Berry",
+    "Purple Jelly Berry",
+    "Red Cherry Berry",
+    "Green Toad Berry",
+    "Yellow Star Berry",
+    "Orange Berry",
+}
+
+function features.scanBerry(myHRP)
+    local filter = cfg.berryCollectFilter or {}
+    local acceptAll = (filter["Tat Ca (All)"] == true) or (next(filter) == nil)
+    local bestBush, bestParentName, bestAttrKey, bestBerryName, bestPos, bestDist = nil, nil, nil, nil, nil, math.huge
+
+    for _, bush in ipairs(CollectionService:GetTagged("BerryBush")) do
+        if bush and bush.Parent then
+            local parentModel = bush.Parent
+            local bushCF = parentModel:GetAttribute("CFrame")
+            for attrKey, attrVal in pairs(bush:GetAttributes()) do
+                if type(attrKey) == "string" and attrKey:sub(1, 12) == "_BerryCFrame"
+                    and type(attrVal) == "string" and attrVal:find("Berry", 1, true)
+                    and (acceptAll or filter[attrVal] == true) then
+                    local pos = nil
+                    if typeof(bushCF) == "CFrame" then
+                        local localOff = parentModel:GetAttribute(attrKey)
+                        if typeof(localOff) == "CFrame" then
+                            pos = bushCF:ToWorldSpace(localOff).Position
+                        else
+                            pos = bushCF.Position
+                        end
+                    end
+                    if not pos then pos = getInstancePos(parentModel) end
+                    if pos then
+                        local d = (myHRP.Position - pos).Magnitude
+                        if d < bestDist then
+                            bestDist = d
+                            bestBush = bush
+                            bestParentName = parentModel.Name
+                            bestAttrKey = attrKey
+                            bestBerryName = attrVal
+                            bestPos = pos
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local now = os.clock()
+    if bestBush and bestPos then
+        runtime.berryEmptySince = 0
+        if cfg.berryCollectStyle == "TP" and bestDist <= 380 and (now - (runtime.lastBerryClaim or 0) >= 0.85) then
+            myHRP.CFrame = CFrame.new(bestPos + Vector3.new(0, 2.5, 0))
+            bestDist = 0
+        end
+        if bestDist <= 14 and (now - (runtime.lastBerryClaim or 0) >= 0.38) then
+            runtime.lastBerryClaim = now
+            local pName, aKey, bInst = bestParentName, bestAttrKey, bestBush
+            task.spawn(function()
+                local claimRF = features.getNetWrapper("RF", "ClaimBerry")
+                if claimRF then
+                    pcall(function() claimRF:InvokeServer(pName, aKey) end)
+                end
+                features.triggerPromptOn(bInst)
+            end)
+        end
+        return nil, bestPos + Vector3.new(0, 2.5, 0), string.format("Auto Berry | %s (%dm)", tostring(bestBerryName), math.floor(bestDist))
+    end
+
+    if cfg.autoBerryHop then
+        if runtime.berryEmptySince == 0 then
+            runtime.berryEmptySince = now
+        elseif (now - runtime.berryEmptySince) >= 7 then
+            runtime.berryEmptySince = 0
+            executeHop()
+        end
+        return nil, nil, "Auto Berry | Het Berry -> Chuan bi Hop..."
+    end
+    runtime.berryEmptySince = 0
+    return nil, nil, "Auto Berry | Khong con Berry nao trong server"
+end
+
+-- [W3] Remote Craft Menu (RF/Craft + GetCraftPlayerData + CraftUtil:Check - 100% live verified)
+features.RECIPE_LIST = {
+    "Mythical Scroll",
+    "Legendary Scroll",
+    "Rare Scroll",
+    "Common Scroll",
+    "Monster Magnet (Shark Anchor)",
+    "Volcanic Magnet",
+    "Dragonheart",
+    "Dragonstorm",
+    "Leviathan Shield",
+    "Leviathan Crown",
+    "BeastHunter Boat",
+    "Dino Hood",
+    "Terror Jaw",
+    "Shark Tooth Necklace",
+    "T-Rex Skull",
+    "Loot Seeker",
+    "Fortune Elixir",
+    "Berserkers Elixir",
+    "Aggro Elixir",
+    "Lava Potion",
+    "Fish Kebab",
+}
+
+features.RECIPE_KEY_BY_LABEL = {
+    ["Mythical Scroll"] = "MythicalScroll",
+    ["Legendary Scroll"] = "LegendaryScroll",
+    ["Rare Scroll"] = "RareScroll",
+    ["Common Scroll"] = "CommonScroll",
+    ["Monster Magnet (Shark Anchor)"] = "SharkAnchor",
+    ["Volcanic Magnet"] = "Volcanic Magnet",
+    ["Dragonheart"] = "Dragonheart",
+    ["Dragonstorm"] = "Dragonstorm",
+    ["Leviathan Shield"] = "LeviathanShield",
+    ["Leviathan Crown"] = "LeviathanCrown",
+    ["BeastHunter Boat"] = "LeviathanBoat",
+    ["Dino Hood"] = "DinoHood",
+    ["Terror Jaw"] = "TerrorJaw",
+    ["Shark Tooth Necklace"] = "ToothNecklace",
+    ["T-Rex Skull"] = "TRexSkull",
+    ["Loot Seeker"] = "Loot Seeker",
+    ["Fortune Elixir"] = "Fortune Elixir",
+    ["Berserkers Elixir"] = "Berserkers Elixir",
+    ["Aggro Elixir"] = "Aggro Elixir",
+    ["Lava Potion"] = "Lava Potion",
+    ["Fish Kebab"] = "Fish Kebab",
+}
+
+function features.resolveRecipeKey(labelOrKey)
+    return features.RECIPE_KEY_BY_LABEL[labelOrKey] or tostring(labelOrKey or "MythicalScroll")
+end
+
+function features.checkCraftRecipe(labelOrKey)
+    local key = features.resolveRecipeKey(labelOrKey or cfg.selectedCraftRecipe)
+    local ok, could, summary = pcall(function()
+        local recipes = require(ReplicatedStorage.Modules.Data.CraftingRecipes)
+        local rec = recipes and recipes[key]
+        if not rec then return false, "Khong tim thay recipe: " .. tostring(key) end
+        local getDataRF = features.getNetWrapper("RF", "GetCraftPlayerData")
+        local pData = getDataRF and getDataRF:InvokeServer() or nil
+        local craftUtil = ReplicatedStorage.Modules:FindFirstChild("CraftUtil") and require(ReplicatedStorage.Modules.CraftUtil)
+        if pData and craftUtil and type(craftUtil.Check) == "function" then
+            local chk = craftUtil:Check(player, key, pData)
+            if type(chk) == "table" and type(chk.Required) == "table" then
+                local parts = {}
+                local qty = math.max(tonumber(cfg.craftQuantity) or 1, 1)
+                local allOk = (chk.Result and chk.Result.Could == true)
+                for _, req in ipairs(chk.Required) do
+                    local need = (req.Required or 1) * qty
+                    local have = req.Count or 0
+                    if have < need then allOk = false end
+                    table.insert(parts, string.format("%s: %d/%d", tostring(req.Name), have, need))
+                end
+                local tail = allOk and " -> SAN SANG CRAFT!" or (" -> " .. tostring((chk.Result and chk.Result.ErrorMessage) or "Thieu nguyen lieu"))
+                return allOk, table.concat(parts, " | ") .. tail
+            end
+        end
+        local parts = {}
+        if type(rec.Ingredients) == "table" then
+            for mat, amt in pairs(rec.Ingredients) do
+                table.insert(parts, tostring(mat) .. " x" .. tostring(amt))
+            end
+        end
+        return false, "Can: " .. table.concat(parts, ", ")
+    end)
+    if not ok then
+        return false, "Loi kiem tra recipe"
+    end
+    if uiRefs and uiRefs.craftStatusPara and not (Window and Window.Minimized) then
+        if summary ~= runtime.lastCraftStatusText then
+            runtime.lastCraftStatusText = summary
+            pcall(function() uiRefs.craftStatusPara:SetDesc(summary) end)
+        end
+    end
+    return could == true, summary
+end
+
+function features.craftRecipeKey(labelOrKey, qty, silent)
+    local key = features.resolveRecipeKey(labelOrKey or cfg.selectedCraftRecipe)
+    local amount = math.clamp(math.floor(tonumber(qty) or tonumber(cfg.craftQuantity) or 1), 1, 10)
+    local craftRF = features.getNetWrapper("RF", "Craft")
+    if not craftRF then
+        if not silent then notify("Remote Craft", "Khong tim thay RF/Craft!", nil, 3) end
+        return false
+    end
+    local ok, res = pcall(function()
+        return craftRF:InvokeServer("Craft", key, amount, {})
+    end)
+    if ok and res then
+        if not silent then
+            notify("Remote Craft", "Da craft thanh cong: " .. tostring(labelOrKey or key) .. " x" .. tostring(amount), nil, 3.5)
+        end
+        task.defer(features.checkCraftRecipe, labelOrKey or key)
+        return true
+    end
+    if not silent then
+        notify("Remote Craft", "Chua craft duoc " .. tostring(labelOrKey or key) .. " (thieu nguyen lieu hoac chua mo dieu kien).", nil, 3.5)
+    end
+    return false
+end
+
+-- [S1/S3] Granular Auto Sea Event & Auto Shark Anchor
+features.SEA_EVENT_TARGET_LIST = {
+    "Anchored Terror Shark",
+    "Terror Shark",
+    "Piranha",
+    "Sea Beast",
+    "Shark",
+    "Ghost Ship / Shipwreck",
+}
+
+features.SEA_ZONE_POS = {
+    ["Zone 2"] = Vector3.new(-21500, 25, 1800),
+    ["Zone 3"] = Vector3.new(-25500, 25, 2800),
+    ["Zone 4"] = Vector3.new(-29500, 25, 3800),
+    ["Zone 5"] = Vector3.new(-34000, 25, 4800),
+    ["Zone 6"] = Vector3.new(-39500, 25, 6000),
+}
+
+function features.scanSeaEvent(myHRP)
+    local now = os.clock()
+    local targetsCfg = cfg.seaEventTargets or {}
+    local wantAnchor = cfg.autoSharkAnchorEnabled == true
+    local wantAnchoredTS = wantAnchor or (targetsCfg["Anchored Terror Shark"] == true)
+    local wantPiranha = wantAnchor or (targetsCfg["Piranha"] == true)
+    local wantTerror = wantAnchor or (targetsCfg["Terror Shark"] == true)
+    local wantShark = (targetsCfg["Shark"] == true)
+    local wantShip = (targetsCfg["Ghost Ship / Shipwreck"] == true)
+    local wantSeaBeast = (targetsCfg["Sea Beast"] == true)
+
+    -- [S3] Auto craft Monster Magnet (recipe key: "SharkAnchor") khi chua co Shark Anchor
+    if wantAnchor and (now - (runtime.lastSharkAnchorCraftTry or 0) >= 12) then
+        runtime.lastSharkAnchorCraftTry = now
+        if not features.hasInventoryItem("Shark Anchor") and not features.hasInventoryItem("Monster Magnet") then
+            task.spawn(function()
+                local canCraft = features.checkCraftRecipe("SharkAnchor")
+                if canCraft then
+                    features.craftRecipeKey("SharkAnchor", 1, false)
+                end
+            end)
+        end
+    end
+
+    local bestTarget, bestPart, bestKind, bestPrio, bestDist = nil, nil, nil, 99, math.huge
+    local function consider(model, part, kind, prio)
+        if not model or not part then return end
+        local d = (myHRP.Position - part.Position).Magnitude
+        if d > 2200 then return end
+        if prio < bestPrio or (prio == bestPrio and d < bestDist) then
+            bestTarget, bestPart, bestKind, bestPrio, bestDist = model, part, kind, prio, d
+        end
+    end
+
+    local enemies = workspace:FindFirstChild("Enemies")
+    if enemies then
+        for _, e in ipairs(enemies:GetChildren()) do
+            if e:IsA("Model") then
+                local eHum = e:FindFirstChildOfClass("Humanoid")
+                local ePart = e:FindFirstChild("HumanoidRootPart") or resolvePart(e)
+                if ePart and eHum and eHum.Health > 0 then
+                    local n = e.Name
+                    if n:find("Terror Shark", 1, true) then
+                        local isAnchored = (e:GetAttribute("Anchored") == true) or n:lower():find("anchor", 1, true) or (eHum.MaxHealth >= 195000)
+                        if isAnchored and wantAnchoredTS then
+                            consider(e, ePart, "Anchored Terror Shark", 1)
+                        elseif wantTerror then
+                            consider(e, ePart, "Terror Shark", 3)
+                        end
+                    elseif wantPiranha and n:find("Piranha", 1, true) then
+                        consider(e, ePart, "Piranha", 2)
+                    elseif wantShark and n:find("Shark", 1, true) and not n:find("Terror", 1, true) then
+                        consider(e, ePart, "Shark", 4)
+                    elseif wantShip and (n:find("Ghost Ship", 1, true) or n:find("Ship", 1, true) or n:find("PirateBrigade", 1, true) or n:find("PirateGrandBrigade", 1, true)) then
+                        consider(e, ePart, "Ghost Ship", 5)
+                    end
+                end
+            end
+        end
+    end
+
+    if wantShip then
+        local seFolder = workspace:FindFirstChild("SeaEvents")
+        if seFolder then
+            for _, se in ipairs(seFolder:GetChildren()) do
+                if se:IsA("Model") then
+                    local low = se.Name:lower()
+                    if low:find("ship", 1, true) or low:find("brigade", 1, true) then
+                        local hp = se:FindFirstChild("Health")
+                        local hum = se:FindFirstChildOfClass("Humanoid")
+                        local alive = (hp and hp:IsA("ValueBase") and (tonumber(hp.Value) or 0) > 0)
+                            or (hum and hum.Health > 0)
+                        if alive then
+                            consider(se, resolvePart(se), "Ghost Ship", 5)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if wantSeaBeast then
+        local sbFolder = workspace:FindFirstChild("SeaBeasts")
+        if sbFolder then
+            for _, sb in ipairs(sbFolder:GetChildren()) do
+                if sb:IsA("Model") then
+                    local hp = sb:FindFirstChild("Health")
+                    local hum = sb:FindFirstChildOfClass("Humanoid")
+                    local alive = (hp and hp:IsA("ValueBase") and (tonumber(hp.Value) or 0) > 0)
+                        or (hum and hum.Health > 0)
+                    if alive then
+                        consider(sb, sb:FindFirstChild("HumanoidRootPart") or sb:FindFirstChild("RootPart") or resolvePart(sb), "Sea Beast", 6)
+                    end
+                end
+            end
+        end
+    end
+
+    local hum = getHum()
+    if bestTarget and bestPart then
+        runtime.seaEventTargetActive = true
+        if runtime.seaEventBoatDriving then
+            releaseBoat()
+            runtime.seaEventBoatDriving = false
+        end
+        if hum and hum.Sit then
+            pcall(function() hum.Sit = false end)
+        end
+        local safeY = math.clamp(tonumber(cfg.seaEventSafeHeight) or 72, 40, 150)
+        if bestKind == "Sea Beast" or bestKind == "Ghost Ship" then
+            if bestDist <= 220 then
+                features.castRangedSkillsOn(bestPart)
+            end
+            return nil, bestPart.Position + Vector3.new(0, safeY, 0), string.format("Sea Event | %s (%dm)", bestKind, math.floor(bestDist))
+        end
+        return bestTarget, nil, string.format("Sea Event | %s (%dm)", bestKind, math.floor(bestDist))
+    end
+
+    runtime.seaEventTargetActive = false
+
+    -- Khong co quai Sea Event -> quay ve thuyen va/hoac lai ra Danger Zone
+    local boat, seat = findOwnedBoat()
+    if boat and seat and hum then
+        if hum.SeatPart ~= seat then
+            if runtime.seaEventBoatDriving then
+                releaseBoat()
+                runtime.seaEventBoatDriving = false
+            end
+            if cfg.seaEventAutoReturnSeat then
+                local dSeat = (myHRP.Position - seat.Position).Magnitude
+                if dSeat <= 10 then
+                    pcall(function() seat:Sit(hum) end)
+                end
+                return nil, seat.Position + Vector3.new(0, 2.5, 0), string.format("Sea Event | Quay ve ghe thuyen (%dm)", math.floor(dSeat))
+            end
+        elseif cfg.seaEventAutoSail then
+            local zoneDest = features.SEA_ZONE_POS[cfg.seaEventZone] or features.SEA_ZONE_POS["Zone 6"]
+            local diffXZ = Vector3.new(zoneDest.X - seat.Position.X, 0, zoneDest.Z - seat.Position.Z)
+            local distXZ = diffXZ.Magnitude
+            if distXZ > 180 then
+                if runtime.currentBoat ~= boat then
+                    releaseBoat()
+                    runtime.currentBoat = boat
+                    runtime.boatSeat = seat
+                    for _, v in ipairs(boat:GetDescendants()) do
+                        if v:IsA("BasePart") then table.insert(runtime.boatParts, v) end
+                    end
+                end
+                runtime.seaEventBoatDriving = true
+                setBoatShipControllerPaused(boat, true)
+                ensureBoatPhysics(seat, true)
+                setBoatNoClip(runtime.boatParts, true, seat)
+                local savedM = runtime.boatOrigMovers[seat]
+                local seaY = (savedM and savedM.seaY) or getBoatSeaY(seat, seat:FindFirstChildOfClass("BodyPosition"))
+                local dir = diffXZ.Unit
+                local yaw = math.atan2(-dir.X, -dir.Z)
+                driveBoatPhysics(seat, dir * math.clamp(cfg.flyBoatSpeed or 250, 120, 400), seaY + 18, CFrame.Angles(0, yaw, 0))
+                return nil, nil, string.format("Sea Event | Dang lai ra %s (%dm)", tostring(cfg.seaEventZone), math.floor(distXZ))
+            elseif runtime.seaEventBoatDriving then
+                driveBoatPhysics(seat, Vector3.zero, seat.Position.Y, CFrame.Angles(0, runtime.boatHoldYaw or 0, 0))
+            end
+        end
+    end
+
+    return nil, nil, wantAnchor and "Shark Anchor | Cho Anchored Terror Shark..." or "Sea Event | Cho quai bien spawn..."
+end
+
+-- [R1] Auto Complete Trial Race V4 (7 Toc - Dung toa do phong Trial tu Workspace._WorldOrigin.Locations)
+features.TRIAL_ROOMS = {
+    Human  = Vector3.new(10052, 10098, 41),    -- Trial of Strength
+    Mink   = Vector3.new(3333, 11000, 16000),  -- Trial of Speed
+    Shark  = Vector3.new(24984, 180, 12502),   -- Trial of Water
+    Angel  = Vector3.new(12000, 17000, 5555),  -- Trial of the King
+    Ghoul  = Vector3.new(-12000, 10098, 0),    -- Trial of Carnage
+    Cyborg = Vector3.new(-20011, 10009, -26),  -- Trial of the Machine
+    Draco  = Vector3.new(-40053, 10098, 23341),-- Trial of Flames
+}
+
+function features.resolveCurrentRace()
+    local mode = tostring(cfg.trialV4RaceMode or "Auto Theo Toc Hien Tai")
+    if mode ~= "Auto Theo Toc Hien Tai" and features.TRIAL_ROOMS[mode] then
+        return mode
+    end
+    local data = player:FindFirstChild("Data")
+    local raceVal = data and data:FindFirstChild("Race")
+    local r = raceVal and tostring(raceVal.Value or "") or ""
+    if r == "Fishman" then return "Shark" end
+    if r == "Skypiea" then return "Angel" end
+    if features.TRIAL_ROOMS[r] then return r end
+    return "Human"
+end
+
+function features.scanTrialV4(myHRP)
+    local activeRace, activeCenter = nil, nil
+    local preferred = features.resolveCurrentRace()
+    if features.TRIAL_ROOMS[preferred] and (myHRP.Position - features.TRIAL_ROOMS[preferred]).Magnitude <= 2800 then
+        activeRace, activeCenter = preferred, features.TRIAL_ROOMS[preferred]
+    else
+        for rName, rPos in pairs(features.TRIAL_ROOMS) do
+            if (myHRP.Position - rPos).Magnitude <= 2800 then
+                activeRace, activeCenter = rName, rPos
+                break
+            end
+        end
+    end
+    if not activeRace then return nil, nil, nil end
+
+    -- Human & Ghoul: diet toan bo quai trong phong Trial
+    if activeRace == "Human" or activeRace == "Ghoul" then
+        local enemies = workspace:FindFirstChild("Enemies")
+        local bestMob, bestDist = nil, math.huge
+        if enemies then
+            for _, e in ipairs(enemies:GetChildren()) do
+                if e:IsA("Model") then
+                    local eHum = e:FindFirstChildOfClass("Humanoid")
+                    local eHRP = e:FindFirstChild("HumanoidRootPart")
+                    if eHum and eHum.Health > 0 and eHRP then
+                        local d = (myHRP.Position - eHRP.Position).Magnitude
+                        if d <= 2000 and d < bestDist then bestDist = d; bestMob = e end
+                    end
+                end
+            end
+        end
+        if bestMob then return bestMob, nil, "Trial V4 (" .. activeRace .. ") | Diet " .. bestMob.Name end
+        return nil, activeCenter + Vector3.new(0, 25, 0), "Trial V4 (" .. activeRace .. ") | Cho quai spawn..."
+    end
+
+    -- Shark: danh Sea Beast trong Trial of Water
+    if activeRace == "Shark" then
+        local sbFolder = workspace:FindFirstChild("SeaBeasts")
+        if sbFolder then
+            for _, sb in ipairs(sbFolder:GetChildren()) do
+                local p = sb:FindFirstChild("HumanoidRootPart") or sb:FindFirstChild("RootPart") or resolvePart(sb)
+                if p and (p.Position - activeCenter).Magnitude <= 2600 then
+                    features.castRangedSkillsOn(p)
+                    return nil, p.Position + Vector3.new(0, 68, 0), "Trial V4 (Shark) | Danh Sea Beast"
+                end
+            end
+        end
+        return nil, activeCenter + Vector3.new(0, 55, 0), "Trial V4 (Shark) | Cho Sea Beast..."
+    end
+
+    -- Cyborg: bay cao an toan ne toan bo bom
+    if activeRace == "Cyborg" then
+        return nil, activeCenter + Vector3.new(0, 130, 0), "Trial V4 (Cyborg) | Bay cao ne bom an toan"
+    end
+
+    -- Mink / Angel / Draco: tim FinishPoint / Goal / Lantern / Cloud dich (cache 3.0s khi dang bay toi dich)
+    local now = os.clock()
+    if runtime.cachedTrialGoalRace == activeRace and runtime.cachedTrialGoalPos
+        and (now - (runtime.lastTrialGoalScanAt or 0)) < 3.0
+        and (myHRP.Position - runtime.cachedTrialGoalPos).Magnitude > 12 then
+        return nil, runtime.cachedTrialGoalPos + Vector3.new(0, 3, 0), "Trial V4 (" .. activeRace .. ") | Bay ve dich!"
+    end
+    local bestGoalPos = nil
+    local bestGoalY = -math.huge
+    local map = workspace:FindFirstChild("Map")
+    if map then
+        for _, ch in ipairs(map:GetChildren()) do
+            local p = resolvePart(ch)
+            if p and (p.Position - activeCenter).Magnitude <= 2800 then
+                for _, d in ipairs(ch:GetDescendants()) do
+                    if d:IsA("BasePart") then
+                        local low = d.Name:lower()
+                        if low == "finishpoint" or low:find("finish", 1, true) or low:find("goal", 1, true) or low:find("king", 1, true) or low:find("lantern", 1, true) then
+                            if d.Position.Y > bestGoalY then
+                                bestGoalY = d.Position.Y
+                                bestGoalPos = d.Position
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    runtime.cachedTrialGoalRace = activeRace
+    runtime.cachedTrialGoalPos = bestGoalPos
+    runtime.lastTrialGoalScanAt = now
+    if bestGoalPos then
+        return nil, bestGoalPos + Vector3.new(0, 3, 0), "Trial V4 (" .. activeRace .. ") | Bay ve dich!"
+    end
+    return nil, activeCenter + Vector3.new(0, 35, 0), "Trial V4 (" .. activeRace .. ") | Dang trong phong Trial"
+end
+
+-- [R3] Dragon Dojo, Dragon Talon V2 & Draco Upgrade
+function features.scanDracoDojo(myHRP)
+    local now = os.clock()
+    if (cfg.autoDojoTrainerEnabled or cfg.autoDragonTalonV2Enabled) and (now - (runtime.lastDojoTry or 0) >= 6) then
+        local dojoPos = Vector3.new(5704, 1205, 937)
+        if (myHRP.Position - dojoPos).Magnitude > 35 then
+            return nil, dojoPos, "Dragon Dojo | Bay toi Dojo Trainer (Hydra)"
+        end
+        runtime.lastDojoTry = now
+        task.spawn(function()
+            local dqRF = features.getNetWrapper("RF", "InteractDragonQuest")
+            if dqRF then
+                pcall(function() dqRF:InvokeServer({ NPC = "Dojo Trainer", Command = "RequestQuest" }) end)
+                pcall(function() dqRF:InvokeServer({ NPC = "Dojo Trainer", Command = "ClaimQuest" }) end)
+                if cfg.autoDragonTalonV2Enabled then
+                    pcall(function() dqRF:InvokeServer({ NPC = "Dragon Talon Sage", Command = "Upgrade" }) end)
+                end
+            end
+        end)
+        return nil, dojoPos, "Dragon Dojo | Da kiem tra / tra Quest Dojo"
+    end
+
+    if cfg.autoDracoUpgradeEnabled and (now - (runtime.lastDracoTry or 0) >= 6) then
+        runtime.lastDracoTry = now
+        task.spawn(function()
+            local commF = getCommF()
+            if commF then
+                local branch = tostring(cfg.dracoGearBranch or "Alpha")
+                pcall(function() commF:InvokeServer("TempleClock", "SpendPoint") end)
+                for _, gSlot in ipairs({ "Gear2", "Gear3", "Gear4" }) do
+                    pcall(function() commF:InvokeServer("TempleClock", "SpendPoint", gSlot, branch) end)
+                end
+            end
+        end)
+        return nil, nil, "Draco Race | Dang kiem tra nang Gear (" .. tostring(cfg.dracoGearBranch) .. ")"
+    end
+    return nil, nil, nil
+end
+
+-- [W4] Remote Weapon Star Upgrade & Remote Scroll Enchant (RF/EnchantInvoke tren Tool instance)
+features.ENCHANT_SCROLL_LIST = {
+    "Common Scroll",
+    "Rare Scroll",
+    "Legendary Scroll",
+    "Mythical Scroll",
+    "Curse of the Reaper",
+}
+
+function features.getUpgradeableWeapons()
+    local seen = {}
+    local list = {}
+    local function pushTool(t)
+        if t and t:IsA("Tool") and (t.ToolTip == "Sword" or t.ToolTip == "Gun") and not seen[t.Name] then
+            seen[t.Name] = true
+            table.insert(list, t.Name)
+        end
+    end
+    local c = getChar()
+    if c then for _, t in ipairs(c:GetChildren()) do pushTool(t) end end
+    local bp = player:FindFirstChild("Backpack")
+    if bp then for _, t in ipairs(bp:GetChildren()) do pushTool(t) end end
+    table.sort(list)
+    if #list == 0 then table.insert(list, "(Chua co Sword/Gun trong Balo)") end
+    return list
+end
+
+function features.findWeaponTool(weaponName)
+    if type(weaponName) ~= "string" or weaponName == "" or weaponName:sub(1, 1) == "(" then return nil end
+    local function scan()
+        local c = getChar()
+        if c then
+            local t = c:FindFirstChild(weaponName)
+            if t and t:IsA("Tool") then return t end
+        end
+        local bp = player:FindFirstChild("Backpack")
+        if bp then
+            local t = bp:FindFirstChild(weaponName)
+            if t and t:IsA("Tool") then return t end
+        end
+        return nil
+    end
+    local found = scan()
+    if found then return found end
+    local commF = getCommF()
+    if commF then
+        pcall(function() commF:InvokeServer("LoadItem", weaponName) end)
+        task.wait(0.25)
+    end
+    return scan()
+end
+
+function features.upgradeSelectedWeapon()
+    local wName = tostring(cfg.selectedEnchantWeapon or "")
+    local tool = features.findWeaponTool(wName)
+    if not tool then
+        notify("Dap Sao Vu Khi", "Hay chon 1 Sword/Gun dang co trong Balo!", nil, 3)
+        return false
+    end
+    local useNew = true
+    pcall(function()
+        local flags = require(ReplicatedStorage.Modules.Flags)
+        useNew = (flags and flags.ENCHANT_USES_NEW_SERVICE == true)
+    end)
+    local ok, res = pcall(function()
+        if useNew then
+            local rf = features.getNetWrapper("RF", "EnchantInvoke")
+            return rf and rf:InvokeServer("Upgrade", tool)
+        else
+            local commF = getCommF()
+            return commF and commF:InvokeServer("UpgradeItem", "Upgrade", tool)
+        end
+    end)
+    if ok and res then
+        notify("Dap Sao Vu Khi", "Da nang cap sao cho: " .. tool.Name .. "!", nil, 3.5)
+        return true
+    end
+    notify("Dap Sao Vu Khi", "Khong nang duoc " .. tool.Name .. " (thieu nguyen lieu hoac da Max sao).", nil, 3.5)
+    return false
+end
+
+function features.enchantSelectedWeapon()
+    local wName = tostring(cfg.selectedEnchantWeapon or "")
+    local scrollName = tostring(cfg.selectedEnchantScroll or "Legendary Scroll")
+    local tool = features.findWeaponTool(wName)
+    if not tool then
+        notify("Phu Phep Scroll", "Hay chon 1 Sword/Gun dang co trong Balo!", nil, 3)
+        return false
+    end
+    local useNew = true
+    pcall(function()
+        local flags = require(ReplicatedStorage.Modules.Flags)
+        useNew = (flags and flags.ENCHANT_USES_NEW_SERVICE == true)
+    end)
+    local rf = useNew and features.getNetWrapper("RF", "EnchantInvoke") or nil
+    local commF = getCommF()
+    local okChk, chk = pcall(function()
+        if useNew and rf then return rf:InvokeServer("Check", tool, nil) end
+        return commF and commF:InvokeServer("EnchantItem", "Check", tool, nil)
+    end)
+    if not okChk or not chk then
+        notify("Phu Phep Scroll", "Khong kiem tra duoc vu khi (can dap it nhat 1 sao truoc khi ep Scroll).", nil, 3.5)
+        return false
+    end
+    local ok, res = pcall(function()
+        if useNew and rf then return rf:InvokeServer("Enchant", tool, scrollName) end
+        return commF and commF:InvokeServer("EnchantItem", "Enchant", tool, scrollName)
+    end)
+    if ok and type(res) == "table" then
+        local mods = {}
+        if type(res.Modifiers) == "table" then
+            for _, m in pairs(res.Modifiers) do
+                if type(m) == "table" and m.Name then
+                    local tag = m.Blessing and " [BLESSING]" or (m.Curse and " [CURSE]" or (m.Unique and " [UNIQUE]" or ""))
+                    table.insert(mods, tostring(m.Name) .. tag)
+                end
+            end
+        end
+        local msg = (#mods > 0) and table.concat(mods, ", ") or "Da ep xong!"
+        notify("Phu Phep Thanh Cong!", tool.Name .. " (" .. scrollName .. "): " .. msg, nil, 5)
+        if uiRefs and uiRefs.enchantStatusPara and not (Window and Window.Minimized) then
+            pcall(function() uiRefs.enchantStatusPara:SetDesc(tool.Name .. ": " .. msg) end)
+        end
+        return true
+    end
+    notify("Phu Phep Scroll", "Khong ep duoc " .. scrollName .. " (het scroll hoac chua du sao).", nil, 3.5)
+    return false
+end
+
+-- [W5] Fighting Styles & Auto Chain -> Godhuman
+features.FIGHTING_STYLE_LIST = {
+    "Dark Step",
+    "Electro",
+    "Water Kung Fu",
+    "Dragon Breath",
+    "Superhuman",
+    "Death Step",
+    "Sharkman Karate",
+    "Electric Claw",
+    "Dragon Talon",
+    "Godhuman",
+    "Sanguine Art",
+}
+
+features.GODHUMAN_CHAIN = {
+    "Dark Step",
+    "Electro",
+    "Water Kung Fu",
+    "Dragon Breath",
+    "Superhuman",
+    "Death Step",
+    "Sharkman Karate",
+    "Electric Claw",
+    "Dragon Talon",
+    "Godhuman",
+}
+
+features.FIGHTING_STYLE_REMOTES = {
+    ["Dark Step"]       = { "BuyBlackLeg" },
+    ["Electro"]         = { "BuyElectro" },
+    ["Water Kung Fu"]   = { "BuyFishmanKarate" },
+    ["Dragon Breath"]   = { "BlackbeardReward", "DragonClaw", "2" },
+    ["Superhuman"]      = { "BuySuperhuman" },
+    ["Death Step"]      = { "BuyDeathStep" },
+    ["Sharkman Karate"] = { "BuySharkmanKarate" },
+    ["Electric Claw"]   = { "BuyElectricClaw" },
+    ["Dragon Talon"]    = { "BuyDragonTalon" },
+    ["Godhuman"]        = { "BuyGodhuman" },
+    ["Sanguine Art"]    = { "BuySanguineArt" },
+}
+
+function features.buyFightingStyle(styleName, silent)
+    local args = features.FIGHTING_STYLE_REMOTES[styleName]
+    local commF = getCommF()
+    if not args or not commF then return false end
+    local ok, res = pcall(function()
+        return commF:InvokeServer(table.unpack(args))
+    end)
+    if not silent then
+        notify("Vo Thuat", "Da gui lenh mua/doi: " .. tostring(styleName) .. (res ~= nil and (" [" .. tostring(res) .. "]") or ""), nil, 3)
+    end
+    return ok and res ~= nil
+end
+
+function features.stepFightingStyleChain()
+    if not cfg.autoChainGodhumanEnabled then return end
+    local now = os.clock()
+    if now - (runtime.lastStyleChainTry or 0) < 5 then return end
+    runtime.lastStyleChainTry = now
+
+    local curMelee = nil
+    for _, root in ipairs({ getChar(), player:FindFirstChild("Backpack") }) do
+        if root then
+            for _, t in ipairs(root:GetChildren()) do
+                if t:IsA("Tool") and t.ToolTip == "Melee" then
+                    curMelee = t
+                    break
+                end
+            end
+        end
+        if curMelee then break end
+    end
+    if not curMelee then return end
+    local lvl = curMelee:FindFirstChild("Level")
+    local mas = (lvl and lvl:IsA("ValueBase")) and (tonumber(lvl.Value) or 0) or 0
+    if mas < 400 then return end
+
+    local curIdx = table.find(features.GODHUMAN_CHAIN, curMelee.Name)
+    if curIdx and curIdx < #features.GODHUMAN_CHAIN then
+        local nextStyle = features.GODHUMAN_CHAIN[curIdx + 1]
+        task.spawn(function()
+            features.buyFightingStyle(nextStyle, false)
+        end)
+    end
+end
+
+-- [W6] Legendary Swords (TTK Dealer + Boss Swords) & [U3] Haki Colors
+features.BOSS_SWORD_LIST = {
+    "Hallow Scythe",
+    "Spikey Trident",
+    "Rengoku",
+    "Buddy Sword",
+    "Cavender",
+    "Twin Hooks",
+    "Dark Dagger",
+}
+
+features.BOSS_SWORD_MAP = {
+    ["Hallow Scythe"]  = { boss = "soul reaper", special = "SoulReaper" },
+    ["Spikey Trident"] = { boss = "cake prince", altBoss = "dough king" },
+    ["Rengoku"]        = { boss = "awakened ice admiral" },
+    ["Buddy Sword"]    = { boss = "cake queen" },
+    ["Cavender"]       = { boss = "beautiful pirate" },
+    ["Twin Hooks"]     = { boss = "captain elephant" },
+    ["Dark Dagger"]    = { boss = "rip_indra", special = "Indra" },
+}
+
+function features.checkLegendarySwordDealer(silent)
+    local commF = getCommF()
+    if not commF then return end
+    task.spawn(function()
+        local boughtAny = false
+        for _, slot in ipairs({ "1", "2", "3" }) do
+            local ok, res = pcall(function() return commF:InvokeServer("LegendarySwordDealer", slot) end)
+            if ok and type(res) == "string" and (res:lower():find("bought") or res:lower():find("shisui") or res:lower():find("wando") or res:lower():find("saddi")) then
+                boughtAny = true
+                notify("Legendary Sword Dealer", "Phan hoi: " .. res, nil, 5)
+                if cfg.webhookEnabled and cfg.webhookEvents["Legendary Sword / Haki Dealer"] then
+                    features.sendWebhook("Legendary Sword Dealer!", res, 15105570, "lsd_" .. res, 300)
+                end
+            end
+        end
+        if cfg.autoAssembleTTK then
+            pcall(function() commF:InvokeServer("MysteriousMan", "1") end)
+            pcall(function() commF:InvokeServer("MysteriousMan", "2") end)
+        end
+        if not silent and not boughtAny then
+            notify("Legendary Sword Dealer", "Da kiem tra Dealer (chua spawn hoac da mua kiem nay).", nil, 3)
+        end
+    end)
+end
+
+function features.scanBossSword(myHRP)
+    local sword = tostring(cfg.selectedBossSword or "Hallow Scythe")
+    if features.hasInventoryItem(sword) then
+        cfg.autoBossSwordEnabled = false
+        if uiRefs.autoBossSwordToggle then
+            local prev = uiRefs.syncing
+            uiRefs.syncing = true
+            uiRefs.autoBossSwordToggle:Set(false)
+            uiRefs.syncing = prev
+        end
+        notify("San Kiem Boss", "Ban da co " .. sword .. "! Tu dong dung san.", nil, 5)
+        return nil, nil, nil
+    end
+    local info = features.BOSS_SWORD_MAP[sword]
+    if not info then return nil, nil, nil end
+    if info.special == "SoulReaper" then
+        return features.scanSoulReaper(myHRP)
+    elseif info.special == "Indra" then
+        return features.scanIndra(myHRP)
+    end
+    local boss = features.findNamedBoss(info.boss) or (info.altBoss and features.findNamedBoss(info.altBoss))
+    if boss then
+        return boss, nil, "San " .. sword .. " | Danh " .. boss.Name
+    end
+    return nil, nil, "San " .. sword .. " | Dang cho Boss spawn..."
+end
+
+function features.checkHakiColorDealer(silent)
+    local commF = getCommF()
+    if not commF then return end
+    task.spawn(function()
+        local ok1, r1 = pcall(function() return commF:InvokeServer("ColorsDealer", "1") end)
+        local ok2, r2 = pcall(function() return commF:InvokeServer("ColorsDealer", "2") end)
+        local msg = tostring(r2 or r1 or "")
+        if ok2 and type(r2) == "string" and (r2:lower():find("bought") or r2:lower():find("winter") or r2:lower():find("pure red") or r2:lower():find("snow white")) then
+            notify("Haki Color Dealer", "Da mua mau Haki: " .. r2, nil, 5)
+            if cfg.webhookEnabled and cfg.webhookEvents["Legendary Sword / Haki Dealer"] then
+                features.sendWebhook("Legendary Haki Color!", r2, 10181046, "haki_" .. r2, 300)
+            end
+        elseif not silent then
+            notify("Haki Color Dealer", msg ~= "" and ("Barista: " .. msg) or "Da kiem tra Barista Cousin.", nil, 3)
+        end
+    end)
+end
+
+-- [U3] Auto Fishing (100% khop ReplicatedStorage.FishReplicated.FishingClient - dynamic Heartbeat)
+function features.getFishingState()
+    if runtime.cachedFishComp == false then return nil, nil end
+    if not runtime.cachedFishComp then
+        local ok, comp = pcall(function()
+            local fr = ReplicatedStorage:FindFirstChild("FishReplicated")
+            local fc = fr and fr:FindFirstChild("FishingClient")
+            local cMod = fc and fc:FindFirstChild("Components")
+            return cMod and require(cMod) or nil
+        end)
+        runtime.cachedFishComp = (ok and comp) or false
+    end
+    local comp = runtime.cachedFishComp
+    if not comp then return nil, nil end
+    local fState = comp.state or (getmetatable(comp) and getmetatable(comp).__index and getmetatable(comp).__index.state)
+    local fCtrl = fState and fState.Controller
+    return fState, fCtrl
+end
+
+function features.syncFishingConn()
+    if cfg.autoFishingEnabled and not runtime.fishingConn then
+        runtime.fishingConn = RunService.Heartbeat:Connect(function()
+            if not state.alive or not cfg.autoFishingEnabled then return end
+            local fState = features.getFishingState()
+            if fState and fState.playing then
+                local goal = fState.fishPos or 0.5
+                if cfg.autoFishGrabTreasure and fState.treasurePos and (fState.treasureProgress or 0) < 1 then
+                    goal = math.clamp(fState.treasurePos + 0.02, 0.05, 0.95)
+                end
+                fState.playerPos = goal
+                fState.velocity = 0
+            end
+        end)
+    elseif not cfg.autoFishingEnabled and runtime.fishingConn then
+        pcall(function() runtime.fishingConn:Disconnect() end)
+        runtime.fishingConn = nil
+    end
+end
+
+function features.stepFishingPoll()
+    if not cfg.autoFishingEnabled then return end
+    features.syncFishingConn()
+    local fState, fCtrl = features.getFishingState()
+    local c = getChar()
+    local hum = getHum(c)
+    local hrp = getHRP(c)
+    if not c or not hum or not hrp or hum.Health <= 0 then return end
+
+    -- 1. Tu cam can cau neu dang trong balo
+    local hasRod = false
+    for _, t in ipairs(c:GetChildren()) do
+        if t:IsA("Tool") and t:FindFirstChild("FishingRodData") then hasRod = true break end
+    end
+    if not hasRod then
+        local bp = player:FindFirstChild("Backpack")
+        if bp then
+            for _, t in ipairs(bp:GetChildren()) do
+                if t:IsA("Tool") and t:FindFirstChild("FishingRodData") then
+                    pcall(function() hum:EquipTool(t) end)
+                    hasRod = true
+                    break
+                end
+            end
+        end
+    end
+
+    -- 2. Neu bat Tu Bay Toi Diem Cau Ca (ActiveFishingSpots)
+    if cfg.autoFishGotoSpot and (not fState or not fState.playing) then
+        local spots = workspace:FindFirstChild("ActiveFishingSpots")
+        if spots then
+            local bestPos, bestDist = nil, math.huge
+            for _, sp in ipairs(spots:GetChildren()) do
+                local p = getInstancePos(sp)
+                if p then
+                    local d = (hrp.Position - p).Magnitude
+                    if d < bestDist then bestDist = d; bestPos = p end
+                end
+            end
+            if bestPos and bestDist > 40 then
+                runtime.extMovePos = bestPos + Vector3.new(0, 12, 0)
+                runtime.extStatusLabel = string.format("Auto Fishing | Bay toi diem cau (%dm)", math.floor(bestDist))
+                return
+            end
+        end
+    end
+
+    if not fState or not fCtrl or fState.playing then return end
+    local now = os.clock()
+    if fState.isBiting and (now - (runtime.lastFishActionAt or 0) >= 0.35) then
+        runtime.lastFishActionAt = now
+        task.spawn(function()
+            if fState.RemoteFunction then
+                pcall(function() fState.RemoteFunction:InvokeServer("Catching", true, { fastBite = true }) end)
+            end
+            pcall(function()
+                fCtrl:Activated()
+                task.wait(0.05)
+                fCtrl:Deactivated()
+            end)
+        end)
+    elseif hasRod and fCtrl:IsIdle() and not fState.bobber and not fCtrl:IsInCombatOrBusy() and (now - (runtime.lastFishActionAt or 0) >= 1.5) then
+        runtime.lastFishActionAt = now
+        task.spawn(function()
+            pcall(function()
+                fCtrl:Activated()
+                task.wait(0.45)
+                fCtrl:Deactivated()
+            end)
+        end)
+    end
+end
+
+-- [U1] Smart Island & NPC Teleport (Tu di tat qua cong Portal Sea 3 requestEntrance)
+features.SEA3_PORTALS = {
+    Vector3.new(-5085, 315, -3155),  -- Castle on the Sea
+    Vector3.new(-12465, 375, -7552), -- Mansion (Floating Turtle)
+    Vector3.new(5748, 610, -282),    -- Hydra Island
+}
+
+features.CURATED_NPCS = {
+    ["Castle on the Sea (Center)"]    = Vector3.new(-5085, 315, -3155),
+    ["Mansion (Floating Turtle)"]     = Vector3.new(-12548, 338, -7488),
+    ["Dragon Dojo / Dragon Hunter"]   = Vector3.new(5862, 1208, 807),
+    ["Tiki Outpost (Boat / Shark)"]   = Vector3.new(-16642, 213, 435),
+    ["Boat Dealer Tiki (-16930)"]     = Vector3.new(-16930, 12, 439),
+    ["Haunted Castle (Death King)"]   = Vector3.new(-9515, 165, 5785),
+    ["Great Tree (V4 Top)"]           = Vector3.new(28286, 14896, 105),
+    ["Hydra Secret Temple (Yama)"]    = Vector3.new(5226, 65, 858),
+    ["Port Town"]                     = Vector3.new(-290, 44, 5368),
+    ["Cafe (Sea 2)"]                  = Vector3.new(-380, 77, 298),
+    ["Hot & Cold Raid Lab (Sea 2)"]   = Vector3.new(-6438, 250, -4501),
+    ["Middle Town (Sea 1)"]           = Vector3.new(-690, 15, 1582),
+}
+
+function features.getIslandTpMap()
+    local map = {}
+    local wo = workspace:FindFirstChild("_WorldOrigin")
+    local locFolder = wo and wo:FindFirstChild("Locations")
+    if locFolder then
+        for _, ch in ipairs(locFolder:GetChildren()) do
+            if ch:IsA("BasePart") then
+                local n = ch.Name
+                if n ~= "Sea" and not n:find("Trial of", 1, true) and not n:find("Dimension", 1, true) and not map[n] then
+                    map[n] = ch.Position + Vector3.new(0, 25, 0)
+                end
+            end
+        end
+    end
+    if next(map) == nil then
+        for k, v in pairs(features.CURATED_NPCS) do map[k] = v end
+    end
+    return map
+end
+
+function features.getIslandTpList()
+    local map = features.getIslandTpMap()
+    local list = {}
+    for k in pairs(map) do table.insert(list, k) end
+    table.sort(list)
+    return list
+end
+
+function features.getNpcTpList()
+    local list = {}
+    for k in pairs(features.CURATED_NPCS) do table.insert(list, k) end
+    table.sort(list)
+    return list
+end
+
+function features.stopSmartTeleport()
+    runtime.smartTpToken = (runtime.smartTpToken or 0) + 1
+    runtime.smartTpActive = false
+    runtime.manualTrialGlide = false
+    ensureAntiGravity(getHRP(), false)
+    setNoClip(false)
+end
+
+function features.smartTeleportTo(targetPos, label)
+    if typeof(targetPos) ~= "Vector3" then return end
+    runtime.smartTpToken = (runtime.smartTpToken or 0) + 1
+    local myTok = runtime.smartTpToken
+    runtime.smartTpActive = true
+    runtime.manualTrialGlide = true
+    notify("Smart Teleport", "Dang di chuyen toi: " .. tostring(label or "Dich"), nil, 2.5)
+    task.spawn(function()
+        local hrp = getHRP()
+        if hrp and cfg.smartTpUsePortals then
+            local directDist = (hrp.Position - targetPos).Magnitude
+            local bestPortal, bestPortalDist = nil, directDist
+            for _, pPos in ipairs(features.SEA3_PORTALS) do
+                local dFromPortal = (pPos - targetPos).Magnitude
+                if dFromPortal + 2500 < bestPortalDist then
+                    bestPortalDist = dFromPortal
+                    bestPortal = pPos
+                end
+            end
+            if bestPortal then
+                local commF = getCommF()
+                if commF then
+                    pcall(function() commF:InvokeServer("requestEntrance", bestPortal) end)
+                    task.wait(0.35)
+                end
+            end
+        end
+        if not state.alive or not runtime.smartTpActive or runtime.smartTpToken ~= myTok then return end
+        glideToPosition(targetPos, cfg.tweenSpeed, function()
+            return not runtime.smartTpActive or runtime.smartTpToken ~= myTok
+        end)
+        if runtime.smartTpToken == myTok then
+            runtime.smartTpActive = false
+            runtime.manualTrialGlide = false
+            ensureAntiGravity(getHRP(), false)
+            setNoClip(false)
+        end
+    end)
+end
+
+-- Unified Extended Farm Dispatcher (uu tien su kien hiem/interrupt -> Sea Event/Berry/Dojo/Boss -> Materials/Chest)
 function features.scanExtended(myHRP)
     local m, p, lbl = nil, nil, nil
+    -- 1. High-priority interrupts (Trai roi, Blaze Ember, Pirate Raid, Factory, Trial V4)
+    if cfg.autoGrabFruitEnabled then
+        m, p, lbl = features.scanDroppedFruit(myHRP)
+        if m or p then return m, p, lbl end
+    end
+    if cfg.autoBlazeEmberEnabled then
+        m, p, lbl = features.scanBlazeEmber(myHRP)
+        if m or p then return m, p, lbl end
+    end
+    if cfg.autoPirateRaidEnabled then
+        m, p, lbl = features.scanPirateRaid(myHRP)
+        if m or p then return m, p, lbl end
+    end
+    if cfg.autoFactoryEnabled then
+        m, p, lbl = features.scanFactory(myHRP)
+        if m or p then return m, p, lbl end
+    end
+    if cfg.autoTrialV4Enabled then
+        m, p, lbl = features.scanTrialV4(myHRP)
+        if m or p then return m, p, lbl end
+    end
+    -- 2. Sea Events & Shark Anchor, Berry Collector, Dojo/Draco, Boss Swords
+    if cfg.autoSeaEventEnabled or cfg.autoSharkAnchorEnabled then
+        m, p, lbl = features.scanSeaEvent(myHRP)
+        if m or p then return m, p, lbl end
+    else
+        runtime.seaEventTargetActive = false
+    end
+    if cfg.autoBerryEnabled then
+        m, p, lbl = features.scanBerry(myHRP)
+        if m or p then return m, p, lbl end
+    end
+    if cfg.autoDojoTrainerEnabled or cfg.autoDragonTalonV2Enabled or cfg.autoDracoUpgradeEnabled then
+        m, p, lbl = features.scanDracoDojo(myHRP)
+        if m or p then return m, p, lbl end
+    end
+    if cfg.autoBossSwordEnabled then
+        m, p, lbl = features.scanBossSword(myHRP)
+        if m or p then return m, p, lbl end
+    end
+    -- 3. Existing Extended Events, Rare Weapons & Materials/Chest
     if cfg.autoIndraEnabled then
         m, p, lbl = features.scanIndra(myHRP)
         if m or p then return m, p, lbl end
@@ -5375,6 +7362,7 @@ local function ensureSilentAimHook()
     _G.J4F_RS_MOUSE_HOOKED = true
     state.silentAimHooked = true
 end
+uiRefs.ensureSilentAimHook = ensureSilentAimHook
 
 local function restoreSpectateCamera()
     local cam = workspace.CurrentCamera
@@ -5502,8 +7490,8 @@ end
 
 notify("J4F Blox Fruits", "Dang tai menu dan dan (4-5 giay) de giam giat khung hinh...", nil, 4)
 
--- ---------------- TAB 1/8: COMBAT & AURA ----------------
-if not waitLoadStage(1, 8, 0.45) then return end
+-- ---------------- TAB 1/9: COMBAT & AURA ----------------
+if not waitLoadStage(1, 9, 0.42) then return end
 do
 local TabCombat = wrapFluentTab(Window:AddTab({ Title = "Combat & Aura", Icon = "swords" }))
 local SecCombatMelee = TabCombat:Section("Aura Melee / Sword")
@@ -5780,8 +7768,8 @@ bindSync(SecCombatBuffs:Toggle({
 pcall(function() Window:SelectTab(1) end)
 end
 
--- ---------------- TAB 2/8: PVP ----------------
-if not waitLoadStage(2, 8, 0.48) then return end
+-- ---------------- TAB 2/9: PVP ----------------
+if not waitLoadStage(2, 9, 0.42) then return end
 do
 local TabPvP = wrapFluentTab(Window:AddTab({ Title = "PvP", Icon = "crosshair" }))
 local SecPvpAim = TabPvP:Section("Aimbot & Target Lock")
@@ -6072,8 +8060,8 @@ bindSync(SecPvpSurvive:Toggle({
 }), function() return cfg.pvpAutoEnablePvp end)
 end
 
--- ---------------- TAB 3/8: FARM & BOSS ----------------
-if not waitLoadStage(3, 8, 0.48) then return end
+-- ---------------- TAB 3/9: FARM & BOSS ----------------
+if not waitLoadStage(3, 9, 0.42) then return end
 do
 local TabFarm = wrapFluentTab(Window:AddTab({ Title = "Farm & Boss", Icon = "skull" }))
 local SecFarmCore = TabFarm:Section("Dieu Khien & Thong So Farm")
@@ -6107,11 +8095,14 @@ function uiRefs.updateFarmStatus()
         local targetName = (runtime.autoBossTarget and runtime.autoBossTarget.Parent and runtime.autoBossTarget.Name) or "Dang cho Boss..."
         text = "Auto Boss | Muc tieu: " .. targetName
     elseif cfg.autoFarmBonesEnabled then
-        local targetName = (runtime.autoBoneTarget and runtime.autoBoneTarget.Parent and runtime.autoBoneTarget.Name) or "Dang tim quai..."
-        text = "Auto Farm Bones | Muc tieu: " .. targetName
+        local targetName = (runtime.autoBoneTarget and runtime.autoBoneTarget.Parent and runtime.autoBoneTarget.Name) or runtime.farmPatrolLabel or "Dang tim quai..."
+        text = runtime.autoBoneTarget and ("Auto Farm Bones | Muc tieu: " .. targetName) or targetName
+    elseif cfg.autoEctoplasmEnabled then
+        local targetName = (runtime.autoEctoplasmTarget and runtime.autoEctoplasmTarget.Parent and runtime.autoEctoplasmTarget.Name) or runtime.farmPatrolLabel or "Dang tim quai Haunted Ship..."
+        text = runtime.autoEctoplasmTarget and ("Auto Ectoplasm | Muc tieu: " .. targetName) or targetName
     elseif cfg.autoKatakuriEnabled then
-        local targetName = (runtime.autoKatakuriTarget and runtime.autoKatakuriTarget.Parent and runtime.autoKatakuriTarget.Name) or "Dang tim quai..."
-        text = "Auto Katakuri | Muc tieu: " .. targetName
+        local targetName = (runtime.autoKatakuriTarget and runtime.autoKatakuriTarget.Parent and runtime.autoKatakuriTarget.Name) or runtime.farmPatrolLabel or "Dang tim quai..."
+        text = runtime.autoKatakuriTarget and ("Auto Katakuri | Muc tieu: " .. targetName) or targetName
     elseif cfg.autoRaidEnabled then
         local targetName = (runtime.autoRaidTarget and runtime.autoRaidTarget.Parent and runtime.autoRaidTarget.Name) or "Dang cho tran Raid..."
         text = "Auto Raid | Muc tieu: " .. targetName
@@ -6133,6 +8124,7 @@ function uiRefs.stopAllFarm()
     cfg.autoQuestEliteEnabled = false
     cfg.autoBossEnabled = false
     cfg.autoFarmBonesEnabled = false
+    cfg.autoEctoplasmEnabled = false
     cfg.autoKatakuriEnabled = false
     cfg.autoRaidEnabled = false
     cfg.autoDungeonEnabled = false
@@ -6152,6 +8144,19 @@ function uiRefs.stopAllFarm()
     cfg.autoRaceV2Enabled = false
     cfg.autoRaceV3QuestEnabled = false
     cfg.autoMirageGearEnabled = false
+    cfg.autoSeaEventEnabled = false
+    cfg.autoSharkAnchorEnabled = false
+    cfg.autoBerryEnabled = false
+    cfg.autoPirateRaidEnabled = false
+    cfg.autoFactoryEnabled = false
+    cfg.autoTrialV4Enabled = false
+    cfg.autoBlazeEmberEnabled = false
+    cfg.autoDojoTrainerEnabled = false
+    cfg.autoDragonTalonV2Enabled = false
+    cfg.autoDracoUpgradeEnabled = false
+    cfg.autoGrabFruitEnabled = false
+    cfg.autoBossSwordEnabled = false
+    cfg.autoFishingEnabled = false
     for k in pairs(cfg.islandTweenEnabled) do
         cfg.islandTweenEnabled[k] = false
     end
@@ -6161,11 +8166,22 @@ function uiRefs.stopAllFarm()
     runtime.extMoveModel = nil
     runtime.extMovePos = nil
     runtime.extStatusLabel = nil
+    runtime.seaEventTargetActive = false
+    if runtime.seaEventBoatDriving then
+        releaseBoat()
+        runtime.seaEventBoatDriving = false
+    end
+    features.syncBlazeEmberConn()
+    features.syncFishingConn()
+    features.stopSmartTeleport()
     runtime.allChestTarget = nil
     runtime.allChestTargetSince = 0
     runtime.autoBossTarget = nil
     runtime.autoBoneTarget = nil
+    runtime.autoEctoplasmTarget = nil
     runtime.autoKatakuriTarget = nil
+    runtime.farmPatrolPos = nil
+    runtime.farmPatrolLabel = nil
     runtime.autoRaidTarget = nil
     runtime.autoDungeonTarget = nil
     runtime.chestTarget = nil
@@ -6179,12 +8195,16 @@ function uiRefs.stopAllFarm()
     local prevSync = uiRefs.syncing
     uiRefs.syncing = true
     local stopToggleKeys = {
-        "autoEliteBossToggle", "autoQuestEliteToggle", "autoBossToggle", "autoFarmBonesToggle",
+        "autoEliteBossToggle", "autoQuestEliteToggle", "autoBossToggle", "autoFarmBonesToggle", "autoEctoplasmToggle",
         "autoKatakuriToggle", "autoRaidToggle", "autoDungeonToggle", "autoChestMirageToggle",
         "autoMaterialToggle", "autoChestAllToggle", "autoKitsuneToggle", "autoPrehistoricToggle",
         "autoIndraToggle", "autoSoulReaperToggle", "autoTyrantToggle", "autoDragonHunterToggle",
         "autoYamaToggle", "autoTushitaToggle", "autoCdkToggle", "autoSoulGuitarToggle",
         "autoRaceV2Toggle", "autoRaceV3Toggle", "autoMirageGearToggle",
+        "autoSeaEventToggle", "autoSharkAnchorToggle", "autoBerryToggle",
+        "autoPirateRaidToggle", "autoFactoryToggle", "autoTrialV4Toggle",
+        "autoBlazeEmberToggle", "autoDojoTrainerToggle", "autoDragonTalonV2Toggle", "autoDracoUpgradeToggle",
+        "autoGrabFruitToggle", "autoBossSwordToggle", "autoFishingToggle",
     }
     for _, key in ipairs(stopToggleKeys) do
         local tog = uiRefs[key]
@@ -6449,11 +8469,18 @@ bindSync(SecFarmMatChest:Toggle({
     Callback = function(v) cfg.autoChestStopSpecial = v end,
 }), function() return cfg.autoChestStopSpecial end)
 
-local SecFarmKata = TabFarm:Section("Katakuri / Dough King & Bones")
+local SecFarmKata = TabFarm:Section("Katakuri / Bones / Ectoplasm (Haunted Ship)")
 uiRefs.autoKatakuriToggle = bindSync(SecFarmKata:Toggle({
     Title = "Auto Farm Katakuri / Dough King",
     Value = cfg.autoKatakuriEnabled,
-    Callback = function(v) cfg.autoKatakuriEnabled = v if not v then runtime.autoKatakuriTarget = nil end uiRefs.updateFarmStatus() end,
+    Callback = function(v)
+        cfg.autoKatakuriEnabled = v
+        if not v then
+            runtime.autoKatakuriTarget = nil
+            features.resetPatrol("katakuri")
+        end
+        uiRefs.updateFarmStatus()
+    end,
 }), function() return cfg.autoKatakuriEnabled end)
 bindSync(SecFarmKata:Toggle({
     Title = "Auto Spawn Katakuri V1",
@@ -6463,13 +8490,51 @@ bindSync(SecFarmKata:Toggle({
 uiRefs.autoFarmBonesToggle = bindSync(SecFarmKata:Toggle({
     Title = "Auto Farm Bones (Xuong)",
     Value = cfg.autoFarmBonesEnabled,
-    Callback = function(v) cfg.autoFarmBonesEnabled = v if not v then runtime.autoBoneTarget = nil end uiRefs.updateFarmStatus() end,
+    Callback = function(v)
+        cfg.autoFarmBonesEnabled = v
+        if not v then
+            runtime.autoBoneTarget = nil
+            features.resetPatrol("bones")
+        end
+        uiRefs.updateFarmStatus()
+    end,
 }), function() return cfg.autoFarmBonesEnabled end)
 bindSync(SecFarmKata:Toggle({
     Title = "Auto Doi Bones (Random Surprise)",
     Value = cfg.autoTradeBonesEnabled,
     Callback = function(v) cfg.autoTradeBonesEnabled = v end,
 }), function() return cfg.autoTradeBonesEnabled end)
+uiRefs.autoEctoplasmToggle = bindSync(SecFarmKata:Toggle({
+    Title = "Auto Farm Ectoplasm (Haunted Ship - Sea 2)",
+    Desc = "Tu vao Haunted Ship & diet sach toan bo quai tren thuyen ma (Deckhand / Engineer / Steward / Officer / Cursed Captain)",
+    Value = cfg.autoEctoplasmEnabled,
+    Callback = function(v)
+        cfg.autoEctoplasmEnabled = v
+        if not v then
+            runtime.autoEctoplasmTarget = nil
+            features.resetPatrol("ectoplasm")
+        end
+        uiRefs.updateFarmStatus()
+    end,
+}), function() return cfg.autoEctoplasmEnabled end)
+
+local SecFarmServerEv = TabFarm:Section("Su Kien Server: Pirate Raid & Factory (F3)")
+uiRefs.autoPirateRaidToggle = bindSync(SecFarmServerEv:Toggle({
+    Title = "Auto Pirate Raid (Castle on the Sea - Sea 3)",
+    Desc = "Co hai tac cong Castle tu uu tien bay ve don sach lay Trai Ac Quy free roi farm tiep",
+    Value = cfg.autoPirateRaidEnabled,
+    Callback = function(v)
+        cfg.autoPirateRaidEnabled = v
+        if not v then runtime.pirateRaidLastSeen = 0 end
+        uiRefs.updateFarmStatus()
+    end,
+}), function() return cfg.autoPirateRaidEnabled end)
+uiRefs.autoFactoryToggle = bindSync(SecFarmServerEv:Toggle({
+    Title = "Auto Factory / Core (Sea 2)",
+    Desc = "Nha May mo cua tu uu tien bay ve pha Core lay Trai Ac Quy free",
+    Value = cfg.autoFactoryEnabled,
+    Callback = function(v) cfg.autoFactoryEnabled = v uiRefs.updateFarmStatus() end,
+}), function() return cfg.autoFactoryEnabled end)
 
 local SecFarmRaid = TabFarm:Section("Raid & Dungeon")
 uiRefs.autoRaidToggle = bindSync(SecFarmRaid:Toggle({
@@ -6496,8 +8561,8 @@ uiRefs.autoDungeonToggle = bindSync(SecFarmRaid:Toggle({
 }), function() return cfg.autoDungeonEnabled end)
 end
 
--- ---------------- TAB 4/8: ISLANDS & TRIAL ----------------
-if not waitLoadStage(4, 8, 0.48) then return end
+-- ---------------- TAB 4/9: ISLANDS & TRIAL ----------------
+if not waitLoadStage(4, 9, 0.42) then return end
 do
 local TabIslands = wrapFluentTab(Window:AddTab({ Title = "Islands & Trial", Icon = "compass" }))
 local SecIslSecret = TabIslands:Section("Secret Islands (ESP & Tween)")
@@ -6642,7 +8707,23 @@ uiRefs.autoRaceV3Toggle = bindSync(SecIslRace:Toggle({
     Callback = function(v) cfg.autoRaceV3QuestEnabled = v uiRefs.updateFarmStatus() end,
 }), function() return cfg.autoRaceV3QuestEnabled end)
 
-local SecIslTrial = TabIslands:Section("Race V4 & Trial")
+local SecIslTrial = TabIslands:Section("Race V4 & Trial (R1)")
+bindSync(SecIslTrial:Dropdown({
+    Title = "Chon Toc Cho Auto Trial V4",
+    Desc = "Mac dinh tu nhan dien toc hien tai cua ban, hoac chon tay trong 7 toc",
+    Values = { "Auto Theo Toc Hien Tai", "Human", "Mink", "Shark", "Angel", "Ghoul", "Cyborg", "Draco" },
+    Value = cfg.trialV4RaceMode,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then cfg.trialV4RaceMode = s end
+    end,
+}), function() return cfg.trialV4RaceMode end)
+uiRefs.autoTrialV4Toggle = bindSync(SecIslTrial:Toggle({
+    Title = "Auto Hoan Thanh Ai Trial V4 (7 Toc)",
+    Desc = "Chi kich hoat khi ban da vao ben trong phong Trial (Human/Mink/Shark/Angel/Ghoul/Cyborg/Draco)",
+    Value = cfg.autoTrialV4Enabled,
+    Callback = function(v) cfg.autoTrialV4Enabled = v uiRefs.updateFarmStatus() end,
+}), function() return cfg.autoTrialV4Enabled end)
 bindSync(SecIslTrial:Toggle({
     Title = "Auto Upgrade Race (V4 Gear)",
     Value = cfg.autoUpgradeRaceEnabled,
@@ -6704,6 +8785,54 @@ SecIslTrial:Button({
     end,
 })
 
+local SecIslDojo = TabIslands:Section("Blaze Ember, Dragon Dojo & Toc Draco (R3)")
+uiRefs.autoBlazeEmberToggle = bindSync(SecIslDojo:Toggle({
+    Title = "Auto Lum Cuc Lua (Blaze Ember - Doc Lap)",
+    Desc = "Bat su kien DragonDojoEmber + quet cuc lua roi o Hydra va tu lum ngay lap tuc",
+    Value = cfg.autoBlazeEmberEnabled,
+    Callback = function(v)
+        cfg.autoBlazeEmberEnabled = v
+        features.syncBlazeEmberConn()
+        uiRefs.updateFarmStatus()
+    end,
+}), function() return cfg.autoBlazeEmberEnabled end)
+bindSync(SecIslDojo:Dropdown({
+    Title = "Kieu Lum Blaze Ember",
+    Values = { "Tween", "TP" },
+    Value = cfg.blazeEmberStyle,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then cfg.blazeEmberStyle = s end
+    end,
+}), function() return cfg.blazeEmberStyle end)
+uiRefs.autoDojoTrainerToggle = bindSync(SecIslDojo:Toggle({
+    Title = "Auto Nhan & Tra Quest Dojo Trainer",
+    Desc = "Tu bay toi Dojo Trainer (Hydra) nhan va tra nhiem vu Belt/Dojo",
+    Value = cfg.autoDojoTrainerEnabled,
+    Callback = function(v) cfg.autoDojoTrainerEnabled = v uiRefs.updateFarmStatus() end,
+}), function() return cfg.autoDojoTrainerEnabled end)
+uiRefs.autoDragonTalonV2Toggle = bindSync(SecIslDojo:Toggle({
+    Title = "Auto Nang Cap Dragon Talon V2",
+    Desc = "Tu giao tiep voi Dragon Talon Sage (Uzoth) khi du dieu kien",
+    Value = cfg.autoDragonTalonV2Enabled,
+    Callback = function(v) cfg.autoDragonTalonV2Enabled = v uiRefs.updateFarmStatus() end,
+}), function() return cfg.autoDragonTalonV2Enabled end)
+bindSync(SecIslDojo:Dropdown({
+    Title = "Nhanh Gear Toc Draco",
+    Values = { "Alpha", "Omega" },
+    Value = cfg.dracoGearBranch,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then cfg.dracoGearBranch = s end
+    end,
+}), function() return cfg.dracoGearBranch end)
+uiRefs.autoDracoUpgradeToggle = bindSync(SecIslDojo:Toggle({
+    Title = "Auto Nang Gear Toc Draco (TempleClock)",
+    Desc = "Tu gan diem Gear (Alpha Thorn Mail / Omega Cometic Field) cho toc Draco",
+    Value = cfg.autoDracoUpgradeEnabled,
+    Callback = function(v) cfg.autoDracoUpgradeEnabled = v uiRefs.updateFarmStatus() end,
+}), function() return cfg.autoDracoUpgradeEnabled end)
+
 local SecIslWeapons = TabIslands:Section("Vu Khi Hiem: CDK / Yama / Tushita / Soul Guitar (C4)")
 uiRefs.autoYamaToggle = bindSync(SecIslWeapons:Toggle({
     Title = "Auto Pull Yama (Du 30 Elite)",
@@ -6731,8 +8860,8 @@ uiRefs.autoSoulGuitarToggle = bindSync(SecIslWeapons:Toggle({
 }), function() return cfg.autoSoulGuitarEnabled end)
 end
 
--- ---------------- TAB 5/8: FRUIT & SEA ----------------
-if not waitLoadStage(5, 8, 0.48) then return end
+-- ---------------- TAB 5/9: FRUIT & SEA ----------------
+if not waitLoadStage(5, 9, 0.42) then return end
 do
 local TabFruit = wrapFluentTab(Window:AddTab({ Title = "Fruit & Sea", Icon = "anchor" }))
 local SecFruitMain = TabFruit:Section("Trai Ac Quy & Berry")
@@ -6781,6 +8910,177 @@ SecFruitMain:Button({
         if commF then pcall(function() commF:InvokeServer("BlackbeardReward", "Refund", "2") end) end
     end,
 })
+
+local SecFruitGrabBerry = TabFruit:Section("Auto Nhat Trai Roi & Hai Berry (W2 / F2)")
+uiRefs.autoGrabFruitToggle = bindSync(SecFruitGrabBerry:Toggle({
+    Title = "Auto Nhat Trai Ac Quy Roi Tren Map (W2)",
+    Desc = "Phat hien trai roi tren map se tu bay toi nhat ngay lap tuc",
+    Value = cfg.autoGrabFruitEnabled,
+    Callback = function(v)
+        cfg.autoGrabFruitEnabled = v
+        if not v then runtime.fruitMissingSince = 0 end
+        uiRefs.updateFarmStatus()
+    end,
+}), function() return cfg.autoGrabFruitEnabled end)
+bindSync(SecFruitGrabBerry:Toggle({
+    Title = "Tu Cat Kho Ngay Khi Nhat Trai Roi",
+    Value = cfg.autoStoreGrabbedFruit,
+    Callback = function(v) cfg.autoStoreGrabbedFruit = v end,
+}), function() return cfg.autoStoreGrabbedFruit end)
+bindSync(SecFruitGrabBerry:Toggle({
+    Title = "Auto Hop Server San Trai Roi",
+    Desc = "Khong thay trai roi sau 8 giay se tu doi server",
+    Value = cfg.autoHopFindFruit,
+    Callback = function(v) cfg.autoHopFindFruit = v end,
+}), function() return cfg.autoHopFindFruit end)
+bindSync(SecFruitGrabBerry:Dropdown({
+    Title = "Loc Loai Berry Can Hai (F2)",
+    Desc = "Chon Tat Ca hoac tich rieng mau Berry muon hai",
+    Values = features.BERRY_FILTER_VALUES,
+    Value = cfg.berryCollectFilter,
+    Multi = true,
+    AllowNone = false,
+    Callback = function(selected)
+        table.clear(cfg.berryCollectFilter)
+        for _, name in ipairs(extractDropdownItems(selected)) do
+            cfg.berryCollectFilter[name] = true
+        end
+        if next(cfg.berryCollectFilter) == nil then
+            cfg.berryCollectFilter["Tat Ca (All)"] = true
+        end
+    end,
+}), function() return cfg.berryCollectFilter end)
+bindSync(SecFruitGrabBerry:Dropdown({
+    Title = "Kieu Hai Berry",
+    Values = { "Tween", "TP" },
+    Value = cfg.berryCollectStyle,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then cfg.berryCollectStyle = s end
+    end,
+}), function() return cfg.berryCollectStyle end)
+uiRefs.autoBerryToggle = bindSync(SecFruitGrabBerry:Toggle({
+    Title = "Auto Hai Berry Toan Map (RF/ClaimBerry)",
+    Desc = "Quet sach bui BerryBush tren map va hai tu dong",
+    Value = cfg.autoBerryEnabled,
+    Callback = function(v)
+        cfg.autoBerryEnabled = v
+        if not v then runtime.berryEmptySince = 0 end
+        uiRefs.updateFarmStatus()
+    end,
+}), function() return cfg.autoBerryEnabled end)
+bindSync(SecFruitGrabBerry:Toggle({
+    Title = "Auto Hop Khi Hai Sach Berry",
+    Value = cfg.autoBerryHop,
+    Callback = function(v) cfg.autoBerryHop = v end,
+}), function() return cfg.autoBerryHop end)
+
+local SecSeaEvents = TabFruit:Section("Auto Sea Events & Shark Anchor (S1 / S3)")
+bindSync(SecSeaEvents:Dropdown({
+    Title = "Chon Muc Tieu Sea Event Can Danh",
+    Desc = "Tich chon rieng tung loai quai bien muon tu dong tieu diet",
+    Values = features.SEA_EVENT_TARGET_LIST,
+    Value = cfg.seaEventTargets,
+    Multi = true,
+    AllowNone = true,
+    Callback = function(selected)
+        table.clear(cfg.seaEventTargets)
+        for _, name in ipairs(extractDropdownItems(selected)) do
+            cfg.seaEventTargets[name] = true
+        end
+    end,
+}), function() return cfg.seaEventTargets end)
+uiRefs.autoSeaEventToggle = bindSync(SecSeaEvents:Toggle({
+    Title = "Bat Auto Danh Sea Event Da Chon (S1)",
+    Desc = "Tu bay do cao an toan ne chieu va danh cac muc tieu bien da tich chon",
+    Value = cfg.autoSeaEventEnabled,
+    Callback = function(v)
+        cfg.autoSeaEventEnabled = v
+        if not v and not cfg.autoSharkAnchorEnabled then
+            runtime.seaEventTargetActive = false
+            if runtime.seaEventBoatDriving then
+                releaseBoat()
+                runtime.seaEventBoatDriving = false
+            end
+        end
+        uiRefs.updateFarmStatus()
+    end,
+}), function() return cfg.autoSeaEventEnabled end)
+bindSync(SecSeaEvents:Slider({
+    Title = "Do Cao Ne Chieu Sea Event",
+    Value = { Min = 45, Max = 140, Default = cfg.seaEventSafeHeight },
+    Step = 2,
+    Callback = function(v) cfg.seaEventSafeHeight = v end,
+}), function() return cfg.seaEventSafeHeight end)
+bindSync(SecSeaEvents:Toggle({
+    Title = "Danh Xong Tu Quay Ve Ghe Thuyen",
+    Value = cfg.seaEventAutoReturnSeat,
+    Callback = function(v) cfg.seaEventAutoReturnSeat = v end,
+}), function() return cfg.seaEventAutoReturnSeat end)
+bindSync(SecSeaEvents:Dropdown({
+    Title = "Vung Bien Danger Zone Muon Lai Ra",
+    Values = { "Zone 2", "Zone 3", "Zone 4", "Zone 5", "Zone 6" },
+    Value = cfg.seaEventZone,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then cfg.seaEventZone = s end
+    end,
+}), function() return cfg.seaEventZone end)
+bindSync(SecSeaEvents:Toggle({
+    Title = "Tu Lai Thuyen Ra Danger Zone Da Chon",
+    Desc = "Ngoi tren thuyen cua ban se tu lai ra vung bien da chon khi chua co quai",
+    Value = cfg.seaEventAutoSail,
+    Callback = function(v)
+        cfg.seaEventAutoSail = v
+        if not v and runtime.seaEventBoatDriving then
+            releaseBoat()
+            runtime.seaEventBoatDriving = false
+        end
+    end,
+}), function() return cfg.seaEventAutoSail end)
+uiRefs.autoSharkAnchorToggle = bindSync(SecSeaEvents:Toggle({
+    Title = "Auto San Shark Anchor (S3 - Magnet + Anchored TS)",
+    Desc = "Tu kiem tra/craft Monster Magnet va uu tien san Anchored Terror Shark",
+    Value = cfg.autoSharkAnchorEnabled,
+    Callback = function(v)
+        cfg.autoSharkAnchorEnabled = v
+        if not v and not cfg.autoSeaEventEnabled then
+            runtime.seaEventTargetActive = false
+            if runtime.seaEventBoatDriving then
+                releaseBoat()
+                runtime.seaEventBoatDriving = false
+            end
+        end
+        uiRefs.updateFarmStatus()
+    end,
+}), function() return cfg.autoSharkAnchorEnabled end)
+SecSeaEvents:Button({
+    Title = "Craft Monster Magnet Ngay (1 Click)",
+    Callback = function()
+        task.spawn(features.craftRecipeKey, "SharkAnchor", 1, false)
+    end,
+})
+
+local SecFishing = TabFruit:Section("Auto Cau Ca - Fishing (U3)")
+uiRefs.autoFishingToggle = bindSync(SecFishing:Toggle({
+    Title = "Auto Cau Ca (Tu Quang Can + Fast Bite + Bat Ca)",
+    Desc = "Tu cam can, giat ca ngay khi can cau va tu giu thanh minigame bat ca 100%",
+    Value = cfg.autoFishingEnabled,
+    Callback = function(v)
+        cfg.autoFishingEnabled = v
+        features.syncFishingConn()
+    end,
+}), function() return cfg.autoFishingEnabled end)
+bindSync(SecFishing:Toggle({
+    Title = "Uu Tien Lay Ruong Kho Bau Tren Day Cau (Treasure)",
+    Value = cfg.autoFishGrabTreasure,
+    Callback = function(v) cfg.autoFishGrabTreasure = v end,
+}), function() return cfg.autoFishGrabTreasure end)
+bindSync(SecFishing:Toggle({
+    Title = "Tu Bay Toi Diem Cau Ca Gan Nhat (ActiveFishingSpots)",
+    Value = cfg.autoFishGotoSpot,
+    Callback = function(v) cfg.autoFishGotoSpot = v end,
+}), function() return cfg.autoFishGotoSpot end)
 
 local SecBoatFly = TabFruit:Section("Thuyen & Fly Boat Pro")
 boatStatusPara = SecBoatFly:Paragraph({
@@ -7014,8 +9314,178 @@ SecBoatBuy:Button({
 })
 end
 
--- ---------------- TAB 6/8: HITBOX ----------------
-if not waitLoadStage(6, 8, 0.48) then return end
+-- ---------------- TAB 6/9: CRAFT, REN & VO ----------------
+if not waitLoadStage(6, 9, 0.42) then return end
+do
+local TabWorkshop = wrapFluentTab(Window:AddTab({ Title = "Craft, Ren & Vo", Icon = "hammer" }))
+
+local SecCraftRemote = TabWorkshop:Section("Che Tao Tu Xa - Remote Craft (W3)")
+uiRefs.craftStatusPara = SecCraftRemote:Paragraph({
+    Title = "Nguyen Lieu & Trang Thai Recipe",
+    Desc = "Chon vat pham va bam Kiem Tra Nguyen Lieu de xem so luong thieu/du.",
+})
+bindSync(SecCraftRemote:Dropdown({
+    Title = "Chon Vat Pham Che Tao",
+    Values = features.RECIPE_LIST,
+    Value = cfg.selectedCraftRecipe,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then
+            cfg.selectedCraftRecipe = s
+            task.spawn(features.checkCraftRecipe, s)
+        end
+    end,
+}), function() return cfg.selectedCraftRecipe end)
+bindSync(SecCraftRemote:Slider({
+    Title = "So Luong Craft (cho Scroll / Potion)",
+    Value = { Min = 1, Max = 10, Default = cfg.craftQuantity },
+    Step = 1,
+    Callback = function(v) cfg.craftQuantity = math.floor(v + 0.5) end,
+}), function() return cfg.craftQuantity end)
+SecCraftRemote:Button({
+    Title = "Kiem Tra Nguyen Lieu Recipe Da Chon",
+    Callback = function()
+        task.spawn(function()
+            local ok, desc = features.checkCraftRecipe(cfg.selectedCraftRecipe)
+            notify("Remote Craft", desc, nil, 4)
+        end)
+    end,
+})
+SecCraftRemote:Button({
+    Title = "Craft Ngay Vat Pham Da Chon (Tu Xa)",
+    Callback = function()
+        task.spawn(features.craftRecipeKey, cfg.selectedCraftRecipe, cfg.craftQuantity, false)
+    end,
+})
+bindSync(SecCraftRemote:Toggle({
+    Title = "Auto Craft Khi Du Nguyen Lieu",
+    Desc = "Kiem tra moi 8 giay va tu dong che tao ngay khi gom du nguyen lieu",
+    Value = cfg.autoCraftEnabled,
+    Callback = function(v) cfg.autoCraftEnabled = v end,
+}), function() return cfg.autoCraftEnabled end)
+
+local SecUpgradeEnchant = TabWorkshop:Section("Dap Sao & Phu Phep Scroll Tu Xa (W4)")
+uiRefs.enchantStatusPara = SecUpgradeEnchant:Paragraph({
+    Title = "Ket Qua Phu Phep Gan Nhat",
+    Desc = "Chon Sword/Gun dang co trong Balo de dap sao hoac ep Scroll tu xa.",
+})
+local initWeaponList = features.getUpgradeableWeapons()
+if cfg.selectedEnchantWeapon == "" and initWeaponList[1] and initWeaponList[1]:sub(1, 1) ~= "(" then
+    cfg.selectedEnchantWeapon = initWeaponList[1]
+end
+local enchantWeaponDd = bindSync(SecUpgradeEnchant:Dropdown({
+    Title = "Chon Vu Khi (Sword / Gun Trong Balo)",
+    Values = initWeaponList,
+    Value = (cfg.selectedEnchantWeapon ~= "" and cfg.selectedEnchantWeapon) or initWeaponList[1],
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s and s:sub(1, 1) ~= "(" then cfg.selectedEnchantWeapon = s end
+    end,
+}), function() return cfg.selectedEnchantWeapon end)
+SecUpgradeEnchant:Button({
+    Title = "Lam Moi Danh Sach Vu Khi",
+    Callback = function()
+        local fresh = features.getUpgradeableWeapons()
+        enchantWeaponDd:Refresh(fresh)
+        notify("Vu Khi", "Da quet " .. tostring(#fresh) .. " Sword/Gun trong Balo.", nil, 2)
+    end,
+})
+SecUpgradeEnchant:Button({
+    Title = "Dap Sao Vu Khi Da Chon (Upgrade Grade)",
+    Desc = "Nang sao truc tiep tu xa (khong can chay toi Blacksmith)",
+    Callback = function()
+        task.spawn(features.upgradeSelectedWeapon)
+    end,
+})
+bindSync(SecUpgradeEnchant:Dropdown({
+    Title = "Chon Loai Scroll Phu Phep",
+    Values = features.ENCHANT_SCROLL_LIST,
+    Value = cfg.selectedEnchantScroll,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then cfg.selectedEnchantScroll = s end
+    end,
+}), function() return cfg.selectedEnchantScroll end)
+SecUpgradeEnchant:Button({
+    Title = "Ep Phu Phep Scroll Len Vu Khi Da Chon",
+    Desc = "Luu y: Se thay the dong phu phep hien tai cua vu khi!",
+    Callback = function()
+        task.spawn(features.enchantSelectedWeapon)
+    end,
+})
+
+local SecFightingStyles = TabWorkshop:Section("Vo Thuat - Fighting Styles (W5)")
+bindSync(SecFightingStyles:Dropdown({
+    Title = "Chon Vo Muon Mua / Doi",
+    Values = features.FIGHTING_STYLE_LIST,
+    Value = cfg.selectedFightingStyle,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then cfg.selectedFightingStyle = s end
+    end,
+}), function() return cfg.selectedFightingStyle end)
+SecFightingStyles:Button({
+    Title = "Mua / Doi Ngay Vo Da Chon (1 Click Tu Xa)",
+    Callback = function()
+        task.spawn(features.buyFightingStyle, cfg.selectedFightingStyle, false)
+    end,
+})
+bindSync(SecFightingStyles:Toggle({
+    Title = "Auto Cay Chuoi Vo -> Godhuman (Du 400 Mas Tu Doi)",
+    Desc = "Khi vo Melee dang cam dat 400 Mastery tu dong doi sang vo tiep theo trong chuoi Godhuman",
+    Value = cfg.autoChainGodhumanEnabled,
+    Callback = function(v) cfg.autoChainGodhumanEnabled = v end,
+}), function() return cfg.autoChainGodhumanEnabled end)
+
+local SecLegendSwordHaki = TabWorkshop:Section("Kiem Hiem (TTK / Boss) & Mau Haki Hiem (W6 / U3)")
+bindSync(SecLegendSwordHaki:Toggle({
+    Title = "Auto Mua Kiem Legendary Sword Dealer (Shisui/Wando/Saddi)",
+    Desc = "Kiem tra Dealer moi 8 giay va tu mua kiem chua co",
+    Value = cfg.autoBuyLegendSwordEnabled,
+    Callback = function(v) cfg.autoBuyLegendSwordEnabled = v end,
+}), function() return cfg.autoBuyLegendSwordEnabled end)
+bindSync(SecLegendSwordHaki:Toggle({
+    Title = "Tu Ghep True Triple Katana (TTK) Khi Du 3 Kiem",
+    Value = cfg.autoAssembleTTK,
+    Callback = function(v) cfg.autoAssembleTTK = v end,
+}), function() return cfg.autoAssembleTTK end)
+SecLegendSwordHaki:Button({
+    Title = "Check & Mua Kiem Legendary Dealer Ngay",
+    Callback = function()
+        features.checkLegendarySwordDealer(false)
+    end,
+})
+bindSync(SecLegendSwordHaki:Dropdown({
+    Title = "Chon Kiem Boss Muon San",
+    Values = features.BOSS_SWORD_LIST,
+    Value = cfg.selectedBossSword,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then cfg.selectedBossSword = s end
+    end,
+}), function() return cfg.selectedBossSword end)
+uiRefs.autoBossSwordToggle = bindSync(SecLegendSwordHaki:Toggle({
+    Title = "Auto San Kiem Boss Da Chon (W6)",
+    Desc = "Tu bay danh Boss roi kiem da chon va tu dung ngay khi co kiem",
+    Value = cfg.autoBossSwordEnabled,
+    Callback = function(v) cfg.autoBossSwordEnabled = v uiRefs.updateFarmStatus() end,
+}), function() return cfg.autoBossSwordEnabled end)
+bindSync(SecLegendSwordHaki:Toggle({
+    Title = "Auto Mua Mau Haki Hiem (Barista Cousin - U3)",
+    Desc = "Tu mua Winter Sky / Pure Red / Snow White khi Barista ban trong server",
+    Value = cfg.autoBuyHakiColorEnabled,
+    Callback = function(v) cfg.autoBuyHakiColorEnabled = v end,
+}), function() return cfg.autoBuyHakiColorEnabled end)
+SecLegendSwordHaki:Button({
+    Title = "Check & Mua Mau Haki Ngay (1 Click)",
+    Callback = function()
+        features.checkHakiColorDealer(false)
+    end,
+})
+end
+
+-- ---------------- TAB 7/9: HITBOX ----------------
+if not waitLoadStage(7, 9, 0.42) then return end
 do
 local TabHitbox = wrapFluentTab(Window:AddTab({ Title = "Hitbox", Icon = "box" }))
 local SecHitboxCfg = TabHitbox:Section("Cau Hinh Hitbox")
@@ -7105,10 +9575,72 @@ for _, pName in ipairs(bodyPartNames) do
 end
 end
 
--- ---------------- TAB 7/8: PLAYER & UTILS ----------------
-if not waitLoadStage(7, 8, 0.48) then return end
+-- ---------------- TAB 8/9: PLAYER & UTILS ----------------
+if not waitLoadStage(8, 9, 0.42) then return end
 do
 local TabUtils = wrapFluentTab(Window:AddTab({ Title = "Player & Utils", Icon = "user" }))
+local SecUtilTp = TabUtils:Section("Teleport Dao & NPC Thong Minh (U1)")
+local islandTpNames = features.getIslandTpList()
+if not table.find(islandTpNames, cfg.selectedTpIsland) and islandTpNames[1] then
+    cfg.selectedTpIsland = islandTpNames[1]
+end
+local npcTpNames = features.getNpcTpList()
+if not table.find(npcTpNames, cfg.selectedTpNpc) and npcTpNames[1] then
+    cfg.selectedTpNpc = npcTpNames[1]
+end
+bindSync(SecUtilTp:Dropdown({
+    Title = "Chon Dao / Khu Vuc Teleport",
+    Values = islandTpNames,
+    Value = cfg.selectedTpIsland,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then cfg.selectedTpIsland = s end
+    end,
+}), function() return cfg.selectedTpIsland end)
+SecUtilTp:Button({
+    Title = "Bay / Teleport Toi Dao Da Chon",
+    Callback = function()
+        local map = features.getIslandTpMap()
+        local pos = map[cfg.selectedTpIsland]
+        if pos then
+            features.smartTeleportTo(pos, cfg.selectedTpIsland)
+        else
+            notify("Smart Teleport", "Khong tim thay toa do dao nay o Sea hien tai.", nil, 2.5)
+        end
+    end,
+})
+bindSync(SecUtilTp:Dropdown({
+    Title = "Chon NPC / Diem Quan Trong",
+    Values = npcTpNames,
+    Value = cfg.selectedTpNpc,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then cfg.selectedTpNpc = s end
+    end,
+}), function() return cfg.selectedTpNpc end)
+SecUtilTp:Button({
+    Title = "Bay / Teleport Toi NPC Da Chon",
+    Callback = function()
+        local pos = features.CURATED_NPCS[cfg.selectedTpNpc]
+        if pos then
+            features.smartTeleportTo(pos, cfg.selectedTpNpc)
+        end
+    end,
+})
+bindSync(SecUtilTp:Toggle({
+    Title = "Tu Di Tat Qua Cong Portal Sea 3 (Instant Shortcut)",
+    Desc = "Tu nhay cong Castle / Mansion / Hydra truoc roi moi bay doan ngan con lai",
+    Value = cfg.smartTpUsePortals,
+    Callback = function(v) cfg.smartTpUsePortals = v end,
+}), function() return cfg.smartTpUsePortals end)
+SecUtilTp:Button({
+    Title = "Dung Bay Teleport Ngay",
+    Callback = function()
+        features.stopSmartTeleport()
+        notify("Smart Teleport", "Da dung bay teleport.", nil, 2)
+    end,
+})
+
 local SecUtilMove = TabUtils:Section("Di Chuyen & Nhan Vat")
 bindSync(SecUtilMove:Toggle({
     Title = "TP Walk Speed",
@@ -7339,8 +9871,8 @@ SecUtilMisc:Button({
 })
 end
 
--- ---------------- TAB 8/8: SETTINGS ----------------
-if not waitLoadStage(8, 8, 0.48) then return end
+-- ---------------- TAB 9/9: SETTINGS ----------------
+if not waitLoadStage(9, 9, 0.42) then return end
 do
 local TabSettings = wrapFluentTab(Window:AddTab({ Title = "Settings", Icon = "settings" }))
 local FPS_BOOST_CLASSES = {
@@ -7489,6 +10021,8 @@ function uiRefs.applyLoadedConfigEffects()
     if not cfg.berryEspEnabled then clearBerryESP() else updateBerryESP() end
     features.updateFlowerESP()
     features.updateMirageGearESP()
+    features.syncBlazeEmberConn()
+    features.syncFishingConn()
     updateIslandESP()
     for _, tt in ipairs({ "self", "others", "mob" }) do
         if not cfg.hitboxEnabled[tt] then disableHitbox(tt) end
@@ -7643,6 +10177,48 @@ SecSetCfg:Button({
     end,
 })
 
+local SecSetWebhook = TabSettings:Section("Discord Webhook Bao Do Hiem (U4)")
+bindSync(SecSetWebhook:Input({
+    Title = "Discord Webhook URL",
+    Value = cfg.webhookUrl,
+    Placeholder = "Dan link Discord Webhook vao day...",
+    Callback = function(v)
+        cfg.webhookUrl = tostring(v or "")
+    end,
+}), function() return cfg.webhookUrl end)
+bindSync(SecSetWebhook:Dropdown({
+    Title = "Chon Su Kien Bao Discord",
+    Values = {
+        "God's Chalice / Fist of Darkness",
+        "Trai Roi / Nhat Trai",
+        "Mirage / Kitsune / Prehistoric",
+        "Blue Gear / Dragon Egg",
+        "Full Moon",
+        "Legendary Sword / Haki Dealer",
+    },
+    Value = cfg.webhookEvents,
+    Multi = true,
+    AllowNone = true,
+    Callback = function(selected)
+        table.clear(cfg.webhookEvents)
+        for _, name in ipairs(extractDropdownItems(selected)) do
+            cfg.webhookEvents[name] = true
+        end
+    end,
+}), function() return cfg.webhookEvents end)
+bindSync(SecSetWebhook:Toggle({
+    Title = "Bat Thong Bao Discord Webhook",
+    Value = cfg.webhookEnabled,
+    Callback = function(v) cfg.webhookEnabled = v end,
+}), function() return cfg.webhookEnabled end)
+SecSetWebhook:Button({
+    Title = "Gui Tin Nhan Test Webhook",
+    Callback = function()
+        local ok, msg = features.sendWebhook("Test Webhook J4F Hub", "Ket noi Discord Webhook thanh cong!", 5763719, "test", 0)
+        notify("Discord Webhook", ok and "Da gui tin nhan test toi Discord!" or ("Loi: " .. tostring(msg)), nil, 3)
+    end,
+})
+
 local SecSetSys = TabSettings:Section("He Thong")
 SecSetSys:Button({
     Title = "Unload & Don Dep Hub",
@@ -7653,7 +10229,7 @@ SecSetSys:Button({
 })
 end
 
-if not waitLoadStage(8, 8, 0.42) then return end
+if not waitLoadStage(9, 9, 0.36) then return end
 
 --============================================================
 -- [16] MAIN LOOPS (HEARTBEAT TWEEN + FARM + BACKGROUND POLLERS)
@@ -7975,12 +10551,13 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- 4. Farm Target Tweening (Elite Boss > Extended Events/Boss/Materials/Chest > Boss > Bones > Katakuri > Raid > Dungeon)
+    -- 4. Farm Target Tweening (Elite Boss > Extended Events/Boss/Materials/Chest > Boss > Bones > Ectoplasm > Katakuri > Raid > Dungeon)
     if not movedByHub then
         local farmTarget = (cfg.autoEliteBossEnabled and runtime.autoEliteTarget)
             or runtime.extMoveModel
             or (cfg.autoBossEnabled and runtime.autoBossTarget)
             or (cfg.autoFarmBonesEnabled and runtime.autoBoneTarget)
+            or (cfg.autoEctoplasmEnabled and runtime.autoEctoplasmTarget)
             or (cfg.autoKatakuriEnabled and runtime.autoKatakuriTarget)
             or (cfg.autoRaidEnabled and runtime.autoRaidTarget)
             or (cfg.autoDungeonEnabled and runtime.autoDungeonTarget)
@@ -7992,6 +10569,7 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
                 if farmTarget == runtime.extMoveModel then runtime.extMoveModel = nil end
                 if farmTarget == runtime.autoBossTarget then runtime.autoBossTarget = nil end
                 if farmTarget == runtime.autoBoneTarget then runtime.autoBoneTarget = nil end
+                if farmTarget == runtime.autoEctoplasmTarget then runtime.autoEctoplasmTarget = nil end
                 if farmTarget == runtime.autoKatakuriTarget then runtime.autoKatakuriTarget = nil end
                 if farmTarget == runtime.autoRaidTarget then runtime.autoRaidTarget = nil end
                 if farmTarget == runtime.autoDungeonTarget then runtime.autoDungeonTarget = nil end
@@ -8000,9 +10578,12 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
                 if tPart then
                     local inWorkspace = farmTarget:IsDescendantOf(workspace)
                     local isMob = inWorkspace and farmTarget:IsA("Model") and tHum ~= nil
-                    local yOff = isMob and runtime.safeHeight or 65
-                    stepMoveTowards(hrp, tPart.Position + Vector3.new(0, yOff, 0), cfg.tweenSpeed, dt)
-                    if isMob and not isEliteBossName(farmTarget.Name) and not farmTarget.Name:find("%[Boss%]") then
+                    local isSeaEvt = runtime.seaEventTargetActive and (farmTarget == runtime.extMoveModel)
+                    local isRaidIsland = (farmTarget == runtime.autoRaidTarget) and not isMob
+                    local yOff = isSeaEvt and math.clamp(tonumber(cfg.seaEventSafeHeight) or 72, 40, 150)
+                        or (isMob and runtime.safeHeight or (isRaidIsland and 65 or 20))
+                    stepMoveTowards(hrp, tPart.Position + Vector3.new(0, yOff, 0), cfg.tweenSpeed, dt, isMob)
+                    if isMob and not isSeaEvt and not isEliteBossName(farmTarget.Name) and not farmTarget.Name:find("%[Boss%]") then
                         bringNearbyMobs(tPart.Position)
                     elseif runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
                         releaseAllBroughtMobs()
@@ -8012,6 +10593,9 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
             end
         elseif runtime.extMovePos then
             stepMoveTowards(hrp, runtime.extMovePos, cfg.tweenSpeed, dt, false)
+            movedByHub = true
+        elseif runtime.farmPatrolPos then
+            stepMoveTowards(hrp, runtime.farmPatrolPos, cfg.tweenSpeed, dt, false)
             movedByHub = true
         end
     end
@@ -8121,9 +10705,14 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
         runtime.lastEliteMissingTime = 0
     end
 
-    -- Extended Farm & Events Scanner (Groups A3/A4, B5/B6, C1/C2/C3/C4/C6)
+    -- Extended Farm & Events Scanner (S1/S3, F2/F3, R1/R3, W2/W6, A3/A4, B5/B6, C1-C6)
     do
-        local anyExt = cfg.autoIndraEnabled or cfg.autoSoulReaperEnabled or cfg.autoMirageGearEnabled
+        local anyExt = cfg.autoGrabFruitEnabled or cfg.autoBlazeEmberEnabled
+            or cfg.autoPirateRaidEnabled or cfg.autoFactoryEnabled or cfg.autoTrialV4Enabled
+            or cfg.autoSeaEventEnabled or cfg.autoSharkAnchorEnabled or cfg.autoBerryEnabled
+            or cfg.autoDojoTrainerEnabled or cfg.autoDragonTalonV2Enabled or cfg.autoDracoUpgradeEnabled
+            or cfg.autoBossSwordEnabled
+            or cfg.autoIndraEnabled or cfg.autoSoulReaperEnabled or cfg.autoMirageGearEnabled
             or cfg.autoPrehistoricEnabled or cfg.autoKitsuneEmberEnabled or cfg.autoYamaPullEnabled
             or cfg.autoTushitaEnabled or cfg.autoCdkHelperEnabled or cfg.autoSoulGuitarEnabled
             or cfg.autoTyrantEnabled or cfg.autoDragonHunterEnabled or cfg.autoRaceV2Enabled
@@ -8137,20 +10726,13 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
             runtime.extMoveModel = nil
             runtime.extMovePos = nil
             runtime.extStatusLabel = nil
+            runtime.seaEventTargetActive = false
         end
     end
 
-    -- Auto Boss
+    -- Auto Boss (dung cache spawn TTL 3s + bo qua regex lap)
     if cfg.autoBossEnabled then
-        local spawns = workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("EnemySpawns")
-        if spawns then
-            for _, s in ipairs(spawns:GetChildren()) do
-                if s.Name:find("%[Boss%]") then
-                    local clean = s.Name:gsub("%[.-%]", ""):match("^%s*(.-)%s*$")
-                    if clean then runtime.masterBossList[clean] = s.Name end
-                end
-            end
-        end
+        features.refreshSpawnCache(false)
 
         local found, minDist = nil, math.huge
         local function scanBossContainer(container)
@@ -8194,12 +10776,14 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
         runtime.lastBossDeadTime = 0
     end
 
-    -- Auto Bones
+    local nextPatrolPos, nextPatrolLabel = nil, nil
+
+    -- Auto Bones (quet ca FortBuilderReplicatedSpawnPositionsFolder + bay thang vao diem spawn khong dung som 300 studs)
     if cfg.autoFarmBonesEnabled then
         local found, minDist = nil, math.huge
         local enemies = workspace:FindFirstChild("Enemies")
         local function isBoneMob(n)
-            for _, m in ipairs(boneMobs) do if n:find(m) then return true end end
+            for _, m in ipairs(boneMobs) do if n:find(m, 1, true) then return true end end
             return false
         end
         if enemies then
@@ -8214,26 +10798,39 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
                 end
             end
         end
-        if not found then
-            local spawns = workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("EnemySpawns")
-            local spawnFound, minSDist = nil, math.huge
-            if spawns then
-                for _, s in ipairs(spawns:GetChildren()) do
-                    if isBoneMob(s.Name) then
-                        local d = (myHRP.Position - s.Position).Magnitude
-                        if d < minSDist then minSDist = d spawnFound = s end
-                    end
-                end
+        if found then
+            features.resetPatrol("bones")
+            runtime.autoBoneTarget = found
+        else
+            runtime.autoBoneTarget = nil
+            if not nextPatrolPos then
+                local pPos, idx, tot = features.pickPatrolSpawnPos(myHRP, boneMobs, "bones", {
+                    Vector3.new(-8763, 142, 6035),
+                    Vector3.new(-10120, 145, 5950),
+                    Vector3.new(-9500, 172, 6120),
+                    Vector3.new(-9580, 12, 6240),
+                })
+                nextPatrolPos = pPos
+                nextPatrolLabel = string.format("Auto Farm Bones | Bay kich spawn quai (%d/%d)...", idx, tot)
             end
-            -- Chi bay toi bai neu dang o xa (> 300 studs); da o bai roi ma het quai -> tha tu do cho hoi sinh
-            found = (spawnFound and minSDist > 300) and spawnFound or nil
         end
-        runtime.autoBoneTarget = found
     else
         runtime.autoBoneTarget = nil
     end
 
-    -- Auto Katakuri / Dough King
+    -- Auto Ectoplasm (Haunted Ship - Sea 2: vao thuyen ma & diet toan bo quai)
+    if cfg.autoEctoplasmEnabled then
+        local eMob, ePos, eLbl = features.scanEctoplasm(myHRP)
+        runtime.autoEctoplasmTarget = eMob
+        if not eMob then
+            if ePos and not nextPatrolPos then nextPatrolPos = ePos end
+            if eLbl and not nextPatrolLabel then nextPatrolLabel = eLbl end
+        end
+    else
+        runtime.autoEctoplasmTarget = nil
+    end
+
+    -- Auto Katakuri / Dough King (uu tien Boss + bay thang qua vat can vao 4 cum spawn Cake Land)
     if cfg.autoKatakuriEnabled then
         local found = nil
         local enemies = workspace:FindFirstChild("Enemies")
@@ -8243,7 +10840,7 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
             for _, cont in ipairs({ enemies, ReplicatedStorage }) do
                 if cont then
                     for _, e in ipairs(cont:GetChildren()) do
-                        if e:IsA("Model") and e.Name:find(name) then
+                        if e:IsA("Model") and e.Name:find(name, 1, true) then
                             local hum = e:FindFirstChildOfClass("Humanoid")
                             if hum and hum.Health > 0 and e:FindFirstChild("HumanoidRootPart") then return e end
                         end
@@ -8252,18 +10849,21 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
             end
             return nil
         end
-        if mirror then
-            found = findExact("Cake Prince") or findExact("Dough King")
-            if not found then
-                local mPart = resolvePart(mirror)
-                if mPart and (myHRP.Position - mPart.Position).Magnitude > 250 then
-                    found = mPart
-                end
+        found = findExact("Cake Prince") or findExact("Dough King")
+        if not found and mirror then
+            local mPart = resolvePart(mirror)
+            runtime.autoKatakuriTarget = nil
+            if mPart and not nextPatrolPos then
+                nextPatrolPos = mPart.Position + Vector3.new(0, 20, 0)
+                nextPatrolLabel = "Auto Katakuri | Bay vao Mirror Dimension..."
             end
+        elseif found then
+            features.resetPatrol("katakuri")
+            runtime.autoKatakuriTarget = found
         else
             local minDist = math.huge
             local function isCakeMob(n)
-                for _, m in ipairs(cakeMobs) do if n:find(m) then return true end end
+                for _, m in ipairs(cakeMobs) do if n:find(m, 1, true) then return true end end
                 return false
             end
             if enemies then
@@ -8278,24 +10878,29 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
                     end
                 end
             end
-            if not found then
-                local spawns = workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("EnemySpawns")
-                local spawnFound, minSDist = nil, math.huge
-                if spawns then
-                    for _, s in ipairs(spawns:GetChildren()) do
-                        if isCakeMob(s.Name) then
-                            local d = (myHRP.Position - s.Position).Magnitude
-                            if d < minSDist then minSDist = d spawnFound = s end
-                        end
-                    end
+            if found then
+                features.resetPatrol("katakuri")
+                runtime.autoKatakuriTarget = found
+            else
+                runtime.autoKatakuriTarget = nil
+                if not nextPatrolPos then
+                    local pPos, idx, tot = features.pickPatrolSpawnPos(myHRP, cakeMobs, "katakuri", {
+                        Vector3.new(-2343, 37, -12127),
+                        Vector3.new(-1531, 35, -12256),
+                        Vector3.new(-1829, 35, -12984),
+                        Vector3.new(-2252, 51, -12850),
+                    })
+                    nextPatrolPos = pPos
+                    nextPatrolLabel = string.format("Auto Katakuri | Bay kich spawn quai (%d/%d)...", idx, tot)
                 end
-                found = (spawnFound and minSDist > 300) and spawnFound or nil
             end
         end
-        runtime.autoKatakuriTarget = found
     else
         runtime.autoKatakuriTarget = nil
     end
+
+    runtime.farmPatrolPos = nextPatrolPos
+    runtime.farmPatrolLabel = nextPatrolLabel
 
     -- Auto Raid (chi danh dao trong dung lane Raid cua minh; het 5 dao bi da ra spawn tu ngung bay, tu danh lai khi vao tran moi)
     if cfg.autoRaidEnabled then
@@ -8446,7 +11051,7 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
     end
 
     -- Auto Equip & Smart Mastery Switch while farming
-    local activeTarget = runtime.autoEliteTarget or runtime.extMoveModel or runtime.autoBossTarget or runtime.autoBoneTarget or runtime.autoKatakuriTarget or runtime.autoRaidTarget or runtime.autoDungeonTarget
+    local activeTarget = runtime.autoEliteTarget or runtime.extMoveModel or runtime.autoBossTarget or runtime.autoBoneTarget or runtime.autoEctoplasmTarget or runtime.autoKatakuriTarget or runtime.autoRaidTarget or runtime.autoDungeonTarget
     local masteryHandledEquip = false
     if cfg.smartMasteryEnabled then
         local mTarget = nil
@@ -8592,6 +11197,9 @@ spawnLoop(0.5, function()
     end
 
     updateBoatSpeeds()
+    if cfg.autoFishingEnabled then
+        features.stepFishingPoll()
+    end
 
     local needIslands = cfg.autoChestMirage or cfg.autoMirageGearEnabled or cfg.mirageGearEspEnabled or cfg.islandTweenEnabled["Mirage Island"] or cfg.islandEspList["Mirage Island"]
     local needKitsune = cfg.autoKitsuneEmberEnabled or cfg.islandTweenEnabled["Kitsune Island"] or cfg.islandEspList["Kitsune Island"]
@@ -8695,6 +11303,29 @@ spawnLoop(1.0, function()
     if cfg.autoQuestEliteEnabled or cfg.autoEliteBossEnabled then
         refreshEliteProgress(false)
         updateEliteStatus()
+    end
+    if cfg.autoCraftEnabled and (now - (runtime.lastCraftAutoTry or 0) >= 8) then
+        runtime.lastCraftAutoTry = now
+        task.spawn(function()
+            local canCraft = features.checkCraftRecipe(cfg.selectedCraftRecipe)
+            if canCraft then
+                features.craftRecipeKey(cfg.selectedCraftRecipe, cfg.craftQuantity, false)
+            end
+        end)
+    end
+    if cfg.autoChainGodhumanEnabled then
+        features.stepFightingStyleChain()
+    end
+    if cfg.autoBuyLegendSwordEnabled and (now - (runtime.lastSwordDealerTry or 0) >= 8) then
+        runtime.lastSwordDealerTry = now
+        features.checkLegendarySwordDealer(true)
+    end
+    if cfg.autoBuyHakiColorEnabled and (now - (runtime.lastHakiDealerTry or 0) >= 8) then
+        runtime.lastHakiDealerTry = now
+        features.checkHakiColorDealer(true)
+    end
+    if cfg.webhookEnabled and tostring(cfg.webhookUrl or "") ~= "" then
+        features.pollWebhookEvents()
     end
     if cfg.pvpAutoEnablePvp and now - runtime.pvpLastEnableTry >= 3 then
         local attrDis = (player:GetAttribute("PvpDisabled") == true)
@@ -8858,6 +11489,9 @@ cleanupSelf = function()
     runtime.manualTrialGlide = false
     runtime.boatReturnActive = false
     runtime.autoEliteTarget = nil
+    runtime.autoEctoplasmTarget = nil
+    runtime.farmPatrolPos = nil
+    runtime.farmPatrolLabel = nil
     runtime.pvpEvading = false
     runtime.pvpCachedTarget = nil
     runtime.pvpCachedHRP = nil
@@ -8917,7 +11551,12 @@ cleanupSelf = function()
         runtime.seaRockExcludeZone = nil
     end
     runtime.masteryFinishActive = false
+    runtime.smartTpActive = false
+    runtime.seaEventTargetActive = false
+    runtime.seaEventBoatDriving = false
     if uiRefs then uiRefs.activeSliderApply = nil end
+    if runtime.blazeEmberConn then pcall(function() runtime.blazeEmberConn:Disconnect() end); runtime.blazeEmberConn = nil end
+    if runtime.fishingConn then pcall(function() runtime.fishingConn:Disconnect() end); runtime.fishingConn = nil end
     syncNoClipConns(false)
     for _, conn in ipairs(state.connections) do
         pcall(function() conn:Disconnect() end)
@@ -8992,9 +11631,11 @@ if toggleBtnRef and toggleBtnRef.Parent then
     pcall(function() toggleBtnRef.Text = "J4F Hub" end)
 end
 syncCombatConnections()
+features.syncBlazeEmberConn()
+features.syncFishingConn()
 applyFastM1()
 uiRefs.updateFarmStatus()
 uiRefs.updateServerStatus()
 uiRefs.updateConfigStatus()
 updateEliteStatus()
-notify("J4F Blox Fruits", string.format("Da tai xong 8/8 tab (%.1fs)! Moi tinh nang da san sang.", os.clock() - loadStartedAt), nil, 4)
+notify("J4F Blox Fruits", string.format("Da tai xong 9/9 tab (%.1fs)! Moi tinh nang da san sang.", os.clock() - loadStartedAt), nil, 4)
