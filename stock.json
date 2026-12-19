@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-19T20:52:54.792Z",
+  "updatedAt": "2026-12-19T23:43:53.641Z",
   "source": "bloxfruitsvalues.com",
   "normal": {
     "nextReset": "2026-12-20T00:00:00.000Z",
@@ -25,8 +25,8 @@
     ]
   },
   "mirage": {
-    "nextReset": "2026-12-19T22:00:00.000Z",
-    "changedAt": "2026-12-19T20:00:00.000Z",
+    "nextReset": "2026-12-20T00:00:00.000Z",
+    "changedAt": "2026-12-19T22:00:00.000Z",
     "previous": [],
     "fruits": [
       {
@@ -38,44 +38,36 @@
         "image": "./img/items/blade.webp"
       },
       {
-        "name": "Spring",
+        "name": "Spike",
         "rarity": "Common",
         "color": "#8d8d8d",
-        "beli": "$60,000",
-        "robux": "R$ 180",
-        "image": "./img/items/spring.webp"
+        "beli": "$180,000",
+        "robux": "R$ 380",
+        "image": "./img/items/spike.webp"
       },
       {
-        "name": "Flame",
+        "name": "Ice",
         "rarity": "Uncommon",
         "color": "#1fc22d",
-        "beli": "$250,000",
-        "robux": "R$ 550",
-        "image": "./img/items/flame.webp"
+        "beli": "$350,000",
+        "robux": "R$ 750",
+        "image": "./img/items/ice.webp"
       },
       {
-        "name": "Sand",
+        "name": "Dark",
         "rarity": "Uncommon",
         "color": "#1fc22d",
-        "beli": "$420,000",
-        "robux": "R$ 850",
-        "image": "./img/items/sand.webp"
+        "beli": "$500,000",
+        "robux": "R$ 950",
+        "image": "./img/items/dark.webp"
       },
       {
-        "name": "Diamond",
-        "rarity": "Uncommon",
-        "color": "#1fc22d",
-        "beli": "$600,000",
-        "robux": "R$ 1,000",
-        "image": "./img/items/diamond.webp"
-      },
-      {
-        "name": "Light",
-        "rarity": "Rare",
-        "color": "#2d6fc2",
-        "beli": "$650,000",
-        "robux": "R$ 1,100",
-        "image": "./img/items/light.webp"
+        "name": "Love",
+        "rarity": "Legendary",
+        "color": "#c22d6f",
+        "beli": "$1,300,000",
+        "robux": "R$ 1,700",
+        "image": "./img/items/love.webp"
       }
     ]
   },
@@ -736,6 +728,47 @@
       }
     ],
     "mirage": [
+      {
+        "at": "2026-12-19T20:00:00.000Z",
+        "fruits": [
+          {
+            "name": "Blade",
+            "rarity": "Common",
+            "color": "#8d8d8d",
+            "image": "./img/items/blade.webp"
+          },
+          {
+            "name": "Spring",
+            "rarity": "Common",
+            "color": "#8d8d8d",
+            "image": "./img/items/spring.webp"
+          },
+          {
+            "name": "Flame",
+            "rarity": "Uncommon",
+            "color": "#1fc22d",
+            "image": "./img/items/flame.webp"
+          },
+          {
+            "name": "Sand",
+            "rarity": "Uncommon",
+            "color": "#1fc22d",
+            "image": "./img/items/sand.webp"
+          },
+          {
+            "name": "Diamond",
+            "rarity": "Uncommon",
+            "color": "#1fc22d",
+            "image": "./img/items/diamond.webp"
+          },
+          {
+            "name": "Light",
+            "rarity": "Rare",
+            "color": "#2d6fc2",
+            "image": "./img/items/light.webp"
+          }
+        ]
+      },
       {
         "at": "2026-12-19T16:00:00.000Z",
         "fruits": [
