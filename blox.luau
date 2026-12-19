@@ -685,6 +685,7 @@ cfg = {
     smartTpUsePortals = true,
     autoBuyHakiColorEnabled = false,
     autoFishingEnabled = false,
+    autoFishMode = "Remote (Nhanh + Tu Nhat Ruong)",
     autoFishGrabTreasure = true,
     autoFishGotoSpot = false,
     webhookEnabled = false,
@@ -822,8 +823,23 @@ local runtime = {
     blazeEmberQueue = {},
     lastEmberTp = 0,
     fishingConn = nil,
+    fishingRemoteConn = nil,
     lastFishActionAt = 0,
     cachedFishComp = nil,
+    cachedFishWaterFn = nil,
+    cachedFishPosMod = nil,
+    fishRemoteEvent = nil,
+    fishRemoteFunc = nil,
+    fishLastRod = nil,
+    fishWaitingBite = false,
+    fishCatchBusy = false,
+    fishCastBusy = false,
+    fishCastAt = 0,
+    fishCaughtCount = 0,
+    fishChestCount = 0,
+    fishNoBaitNotified = false,
+    fishStatusText = "Dang nghi (Chua bat)",
+    lastFishStatusText = "",
     lastBerryClaim = 0,
     berryEmptySince = 0,
     pirateRaidLastSeen = 0,
@@ -873,6 +889,13 @@ local runtime = {
     cachedTrialGoalRace = nil,
     lastTrialGoalScanAt = 0,
     lastHauntedShipPortalTry = 0,
+    factoryLastSeen = 0,
+    lastStatusPirateText = "",
+    lastStatusFactoryText = "",
+    lastStatusMoonText = "",
+    lastStatusIslandsText = "",
+    lastStatusBossesText = "",
+    lastStatusOverviewText = "",
 }
 
 local boneMobs = { "Reborn Skeleton", "Demonic Soul", "Posessed Mummy", "Living Zombie" }
@@ -980,7 +1003,7 @@ cfgMgr.PREF_KEYS = {
     "selectedFightingStyle", "autoChainGodhumanEnabled",
     "autoBuyLegendSwordEnabled", "autoAssembleTTK", "selectedBossSword",
     "selectedTpIsland", "selectedTpNpc", "smartTpUsePortals",
-    "autoBuyHakiColorEnabled", "autoFishGrabTreasure", "autoFishGotoSpot",
+    "autoBuyHakiColorEnabled", "autoFishMode", "autoFishGrabTreasure", "autoFishGotoSpot",
     "webhookEnabled", "webhookUrl", "webhookEvents",
 }
 
@@ -1215,7 +1238,7 @@ pcall(function()
         btn.TextColor3 = Color3.fromRGB(235, 240, 255)
         btn.Font = Enum.Font.GothamBold
         btn.TextSize = 12
-        btn.Text = "Load 0/9"
+        btn.Text = "Load 0/10"
         btn.AutoButtonColor = true
         btn.Active = true
         btn.Draggable = true
@@ -1232,9 +1255,14 @@ pcall(function()
 
         btn.MouseButton1Click:Connect(function()
             pcall(function() Window:Minimize() end)
-            if runtime.pvpDropdownDirty and not (Window and Window.Minimized) and uiRefs and uiRefs.refreshPvpDropdowns then
-                runtime.pvpDropdownDirty = false
-                task.defer(uiRefs.refreshPvpDropdowns)
+            if not (Window and Window.Minimized) then
+                if runtime.pvpDropdownDirty and uiRefs and uiRefs.refreshPvpDropdowns then
+                    runtime.pvpDropdownDirty = false
+                    task.defer(uiRefs.refreshPvpDropdowns)
+                end
+                if uiRefs and uiRefs.updateStatusTab then
+                    task.defer(uiRefs.updateStatusTab, false)
+                end
             end
         end)
         toggleBtnRef = btn
@@ -1249,6 +1277,7 @@ cleanupSelf = function()
     if uiRefs then uiRefs.activeSliderApply = nil end
     if runtime.blazeEmberConn then pcall(function() runtime.blazeEmberConn:Disconnect() end); runtime.blazeEmberConn = nil end
     if runtime.fishingConn then pcall(function() runtime.fishingConn:Disconnect() end); runtime.fishingConn = nil end
+    if runtime.fishingRemoteConn then pcall(function() runtime.fishingRemoteConn:Disconnect() end); runtime.fishingRemoteConn = nil end
     syncNoClipConns(false)
     for _, conn in ipairs(state.connections) do pcall(function() conn:Disconnect() end) end
     table.clear(state.connections)
@@ -5254,17 +5283,283 @@ function features.scanDragonHunter(myHRP)
     return nil, nil, "Dragon Hunter | Cho quai Hydra..."
 end
 
--- [C4] Auto Yama, Tushita, CDK & Soul Guitar
+-- [C4] Auto Yama, Tushita, CDK, Soul Guitar & Live Server Status (Moon / Factory / Pirate Raid)
+function features.formatDurationHMS(sec)
+    sec = math.max(math.floor((tonumber(sec) or 0) + 0.5), 0)
+    local h = math.floor(sec / 3600)
+    local m = math.floor((sec % 3600) / 60)
+    local s = sec % 60
+    if h > 0 then
+        return string.format("%dh %02dp %02ds", h, m, s)
+    elseif m > 0 then
+        return string.format("%dp %02ds", m, s)
+    end
+    return string.format("%ds", s)
+end
+
+function features.getCurrentSeaName()
+    local mapAttr = tostring(workspace:GetAttribute("MAP") or Lighting:GetAttribute("MAP") or "")
+    if mapAttr == "Sea1" then return "Sea 1"
+    elseif mapAttr == "Sea2" then return "Sea 2"
+    elseif mapAttr == "Sea3" then return "Sea 3"
+    end
+    local pid = game.PlaceId
+    if pid == 2753915549 then return "Sea 1"
+    elseif pid == 4442272183 then return "Sea 2"
+    elseif pid == 7449423635 or pid == 100117331123089 then return "Sea 3"
+    end
+    local map = workspace:FindFirstChild("Map")
+    if map and (map:FindFirstChild("GhostShipInterior") or map:FindFirstChild("GhostShip")) then
+        return "Sea 2"
+    end
+    return "Sea ?"
+end
+
 function features.getMoonInfo()
+    local phaseAttr = tonumber(Lighting:GetAttribute("MoonPhase"))
     local sky = Lighting:FindFirstChildOfClass("Sky")
     local id = sky and tostring(sky.MoonTextureId or "") or ""
-    if id:find("9709149431") then return true, "FULL MOON (100%)", 100
-    elseif id:find("9709149052") then return false, "Gan Full Moon (75%)", 75
-    elseif id:find("9709143733") then return false, "Ban Nguyet (50%)", 50
-    elseif id:find("9709150401") then return false, "Trang Khuyet (25%)", 25
-    elseif id:find("9709149680") then return false, "Trang Non (10%)", 10
+    local isBlueMoon = (Lighting:GetAttribute("IsBlueMoon") == true)
+
+    local isFull, label, pct, nightsUntilFull = false, "Chua ro pha trang", 0, nil
+    if phaseAttr ~= nil then
+        local p = math.floor(phaseAttr) % 8
+        if p == 5 then
+            isFull, label, pct, nightsUntilFull = true, "FULL MOON (100% - Pha 5/5)", 100, 0
+        elseif p == 4 then
+            label, pct, nightsUntilFull = "Sap Full Moon (75% - Con 1 dem)", 75, 1
+        elseif p == 3 then
+            label, pct, nightsUntilFull = "Ban Nguyet Tang (50% - Con 2 dem)", 50, 2
+        elseif p == 2 then
+            label, pct, nightsUntilFull = "Trang Khuyet Tang (25% - Con 3 dem)", 25, 3
+        elseif p == 1 then
+            label, pct, nightsUntilFull = "Trang Non (0-10% - Con 4 dem)", 10, 4
+        elseif p == 0 then
+            label, pct, nightsUntilFull = "Trang Khuyet Giam (25% - Con 5 dem)", 25, 5
+        elseif p == 7 then
+            label, pct, nightsUntilFull = "Ban Nguyet Giam (50% - Con 6 dem)", 50, 6
+        elseif p == 6 then
+            label, pct, nightsUntilFull = "Vua Qua Full Moon (75% - Con 7 dem)", 75, 7
+        end
+    else
+        if id:find("9709149431") then isFull, label, pct, nightsUntilFull = true, "FULL MOON (100%)", 100, 0
+        elseif id:find("9709149052") then label, pct, nightsUntilFull = "Gan Full Moon (75%)", 75, 1
+        elseif id:find("9709143733") then label, pct, nightsUntilFull = "Ban Nguyet (50%)", 50, 2
+        elseif id:find("9709150401") then label, pct, nightsUntilFull = "Trang Khuyet (25%)", 25, 3
+        elseif id:find("9709149680") then label, pct, nightsUntilFull = "Trang Non (10%)", 10, 4
+        end
     end
-    return false, "Chua ro pha trang", 0
+
+    -- 1 gio game Blox Fruits = ~60 giay thuc (1 ngay 24h = 1440s; Dem tu 18:00 den 05:00)
+    local ct = tonumber(Lighting.ClockTime) or 0
+    local clockH = math.floor(ct) % 24
+    local clockM = math.floor((ct - math.floor(ct)) * 60)
+    local clockStr = string.format("%02d:%02d", clockH, clockM)
+    local isNight = (ct >= 18 or ct < 5)
+    local secsToNight = isNight and 0 or math.max(math.floor((18 - ct) * 60), 0)
+    local secsToDay = isNight and math.max(math.floor((((ct < 5) and (5 - ct) or (29 - ct))) * 60), 0) or 0
+
+    local etaText
+    if isFull then
+        if isNight then
+            etaText = "DANG FULL MOON! (Con ~" .. features.formatDurationHMS(secsToDay) .. " het dem)"
+        else
+            etaText = "FULL MOON DEM NAY! (Con ~" .. features.formatDurationHMS(secsToNight) .. " toi 18:00)"
+        end
+    elseif nightsUntilFull ~= nil then
+        local secsToNextNight = isNight and (secsToDay + 13 * 60) or secsToNight
+        local secsToFM = secsToNextNight + math.max(nightsUntilFull - 1, 0) * 1440
+        etaText = string.format("Con %d dem (~%s toi Full Moon)", nightsUntilFull, features.formatDurationHMS(secsToFM))
+    else
+        etaText = isNight and ("Ban Dem (Con ~" .. features.formatDurationHMS(secsToDay) .. " sang)")
+            or ("Ban Ngay (Con ~" .. features.formatDurationHMS(secsToNight) .. " toi dem)")
+    end
+
+    local blueTag = isBlueMoon and " | BLUE MOON DANG MO!" or ""
+    local fullDesc = string.format(
+        "%s%s\nGio game: %s (%s) | %s",
+        label,
+        blueTag,
+        clockStr,
+        isNight and "Ban Dem" or "Ban Ngay",
+        etaText
+    )
+    return isFull, label, pct, {
+        phase = phaseAttr,
+        clockTime = ct,
+        clockStr = clockStr,
+        isNight = isNight,
+        isBlueMoon = isBlueMoon,
+        nightsUntilFull = nightsUntilFull,
+        secsToNight = secsToNight,
+        secsToDay = secsToDay,
+        etaText = etaText,
+        fullDesc = fullDesc,
+    }
+end
+
+function features.getPirateRaidStatus()
+    local castlePos = Vector3.new(-5543, 314, -2964)
+    local enemies = workspace:FindFirstChild("Enemies")
+    local count, hasTank = 0, false
+    if enemies then
+        for _, e in ipairs(enemies:GetChildren()) do
+            if e:IsA("Model") and not e.Name:find("%[Boss%]") then
+                local eHRP = e:FindFirstChild("HumanoidRootPart")
+                local eHum = e:FindFirstChildOfClass("Humanoid")
+                if eHRP and eHum and eHum.Health > 0 and (eHRP.Position - castlePos).Magnitude <= 850 then
+                    count += 1
+                    if eHum.MaxHealth >= 60000 then hasTank = true end
+                end
+            end
+        end
+    end
+    local now = os.clock()
+    if count > 0 then
+        runtime.pirateRaidLastSeen = now
+        return true, string.format("DANG DIEN RA! Con %d quai tai Castle%s", count, hasTank and " (CO BOSS GIU TRAI!)" or "")
+    end
+    if runtime.pirateRaidLastSeen > 0 and (now - runtime.pirateRaidLastSeen) <= 15 then
+        return true, "DANG DIEN RA! Dang cho wave tiep theo tai Castle..."
+    end
+
+    local sea = features.getCurrentSeaName()
+    if sea ~= "Sea 3" then
+        return false, "Chi dien ra o Sea 3 (Chu ky 1h 15p | Hien tai: " .. sea .. ")"
+    end
+
+    local cycle = 4500 -- 1 gio 15 phut
+    local rem, sourceTag
+    if runtime.pirateRaidLastSeen > 0 and (now - runtime.pirateRaidLastSeen) < cycle then
+        rem = cycle - (now - runtime.pirateRaidLastSeen)
+        sourceTag = "chinh xac theo dot vua roi"
+    else
+        local dgt = math.floor(workspace.DistributedGameTime or 0)
+        rem = cycle - (dgt % cycle)
+        sourceTag = "uoc tinh theo uptime server"
+    end
+    return false, string.format("Con ~%s (%s | Chu ky 1h15p)", features.formatDurationHMS(rem), sourceTag)
+end
+
+function features.getFactoryStatus()
+    local enemies = workspace:FindFirstChild("Enemies")
+    local core = enemies and enemies:FindFirstChild("Core")
+    local now = os.clock()
+    if core and core:IsA("Model") then
+        local cHum = core:FindFirstChildOfClass("Humanoid")
+        if not cHum or cHum.Health > 0 then
+            runtime.factoryLastSeen = now
+            local hpStr = (cHum and cHum.MaxHealth > 0)
+                and string.format("Core con %d%% mau", math.floor((cHum.Health / cHum.MaxHealth) * 100 + 0.5))
+                or "Core dang mo"
+            return true, "DANG DIEN RA! " .. hpStr .. " - Pha ngay!"
+        end
+    end
+
+    local sea = features.getCurrentSeaName()
+    if sea ~= "Sea 2" then
+        return false, "Chi dien ra o Sea 2 (Chu ky 1h 30p | Hien tai: " .. sea .. ")"
+    end
+
+    local cycle = 5400 -- 1 gio 30 phut
+    local rem, sourceTag
+    if runtime.factoryLastSeen > 0 and (now - runtime.factoryLastSeen) < cycle then
+        rem = cycle - (now - runtime.factoryLastSeen)
+        sourceTag = "chinh xac theo dot vua roi"
+    else
+        local dgt = math.floor(workspace.DistributedGameTime or 0)
+        rem = cycle - (dgt % cycle)
+        sourceTag = "uoc tinh theo uptime server"
+    end
+    return false, string.format("Con ~%s (%s | Chu ky 1h30p)", features.formatDurationHMS(rem), sourceTag)
+end
+
+function features.getServerEventsSnapshot()
+    local hrp = getHRP()
+    local myPos = hrp and hrp.Position or nil
+
+    -- 1. Dao hiem & Trai roi (O(k), KHONG GetDescendants)
+    local islParts = {}
+    local function checkIsl(label, obj)
+        if obj and obj.Parent then
+            local pos = getInstancePos(obj)
+            local distStr = (myPos and pos) and string.format(" (%dm)", math.floor((myPos - pos).Magnitude)) or ""
+            table.insert(islParts, label .. distStr)
+        end
+    end
+    local mir = (runtime.mirage and runtime.mirage.Parent and runtime.mirage) or findIsland("Mirage Island")
+    local kit = (runtime.kitsune and runtime.kitsune.Parent and runtime.kitsune) or findIsland("Kitsune Island")
+    local pre = (runtime.prehistoric and runtime.prehistoric.Parent and runtime.prehistoric) or findIsland("Prehistoric Island")
+    checkIsl("Mirage", mir)
+    checkIsl("Kitsune", kit)
+    checkIsl("Prehistoric", pre)
+    local map = workspace:FindFirstChild("Map")
+    local wo = workspace:FindFirstChild("_WorldOrigin")
+    local locs = wo and wo:FindFirstChild("Locations")
+    local frozen = (map and map:FindFirstChild("FrozenDimension")) or (locs and locs:FindFirstChild("Frozen Dimension"))
+    checkIsl("Frozen Dimension", frozen)
+    if mir and runtime.cachedBlueGearPart and runtime.cachedBlueGearPart.Parent and runtime.cachedBlueGearPart.Transparency < 0.99 then
+        table.insert(islParts, "BLUE GEAR!")
+    end
+
+    local fruitNames = {}
+    for _, obj in ipairs(workspace:GetChildren()) do
+        if (obj:IsA("Tool") or obj:IsA("Model")) and (obj.Name:find("Fruit") or obj:GetAttribute("OriginalName")) then
+            table.insert(fruitNames, tostring(obj:GetAttribute("OriginalName") or obj.Name))
+        end
+    end
+    local islLine = (#islParts > 0) and ("Dao: " .. table.concat(islParts, ", ")) or "Dao hiem: Khong co"
+    local fruitLine = (#fruitNames > 0) and ("Trai roi: " .. table.concat(fruitNames, ", ")) or "Trai roi: Khong co"
+    local islandsDesc = islLine .. "\n" .. fruitLine
+
+    -- 2. Boss hiem & Elite trong server (O(k) trong Enemies & ReplicatedStorage)
+    local rareBossKeys = {
+        { pat = "rip_indra", label = "rip_indra" },
+        { pat = "dough king", label = "Dough King" },
+        { pat = "cake prince", label = "Cake Prince" },
+        { pat = "soul reaper", label = "Soul Reaper" },
+        { pat = "tyrant of the skies", label = "Tyrant of the Skies" },
+        { pat = "cursed captain", label = "Cursed Captain" },
+        { pat = "darkbeard", label = "Darkbeard" },
+        { pat = "leviathan", label = "Leviathan" },
+    }
+    local foundRare, seenRare = {}, {}
+    local eliteFound = nil
+    local totalBosses, seenBoss = 0, {}
+    for _, cont in ipairs({ workspace:FindFirstChild("Enemies"), ReplicatedStorage }) do
+        if cont then
+            for _, e in ipairs(cont:GetChildren()) do
+                if e:IsA("Model") and not seenBoss[e.Name] then
+                    local hum = e:FindFirstChildOfClass("Humanoid")
+                    local eHRP = e:FindFirstChild("HumanoidRootPart")
+                    if eHRP and (not hum or hum.Health > 0) then
+                        local low = e.Name:lower()
+                        if isEliteBossName(e.Name) then
+                            eliteFound = e.Name
+                        end
+                        if e.Name:find("%[Boss%]") or e.Name:find("Raid Boss") then
+                            seenBoss[e.Name] = true
+                            totalBosses += 1
+                        end
+                        for _, rb in ipairs(rareBossKeys) do
+                            if not seenRare[rb.label] and low:find(rb.pat, 1, true) then
+                                seenRare[rb.label] = true
+                                table.insert(foundRare, rb.label)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local eliteStr = eliteFound or "Chua spawn"
+    if runtime.eliteProgress ~= nil then
+        eliteStr = eliteStr .. string.format(" (Tien do: %d/30)", runtime.eliteProgress)
+    end
+    local rareStr = (#foundRare > 0) and table.concat(foundRare, ", ") or "Khong co"
+    local bossesDesc = string.format("Elite: %s\nBoss hiem: %s | Tong Boss: %d", eliteStr, rareStr, totalBosses)
+
+    return islandsDesc, bossesDesc
 end
 
 function features.scanYamaPull(myHRP)
@@ -6791,7 +7086,116 @@ function features.checkHakiColorDealer(silent)
     end)
 end
 
--- [U3] Auto Fishing (100% khop ReplicatedStorage.FishReplicated.FishingClient - dynamic Heartbeat)
+-- [U3] Auto Fishing (Remote 100% khop FishingClient/CatchingMinigame + Fallback Minigame + Luon lay Ruong)
+function features.getFishingRemotes()
+    local fr = ReplicatedStorage:FindFirstChild("FishReplicated")
+    if not (runtime.fishRemoteFunc and runtime.fishRemoteFunc.Parent) then
+        runtime.fishRemoteFunc = fr and fr:FindFirstChild("FishingRequest") or nil
+    end
+    if not (runtime.fishRemoteEvent and runtime.fishRemoteEvent.Parent) then
+        local rawNet = features.getNetRemote("RE/FishingRemote")
+        local rawFr = fr and fr:FindFirstChild("FishingRemote")
+        if rawNet and rawNet:IsA("RemoteEvent") then
+            runtime.fishRemoteEvent = rawNet
+        elseif rawFr and rawFr:IsA("RemoteEvent") then
+            runtime.fishRemoteEvent = rawFr
+        else
+            runtime.fishRemoteEvent = nil
+        end
+    end
+    return runtime.fishRemoteFunc, runtime.fishRemoteEvent
+end
+
+function features.updateFishStatus(text)
+    if text then
+        runtime.fishStatusText = text
+    end
+    if not uiRefs or not uiRefs.fishStatusPara or (Window and Window.Minimized) then return end
+    local full = string.format("%s | Da cau: %d | Ruong: %d", tostring(runtime.fishStatusText or "Dang nghi"), runtime.fishCaughtCount or 0, runtime.fishChestCount or 0)
+    if full ~= runtime.lastFishStatusText then
+        runtime.lastFishStatusText = full
+        pcall(function() uiRefs.fishStatusPara:SetDesc(full) end)
+    end
+end
+
+function features.findFishWaterPos(c, hrp, rod)
+    if runtime.cachedFishWaterFn == nil then
+        local ok, fn = pcall(function()
+            return require(ReplicatedStorage.Util.GetWaterHeightAtLocation)
+        end)
+        runtime.cachedFishWaterFn = (ok and type(fn) == "function") and fn or false
+    end
+    if runtime.cachedFishPosMod == nil then
+        local ok, mod = pcall(function()
+            return require(ReplicatedStorage.FishReplicated.FishingPosition)
+        end)
+        runtime.cachedFishPosMod = (ok and type(mod) == "table") and mod or false
+    end
+    local waterY = runtime.cachedFishWaterFn and runtime.cachedFishWaterFn(hrp.Position) or -4
+    local maxLaunch = math.min(tonumber(rod and rod:GetAttribute("MaxLaunchDistance")) or 32.5, 32.5)
+    local head = c:FindFirstChild("Head") or hrp
+    local ignoreList = { c, workspace:FindFirstChild("Characters"), workspace:FindFirstChild("Enemies") }
+
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    local cleaned = {}
+    for _, inst in ipairs(ignoreList) do
+        if inst then table.insert(cleaned, inst) end
+    end
+    rp.FilterDescendantsInstances = cleaned
+
+    local baseLook = hrp.CFrame.LookVector
+    local flatBase = Vector3.new(baseLook.X, 0, baseLook.Z)
+    if flatBase.Magnitude < 0.01 then flatBase = Vector3.new(0, 0, -1) end
+    flatBase = flatBase.Unit
+
+    local angles = { 0, 35, -35, 70, -70, 120, -120, 180 }
+    local scales = { 0.78, 0.55, 0.92 }
+    local foundPos = nil
+
+    for _, deg in ipairs(angles) do
+        local dir = (CFrame.Angles(0, math.rad(deg), 0) * flatBase)
+        for _, sc in ipairs(scales) do
+            local launchVec = dir * (maxLaunch * sc)
+            local fwdHit = workspace:Raycast(head.Position, launchVec, rp)
+            local endPt = fwdHit and fwdHit.Position or (head.Position + launchVec)
+            local downHit = workspace:Raycast(endPt + Vector3.new(0, 4, 0), Vector3.new(0, -500, 0), rp)
+            local hitPart = downHit and downHit.Instance or nil
+            local hitY = downHit and downHit.Position.Y or (waterY - 10)
+            local isWater = (hitPart ~= nil and CollectionService:HasTag(hitPart, "WaterBody")) or (hitY <= waterY)
+            if isWater and (downHit or hitY < waterY) then
+                foundPos = Vector3.new(endPt.X, math.max(hitY, waterY), endPt.Z)
+                break
+            end
+        end
+        if foundPos then break end
+    end
+
+    if not foundPos then return nil, nil, nil end
+
+    -- Ho tro cau tren thuyen (dung FishingPosition giong FishingClient goc)
+    local boatModel, boatLocalPos = nil, nil
+    local fp = runtime.cachedFishPosMod
+    if fp then
+        local hum = getHum(c)
+        local seatPart = hum and hum.SeatPart or nil
+        if not seatPart and type(fp.getBoatFloor) == "function" then
+            local okF, bf = pcall(fp.getBoatFloor, hrp.CFrame)
+            if okF then seatPart = bf end
+        end
+        if seatPart and type(fp.getBoatFromDescendant) == "function" then
+            local okB, bm = pcall(fp.getBoatFromDescendant, seatPart)
+            if okB and bm then
+                boatModel = bm
+                pcall(function()
+                    boatLocalPos = bm:GetPivot():PointToObjectSpace(foundPos)
+                end)
+            end
+        end
+    end
+    return foundPos, boatModel, boatLocalPos
+end
+
 function features.getFishingState()
     if runtime.cachedFishComp == false then return nil, nil end
     if not runtime.cachedFishComp then
@@ -6810,55 +7214,175 @@ function features.getFishingState()
     return fState, fCtrl
 end
 
-function features.syncFishingConn()
-    if cfg.autoFishingEnabled and not runtime.fishingConn then
-        runtime.fishingConn = RunService.Heartbeat:Connect(function()
-            if not state.alive or not cfg.autoFishingEnabled then return end
-            local fState = features.getFishingState()
-            if fState and fState.playing then
-                local goal = fState.fishPos or 0.5
-                if cfg.autoFishGrabTreasure and fState.treasurePos and (fState.treasureProgress or 0) < 1 then
-                    goal = math.clamp(fState.treasurePos + 0.02, 0.05, 0.95)
-                end
-                fState.playerPos = goal
-                fState.velocity = 0
-            end
+function features.handleRemoteFishBite(fishData)
+    if not cfg.autoFishingEnabled or runtime.fishCatchBusy then return end
+    local mode = tostring(cfg.autoFishMode or "Remote (Nhanh + Tu Nhat Ruong)")
+    if not mode:find("Remote", 1, true) then return end
+
+    local rf = features.getFishingRemotes()
+    if not rf then return end
+
+    runtime.fishCatchBusy = true
+    runtime.fishWaitingBite = false
+    local hasTreasure = (type(fishData) == "table") and (fishData.TreasureData ~= nil)
+    local isBoss = (type(fishData) == "table") and (fishData.BossBattle == true)
+    local fishName = (type(fishData) == "table" and fishData.Name) and tostring(fishData.Name) or "Ca"
+
+    features.updateFishStatus(hasTreasure and ("Can cau CO RUONG! (" .. fishName .. ")") or ("Dang keo: " .. fishName))
+
+    task.spawn(function()
+        -- 1. Phan hoi giat can ngay trong Fast Bite window
+        pcall(function() rf:InvokeServer("Catching", true, { fastBite = true }) end)
+
+        -- 2. Xu ly BossBattle (neu cau trung ca boss / su kien)
+        if isBoss then
+            task.wait(0.25)
+            pcall(function() rf:InvokeServer("ProceedBossBattle") end)
+            task.wait(0.2)
+            pcall(function() rf:InvokeServer("ProceedBossBattle") end)
+        end
+
+        -- 3. Gui ket qua bat ca = 100%, neu co Ruong & bat Uu tien Ruong thi gui treasureProgress = 1 (khong bao gio bo sot!)
+        local treasureProg = (cfg.autoFishGrabTreasure and hasTreasure) and 1 or 0
+        task.wait(hasTreasure and 0.4 or 0.18)
+
+        local okCatch, catchRes = pcall(function()
+            return rf:InvokeServer("Catch", 1, treasureProg, 1)
         end)
-    elseif not cfg.autoFishingEnabled and runtime.fishingConn then
-        pcall(function() runtime.fishingConn:Disconnect() end)
-        runtime.fishingConn = nil
+
+        -- 4. Don dep phao/ca de quang lai ngay
+        pcall(function() rf:InvokeServer("RemoveBobberFish") end)
+        pcall(function() rf:InvokeServer("ReeledIn") end)
+
+        if okCatch and catchRes then
+            runtime.fishCaughtCount = (runtime.fishCaughtCount or 0) + 1
+            if treasureProg == 1 then
+                runtime.fishChestCount = (runtime.fishChestCount or 0) + 1
+            end
+            features.updateFishStatus(treasureProg == 1 and ("Da cau: " .. fishName .. " + RUONG!") or ("Da cau: " .. fishName))
+        else
+            features.updateFishStatus("Bi hut / Server tu choi (" .. tostring(fishName) .. "), thu lai...")
+        end
+
+        runtime.fishCatchBusy = false
+        runtime.lastFishActionAt = os.clock()
+    end)
+end
+
+function features.syncFishingConn()
+    local isRemoteMode = tostring(cfg.autoFishMode or "Remote (Nhanh + Tu Nhat Ruong)"):find("Remote", 1, true) ~= nil
+
+    -- 1. Remote mode listener (dung Instance RE/FishingRemote that de OnClientEvent luon chay va Disconnect sach)
+    if cfg.autoFishingEnabled and isRemoteMode then
+        if not runtime.fishingRemoteConn then
+            local _, re = features.getFishingRemotes()
+            if re and typeof(re) == "Instance" and re:IsA("RemoteEvent") then
+                runtime.fishingRemoteConn = re.OnClientEvent:Connect(function(targetPlr, eventName, payload)
+                    if not state.alive or not cfg.autoFishingEnabled then return end
+                    if targetPlr ~= player then return end
+                    if eventName == "SpawnFishOnBob" then
+                        features.handleRemoteFishBite(payload)
+                    elseif eventName == "ResetBiting" then
+                        runtime.fishWaitingBite = false
+                    elseif eventName == "ReeledIn" then
+                        runtime.fishWaitingBite = false
+                    end
+                end)
+            end
+        end
+        if runtime.fishingConn then
+            pcall(function() runtime.fishingConn:Disconnect() end)
+            runtime.fishingConn = nil
+        end
+        features.updateFishStatus("Dang cho quang can (Remote)...")
+    -- 2. Minigame fallback listener (chi connect khi bat Auto Fishing + chon Minigame)
+    elseif cfg.autoFishingEnabled and not isRemoteMode then
+        if runtime.fishingRemoteConn then
+            pcall(function() runtime.fishingRemoteConn:Disconnect() end)
+            runtime.fishingRemoteConn = nil
+        end
+        if not runtime.fishingConn then
+            runtime.fishingConn = RunService.Heartbeat:Connect(function()
+                if not state.alive or not cfg.autoFishingEnabled then return end
+                local fState = features.getFishingState()
+                if fState and fState.playing then
+                    local goal = fState.fishPos or 0.5
+                    if cfg.autoFishGrabTreasure and fState.treasurePos and (fState.treasureProgress or 0) < 1 then
+                        goal = math.clamp(fState.treasurePos + 0.02, 0.05, 0.95)
+                        fState.treasureProgress = math.max(fState.treasureProgress or 0, 0.98)
+                    end
+                    fState.playerPos = goal
+                    fState.velocity = 0
+                end
+            end)
+        end
+        features.updateFishStatus("Dang chay che do Minigame...")
+    -- 3. Tat sach 100% khi Auto Fishing OFF (0 connection, 0 CPU)
+    else
+        if runtime.fishingConn then
+            pcall(function() runtime.fishingConn:Disconnect() end)
+            runtime.fishingConn = nil
+        end
+        if runtime.fishingRemoteConn then
+            pcall(function() runtime.fishingRemoteConn:Disconnect() end)
+            runtime.fishingRemoteConn = nil
+        end
+        runtime.fishWaitingBite = false
+        runtime.fishCatchBusy = false
+        runtime.fishCastBusy = false
+        runtime.fishNoBaitNotified = false
+        features.updateFishStatus("Dang nghi (Chua bat)")
     end
 end
 
 function features.stepFishingPoll()
     if not cfg.autoFishingEnabled then return end
     features.syncFishingConn()
-    local fState, fCtrl = features.getFishingState()
     local c = getChar()
     local hum = getHum(c)
     local hrp = getHRP(c)
     if not c or not hum or not hrp or hum.Health <= 0 then return end
 
     -- 1. Tu cam can cau neu dang trong balo
-    local hasRod = false
+    local rodTool = nil
     for _, t in ipairs(c:GetChildren()) do
-        if t:IsA("Tool") and t:FindFirstChild("FishingRodData") then hasRod = true break end
+        if t:IsA("Tool") and t:FindFirstChild("FishingRodData") then
+            rodTool = t
+            break
+        end
     end
-    if not hasRod then
+    if not rodTool then
         local bp = player:FindFirstChild("Backpack")
         if bp then
             for _, t in ipairs(bp:GetChildren()) do
                 if t:IsA("Tool") and t:FindFirstChild("FishingRodData") then
                     pcall(function() hum:EquipTool(t) end)
-                    hasRod = true
+                    rodTool = t
                     break
                 end
             end
         end
     end
 
-    -- 2. Neu bat Tu Bay Toi Diem Cau Ca (ActiveFishingSpots)
-    if cfg.autoFishGotoSpot and (not fState or not fState.playing) then
+    -- 2. Kiem tra moi cau (bait)
+    local fData = player:FindFirstChild("Data") and player.Data:FindFirstChild("FishingData")
+    local bait = fData and fData:GetAttribute("SelectedBait")
+    if bait == nil or bait == "None" then
+        features.updateFishStatus("Het moi cau (Bait)! Hay chon lai moi cau.")
+        if not runtime.fishNoBaitNotified then
+            runtime.fishNoBaitNotified = true
+            notify("Auto Fishing", "Ban chua chon hoac da het moi cau (SelectedBait = None)!", nil, 4)
+        end
+        return
+    else
+        runtime.fishNoBaitNotified = false
+    end
+
+    local isRemoteMode = tostring(cfg.autoFishMode or "Remote (Nhanh + Tu Nhat Ruong)"):find("Remote", 1, true) ~= nil
+    local fState, fCtrl = features.getFishingState()
+
+    -- 3. Neu bat Tu Bay Toi Diem Cau Ca (ActiveFishingSpots)
+    if cfg.autoFishGotoSpot and (not runtime.fishWaitingBite and not runtime.fishCatchBusy) and (not fState or not fState.playing) then
         local spots = workspace:FindFirstChild("ActiveFishingSpots")
         if spots then
             local bestPos, bestDist = nil, math.huge
@@ -6872,13 +7396,84 @@ function features.stepFishingPoll()
             if bestPos and bestDist > 40 then
                 runtime.extMovePos = bestPos + Vector3.new(0, 12, 0)
                 runtime.extStatusLabel = string.format("Auto Fishing | Bay toi diem cau (%dm)", math.floor(bestDist))
+                features.updateFishStatus(string.format("Bay toi diem cau (%dm)...", math.floor(bestDist)))
                 return
             end
         end
     end
 
-    if not fState or not fCtrl or fState.playing then return end
     local now = os.clock()
+
+    -- 4A. Che do Remote (100% khong freeze camera, bat ruong 100%)
+    if isRemoteMode then
+        if not rodTool then
+            features.updateFishStatus("Khong tim thay Can Cau (Fishing Rod)!")
+            return
+        end
+        local rf = features.getFishingRemotes()
+        if not rf then
+            features.updateFishStatus("Khong tim thay FishingRequest remote!")
+            return
+        end
+        if runtime.fishCatchBusy or runtime.fishCastBusy then return end
+
+        -- Backup: neu fState da bao ca can ma event bi truot thi xu ly ngay
+        if fState and fState.isBiting and fState.currentFish then
+            features.handleRemoteFishBite(fState.currentFish)
+            return
+        end
+
+        -- Neu dang cho ca can nhung qua 18s chua thay -> reset va quang lai
+        if runtime.fishWaitingBite then
+            if (now - (runtime.fishCastAt or 0)) < 18 then
+                return
+            end
+            runtime.fishWaitingBite = false
+            task.spawn(function()
+                pcall(function() rf:InvokeServer("ReeledIn") end)
+            end)
+        end
+
+        if (now - (runtime.lastFishActionAt or 0)) < 0.75 then return end
+
+        local waterPos, boatModel, boatLocalPos = features.findFishWaterPos(c, hrp, rodTool)
+        if not waterPos then
+            features.updateFishStatus("Khong thay mat nuoc quanh day! Hay dung gan nuoc.")
+            return
+        end
+
+        runtime.fishCastBusy = true
+        runtime.lastFishActionAt = now
+        task.spawn(function()
+            local okRod = true
+            if runtime.fishLastRod ~= rodTool then
+                okRod = pcall(function() rf:InvokeServer("RodEquipped") end)
+                if okRod then runtime.fishLastRod = rodTool end
+            end
+            pcall(function() rf:InvokeServer("StartCasting") end)
+            task.wait(0.24)
+            if not state.alive or not cfg.autoFishingEnabled then
+                runtime.fishCastBusy = false
+                return
+            end
+            local okCast, bobberId, rejected = pcall(function()
+                return rf:InvokeServer("CastLineAtLocation", waterPos, 100, true, boatModel, boatLocalPos)
+            end)
+            if okCast and bobberId and not rejected then
+                runtime.fishWaitingBite = true
+                runtime.fishCastAt = os.clock()
+                features.updateFishStatus("Da quang can (Remote) | Dang cho ca can...")
+            else
+                features.updateFishStatus("Quang can bi tu choi, thu lai sau 1s...")
+                pcall(function() rf:InvokeServer("ReeledIn") end)
+            end
+            runtime.fishCastBusy = false
+        end)
+        return
+    end
+
+    -- 4B. Che do Minigame goc (fallback)
+    if not fState or not fCtrl or fState.playing then return end
     if fState.isBiting and (now - (runtime.lastFishActionAt or 0) >= 0.35) then
         runtime.lastFishActionAt = now
         task.spawn(function()
@@ -6891,7 +7486,7 @@ function features.stepFishingPoll()
                 fCtrl:Deactivated()
             end)
         end)
-    elseif hasRod and fCtrl:IsIdle() and not fState.bobber and not fCtrl:IsInCombatOrBusy() and (now - (runtime.lastFishActionAt or 0) >= 1.5) then
+    elseif rodTool and fCtrl:IsIdle() and not fState.bobber and not fCtrl:IsInCombatOrBusy() and (now - (runtime.lastFishActionAt or 0) >= 1.5) then
         runtime.lastFishActionAt = now
         task.spawn(function()
             pcall(function()
@@ -7490,8 +8085,176 @@ end
 
 notify("J4F Blox Fruits", "Dang tai menu dan dan (4-5 giay) de giam giat khung hinh...", nil, 4)
 
--- ---------------- TAB 1/9: COMBAT & AURA ----------------
-if not waitLoadStage(1, 9, 0.42) then return end
+-- ---------------- TAB 1/10: STATUS (SERVER / FACTORY / PIRATE RAID / MOON) ----------------
+if not waitLoadStage(1, 10, 0.36) then return end
+do
+local TabStatus = wrapFluentTab(Window:AddTab({ Title = "Status", Icon = "activity" }))
+
+local SecStatEvents = TabStatus:Section("Thoi Gian Su Kien (Pirate Raid & Factory)")
+uiRefs.statusPirateRaidPara = SecStatEvents:Paragraph({
+    Title = "Pirate Raid (Castle - Sea 3)",
+    Desc = "Dang kiem tra...",
+})
+uiRefs.statusFactoryPara = SecStatEvents:Paragraph({
+    Title = "Factory Raid / Core (Sea 2)",
+    Desc = "Dang kiem tra...",
+})
+SecStatEvents:Button({
+    Title = "Check Thoi Gian Factory & Pirate Raid Ngay",
+    Desc = "Hien thong bao nhanh thoi gian con lai cua Pirate Raid (Sea 3) & Factory (Sea 2)",
+    Callback = function()
+        local _, pDesc = features.getPirateRaidStatus()
+        local _, fDesc = features.getFactoryStatus()
+        if uiRefs.updateStatusTab then uiRefs.updateStatusTab(true) end
+        notify("Factory & Pirate Raid", "Pirate Raid: " .. pDesc .. "\nFactory: " .. fDesc, nil, 6)
+    end,
+})
+
+local SecStatMoon = TabStatus:Section("Check Mat Trang (Moon Status)")
+uiRefs.statusMoonPara = SecStatMoon:Paragraph({
+    Title = "Mat Trang & Gio Game",
+    Desc = "Dang doc pha mat trang...",
+})
+SecStatMoon:Button({
+    Title = "Check Moon Ngay",
+    Desc = "Bao ngay pha trang, gio game va uoc tinh con bao lau den Full Moon",
+    Callback = function()
+        local _, _, _, info = features.getMoonInfo()
+        if uiRefs.updateStatusTab then uiRefs.updateStatusTab(true) end
+        notify("Check Moon", info and info.fullDesc or "Chua ro pha trang", nil, 6)
+    end,
+})
+
+local SecStatWorld = TabStatus:Section("Dao Hiem, Trai Roi & Boss Server")
+uiRefs.statusIslandsPara = SecStatWorld:Paragraph({
+    Title = "Dao Hiem & Trai Ac Quy",
+    Desc = "Dang quet...",
+})
+uiRefs.statusBossesPara = SecStatWorld:Paragraph({
+    Title = "Boss & Elite Trong Server",
+    Desc = "Dang quet...",
+})
+SecStatWorld:Button({
+    Title = "Lam Moi & Check Status Ngay",
+    Desc = "Cap nhat lai toan bo thong so trong tab Status va hien thong bao",
+    Callback = function()
+        if uiRefs.updateStatusTab then uiRefs.updateStatusTab(true) end
+        local islDesc, bossDesc = features.getServerEventsSnapshot()
+        notify("Server Status", islDesc .. "\n" .. bossDesc, nil, 6)
+    end,
+})
+SecStatWorld:Button({
+    Title = "Check Legendary Sword Dealer (Tu Xa)",
+    Desc = "Kiem tra xem Dealer kiem TTK co dang ban trong server khong",
+    Callback = function()
+        features.checkLegendarySwordDealer(false)
+    end,
+})
+SecStatWorld:Button({
+    Title = "Check Barista Haki Color (Tu Xa)",
+    Desc = "Kiem tra xem NPC ban mau Haki hiem co dang co trong server khong",
+    Callback = function()
+        features.checkHakiColorDealer(false)
+    end,
+})
+
+local SecStatServer = TabStatus:Section("Thong Tin Server")
+uiRefs.statusOverviewPara = SecStatServer:Paragraph({
+    Title = "Tong Quan Server",
+    Desc = "Dang tai thong tin server...",
+})
+SecStatServer:Button({
+    Title = "Copy JobId Server",
+    Desc = "Sao chep JobId server hien tai de gui ban be / rejoin",
+    Callback = function()
+        local jobId = tostring(game.JobId or "")
+        if jobId == "" then
+            notify("Server Status", "Khong lay duoc JobId server hien tai.", nil, 2.5)
+            return
+        end
+        local clipFn = setclipboard or toclipboard
+        if type(clipFn) == "function" then
+            local ok = pcall(clipFn, jobId)
+            notify("Server Status", ok and ("Da copy JobId: " .. jobId:sub(1, 14) .. "...") or "Khong the copy JobId.", nil, 2.5)
+        else
+            notify("Server Status", "JobId: " .. jobId, nil, 5)
+        end
+    end,
+})
+
+function uiRefs.updateStatusTab(force)
+    if not force and (Window and Window.Minimized) then return end
+
+    if uiRefs.statusPirateRaidPara then
+        local _, pDesc = features.getPirateRaidStatus()
+        if pDesc ~= runtime.lastStatusPirateText then
+            runtime.lastStatusPirateText = pDesc
+            pcall(function() uiRefs.statusPirateRaidPara:SetDesc(pDesc) end)
+        end
+    end
+
+    if uiRefs.statusFactoryPara then
+        local _, fDesc = features.getFactoryStatus()
+        if fDesc ~= runtime.lastStatusFactoryText then
+            runtime.lastStatusFactoryText = fDesc
+            pcall(function() uiRefs.statusFactoryPara:SetDesc(fDesc) end)
+        end
+    end
+
+    if uiRefs.statusMoonPara then
+        local _, _, _, mInfo = features.getMoonInfo()
+        local mDesc = (mInfo and mInfo.fullDesc) or "Chua ro pha trang"
+        if mDesc ~= runtime.lastStatusMoonText then
+            runtime.lastStatusMoonText = mDesc
+            pcall(function() uiRefs.statusMoonPara:SetDesc(mDesc) end)
+        end
+    end
+
+    if uiRefs.statusIslandsPara or uiRefs.statusBossesPara then
+        local islDesc, bossDesc = features.getServerEventsSnapshot()
+        if uiRefs.statusIslandsPara and islDesc ~= runtime.lastStatusIslandsText then
+            runtime.lastStatusIslandsText = islDesc
+            pcall(function() uiRefs.statusIslandsPara:SetDesc(islDesc) end)
+        end
+        if uiRefs.statusBossesPara and bossDesc ~= runtime.lastStatusBossesText then
+            runtime.lastStatusBossesText = bossDesc
+            pcall(function() uiRefs.statusBossesPara:SetDesc(bossDesc) end)
+        end
+    end
+
+    if uiRefs.statusOverviewPara then
+        local sea = features.getCurrentSeaName()
+        local plrCount = #Players:GetPlayers()
+        local maxPlr = Players.MaxPlayers or 12
+        local uptimeStr = features.formatDurationHMS(workspace.DistributedGameTime or 0)
+        local pingMs = nil
+        pcall(function()
+            local net = Stats and Stats:FindFirstChild("Network")
+            local item = net and net:FindFirstChild("ServerStatsItem")
+            local dataPing = item and item:FindFirstChild("Data Ping")
+            if dataPing then pingMs = math.floor(dataPing:GetValue() + 0.5) end
+        end)
+        local jobId = tostring(game.JobId or "")
+        local shortJob = (jobId ~= "") and jobId:sub(1, 12) or "N/A"
+        local oDesc = string.format(
+            "%s | Nguoi choi: %d/%d | Ping: %s\nServer Uptime: %s | JobId: %s",
+            sea,
+            plrCount,
+            maxPlr,
+            pingMs and (tostring(pingMs) .. "ms") or "N/A",
+            uptimeStr,
+            shortJob
+        )
+        if oDesc ~= runtime.lastStatusOverviewText then
+            runtime.lastStatusOverviewText = oDesc
+            pcall(function() uiRefs.statusOverviewPara:SetDesc(oDesc) end)
+        end
+    end
+end
+end
+
+-- ---------------- TAB 2/10: COMBAT & AURA ----------------
+if not waitLoadStage(2, 10, 0.36) then return end
 do
 local TabCombat = wrapFluentTab(Window:AddTab({ Title = "Combat & Aura", Icon = "swords" }))
 local SecCombatMelee = TabCombat:Section("Aura Melee / Sword")
@@ -7768,8 +8531,8 @@ bindSync(SecCombatBuffs:Toggle({
 pcall(function() Window:SelectTab(1) end)
 end
 
--- ---------------- TAB 2/9: PVP ----------------
-if not waitLoadStage(2, 9, 0.42) then return end
+-- ---------------- TAB 3/10: PVP ----------------
+if not waitLoadStage(3, 10, 0.36) then return end
 do
 local TabPvP = wrapFluentTab(Window:AddTab({ Title = "PvP", Icon = "crosshair" }))
 local SecPvpAim = TabPvP:Section("Aimbot & Target Lock")
@@ -8060,8 +8823,8 @@ bindSync(SecPvpSurvive:Toggle({
 }), function() return cfg.pvpAutoEnablePvp end)
 end
 
--- ---------------- TAB 3/9: FARM & BOSS ----------------
-if not waitLoadStage(3, 9, 0.42) then return end
+-- ---------------- TAB 4/10: FARM & BOSS ----------------
+if not waitLoadStage(4, 10, 0.36) then return end
 do
 local TabFarm = wrapFluentTab(Window:AddTab({ Title = "Farm & Boss", Icon = "skull" }))
 local SecFarmCore = TabFarm:Section("Dieu Khien & Thong So Farm")
@@ -8561,8 +9324,8 @@ uiRefs.autoDungeonToggle = bindSync(SecFarmRaid:Toggle({
 }), function() return cfg.autoDungeonEnabled end)
 end
 
--- ---------------- TAB 4/9: ISLANDS & TRIAL ----------------
-if not waitLoadStage(4, 9, 0.42) then return end
+-- ---------------- TAB 5/10: ISLANDS & TRIAL ----------------
+if not waitLoadStage(5, 10, 0.36) then return end
 do
 local TabIslands = wrapFluentTab(Window:AddTab({ Title = "Islands & Trial", Icon = "compass" }))
 local SecIslSecret = TabIslands:Section("Secret Islands (ESP & Tween)")
@@ -8860,8 +9623,8 @@ uiRefs.autoSoulGuitarToggle = bindSync(SecIslWeapons:Toggle({
 }), function() return cfg.autoSoulGuitarEnabled end)
 end
 
--- ---------------- TAB 5/9: FRUIT & SEA ----------------
-if not waitLoadStage(5, 9, 0.42) then return end
+-- ---------------- TAB 6/10: FRUIT & SEA ----------------
+if not waitLoadStage(6, 10, 0.36) then return end
 do
 local TabFruit = wrapFluentTab(Window:AddTab({ Title = "Fruit & Sea", Icon = "anchor" }))
 local SecFruitMain = TabFruit:Section("Trai Ac Quy & Berry")
@@ -9061,10 +9824,27 @@ SecSeaEvents:Button({
     end,
 })
 
-local SecFishing = TabFruit:Section("Auto Cau Ca - Fishing (U3)")
+local SecFishing = TabFruit:Section("Auto Cau Ca - Fishing Remote (U3)")
+uiRefs.fishStatusPara = SecFishing:Paragraph({
+    Title = "Trang Thai Cau Ca",
+    Desc = "Dang nghi (Chua bat) | Da cau: 0 | Ruong: 0",
+})
+bindSync(SecFishing:Dropdown({
+    Title = "Che Do Cau Ca",
+    Desc = "Remote cau truc tiep qua FishingRequest (nhanh, khong khoa camera, tu lay ruong)",
+    Values = { "Remote (Nhanh + Tu Nhat Ruong)", "Minigame (Giu Thanh)" },
+    Value = cfg.autoFishMode,
+    Callback = function(v)
+        local s = extractDropdownSingle(v)
+        if s then
+            cfg.autoFishMode = s
+            features.syncFishingConn()
+        end
+    end,
+}), function() return cfg.autoFishMode end)
 uiRefs.autoFishingToggle = bindSync(SecFishing:Toggle({
-    Title = "Auto Cau Ca (Tu Quang Can + Fast Bite + Bat Ca)",
-    Desc = "Tu cam can, giat ca ngay khi can cau va tu giu thanh minigame bat ca 100%",
+    Title = "Auto Cau Ca (Remote + Fast Bite + Bat Ca & Ruong)",
+    Desc = "Tu cam can, tu tim mat nuoc quanh day, quang max luc 100%, can la bat ngay + lay luon ruong",
     Value = cfg.autoFishingEnabled,
     Callback = function(v)
         cfg.autoFishingEnabled = v
@@ -9072,7 +9852,8 @@ uiRefs.autoFishingToggle = bindSync(SecFishing:Toggle({
     end,
 }), function() return cfg.autoFishingEnabled end)
 bindSync(SecFishing:Toggle({
-    Title = "Uu Tien Lay Ruong Kho Bau Tren Day Cau (Treasure)",
+    Title = "Luon Lay Ruong Kho Bau Khi Co (Treasure Chest)",
+    Desc = "Khi ca co TreasureData se tu dong gui tien do ruong 100% de nhat luon",
     Value = cfg.autoFishGrabTreasure,
     Callback = function(v) cfg.autoFishGrabTreasure = v end,
 }), function() return cfg.autoFishGrabTreasure end)
@@ -9314,8 +10095,8 @@ SecBoatBuy:Button({
 })
 end
 
--- ---------------- TAB 6/9: CRAFT, REN & VO ----------------
-if not waitLoadStage(6, 9, 0.42) then return end
+-- ---------------- TAB 7/10: CRAFT, REN & VO ----------------
+if not waitLoadStage(7, 10, 0.36) then return end
 do
 local TabWorkshop = wrapFluentTab(Window:AddTab({ Title = "Craft, Ren & Vo", Icon = "hammer" }))
 
@@ -9484,8 +10265,8 @@ SecLegendSwordHaki:Button({
 })
 end
 
--- ---------------- TAB 7/9: HITBOX ----------------
-if not waitLoadStage(7, 9, 0.42) then return end
+-- ---------------- TAB 8/10: HITBOX ----------------
+if not waitLoadStage(8, 10, 0.36) then return end
 do
 local TabHitbox = wrapFluentTab(Window:AddTab({ Title = "Hitbox", Icon = "box" }))
 local SecHitboxCfg = TabHitbox:Section("Cau Hinh Hitbox")
@@ -9575,8 +10356,8 @@ for _, pName in ipairs(bodyPartNames) do
 end
 end
 
--- ---------------- TAB 8/9: PLAYER & UTILS ----------------
-if not waitLoadStage(8, 9, 0.42) then return end
+-- ---------------- TAB 9/10: PLAYER & UTILS ----------------
+if not waitLoadStage(9, 10, 0.36) then return end
 do
 local TabUtils = wrapFluentTab(Window:AddTab({ Title = "Player & Utils", Icon = "user" }))
 local SecUtilTp = TabUtils:Section("Teleport Dao & NPC Thong Minh (U1)")
@@ -9871,8 +10652,8 @@ SecUtilMisc:Button({
 })
 end
 
--- ---------------- TAB 9/9: SETTINGS ----------------
-if not waitLoadStage(9, 9, 0.42) then return end
+-- ---------------- TAB 10/10: SETTINGS ----------------
+if not waitLoadStage(10, 10, 0.36) then return end
 do
 local TabSettings = wrapFluentTab(Window:AddTab({ Title = "Settings", Icon = "settings" }))
 local FPS_BOOST_CLASSES = {
@@ -10229,7 +11010,7 @@ SecSetSys:Button({
 })
 end
 
-if not waitLoadStage(9, 9, 0.36) then return end
+if not waitLoadStage(10, 10, 0.32) then return end
 
 --============================================================
 -- [16] MAIN LOOPS (HEARTBEAT TWEEN + FARM + BACKGROUND POLLERS)
@@ -11255,15 +12036,14 @@ spawnLoop(1.0, function()
         pcall(uiRefs.refreshPvpDropdowns)
     end
     uiRefs.updateServerStatus()
+    if uiRefs.updateStatusTab then uiRefs.updateStatusTab(false) end
     updateFruitESP()
     updateBerryESP()
     features.updateFlowerESP()
     features.updateMirageGearESP()
     if uiRefs.moonStatusPara and not (Window and Window.Minimized) then
-        local _, moonStr = features.getMoonInfo()
-        local clockH = math.floor(Lighting.ClockTime or 0)
-        local clockM = math.floor(((Lighting.ClockTime or 0) - clockH) * 60)
-        local mDesc = string.format("%s | Gio game: %02d:%02d", moonStr, clockH, clockM)
+        local _, moonStr, _, mInfo = features.getMoonInfo()
+        local mDesc = (mInfo and mInfo.fullDesc) or moonStr
         if mDesc ~= runtime.lastMoonStatusText then
             runtime.lastMoonStatusText = mDesc
             pcall(function() uiRefs.moonStatusPara:SetDesc(mDesc) end)
@@ -11557,6 +12337,7 @@ cleanupSelf = function()
     if uiRefs then uiRefs.activeSliderApply = nil end
     if runtime.blazeEmberConn then pcall(function() runtime.blazeEmberConn:Disconnect() end); runtime.blazeEmberConn = nil end
     if runtime.fishingConn then pcall(function() runtime.fishingConn:Disconnect() end); runtime.fishingConn = nil end
+    if runtime.fishingRemoteConn then pcall(function() runtime.fishingRemoteConn:Disconnect() end); runtime.fishingRemoteConn = nil end
     syncNoClipConns(false)
     for _, conn in ipairs(state.connections) do
         pcall(function() conn:Disconnect() end)
@@ -11636,6 +12417,7 @@ features.syncFishingConn()
 applyFastM1()
 uiRefs.updateFarmStatus()
 uiRefs.updateServerStatus()
+if uiRefs.updateStatusTab then uiRefs.updateStatusTab(true) end
 uiRefs.updateConfigStatus()
 updateEliteStatus()
-notify("J4F Blox Fruits", string.format("Da tai xong 9/9 tab (%.1fs)! Moi tinh nang da san sang.", os.clock() - loadStartedAt), nil, 4)
+notify("J4F Blox Fruits", string.format("Da tai xong 10/10 tab (%.1fs)! Moi tinh nang da san sang.", os.clock() - loadStartedAt), nil, 4)
