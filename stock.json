@@ -1,40 +1,48 @@
 {
-  "updatedAt": "2026-12-21T07:38:51.201Z",
+  "updatedAt": "2026-12-21T17:13:41.102Z",
   "source": "bloxfruitsvalues.com",
   "normal": {
-    "nextReset": "2026-12-21T08:00:00.000Z",
-    "changedAt": "2026-12-21T04:00:00.000Z",
+    "nextReset": "2026-12-21T20:00:00.000Z",
+    "changedAt": "2026-12-21T16:00:00.000Z",
     "previous": [],
     "fruits": [
       {
-        "name": "Bomb",
+        "name": "Spring",
         "rarity": "Common",
         "color": "#8d8d8d",
-        "beli": "$80,000",
-        "robux": "R$ 220",
-        "image": "./img/items/bomb.webp"
+        "beli": "$60,000",
+        "robux": "R$ 180",
+        "image": "./img/items/spring.webp"
       },
       {
-        "name": "Creation",
+        "name": "Flame",
+        "rarity": "Uncommon",
+        "color": "#1fc22d",
+        "beli": "$250,000",
+        "robux": "R$ 550",
+        "image": "./img/items/flame.webp"
+      },
+      {
+        "name": "Light",
+        "rarity": "Rare",
+        "color": "#2d6fc2",
+        "beli": "$650,000",
+        "robux": "R$ 1,100",
+        "image": "./img/items/light.webp"
+      },
+      {
+        "name": "Sound",
         "rarity": "Legendary",
         "color": "#c22d6f",
-        "beli": "$1,400,000",
-        "robux": "R$ 1,750",
-        "image": "./img/items/creation.webp"
-      },
-      {
-        "name": "Kitsune",
-        "rarity": "Mythical",
-        "color": "#c27a2d",
-        "beli": "$8,000,000",
-        "robux": "R$ 4,000",
-        "image": "./img/items/kitsune.webp"
+        "beli": "$1,700,000",
+        "robux": "R$ 1,900",
+        "image": "./img/items/sound.webp"
       }
     ]
   },
   "mirage": {
-    "nextReset": "2026-12-21T08:00:00.000Z",
-    "changedAt": "2026-12-21T06:00:00.000Z",
+    "nextReset": "2026-12-21T18:00:00.000Z",
+    "changedAt": "2026-12-21T16:00:00.000Z",
     "previous": [],
     "fruits": [
       {
@@ -62,33 +70,48 @@
         "image": "./img/items/smoke.webp"
       },
       {
-        "name": "Ice",
-        "rarity": "Uncommon",
-        "color": "#1fc22d",
-        "beli": "$350,000",
-        "robux": "R$ 750",
-        "image": "./img/items/ice.webp"
+        "name": "Spike",
+        "rarity": "Common",
+        "color": "#8d8d8d",
+        "beli": "$180,000",
+        "robux": "R$ 380",
+        "image": "./img/items/spike.webp"
       },
       {
-        "name": "Creation",
+        "name": "Buddha",
         "rarity": "Legendary",
         "color": "#c22d6f",
-        "beli": "$1,400,000",
-        "robux": "R$ 1,750",
-        "image": "./img/items/creation.webp"
-      },
-      {
-        "name": "Control",
-        "rarity": "Mythical",
-        "color": "#c27a2d",
-        "beli": "$9,000,000",
-        "robux": "R$ 4,000",
-        "image": "./img/items/control.webp"
+        "beli": "$1,200,000",
+        "robux": "R$ 1,650",
+        "image": "./img/items/buddha.webp"
       }
     ]
   },
   "history": {
     "normal": [
+      {
+        "at": "2026-12-21T04:00:00.000Z",
+        "fruits": [
+          {
+            "name": "Bomb",
+            "rarity": "Common",
+            "color": "#8d8d8d",
+            "image": "./img/items/bomb.webp"
+          },
+          {
+            "name": "Creation",
+            "rarity": "Legendary",
+            "color": "#c22d6f",
+            "image": "./img/items/creation.webp"
+          },
+          {
+            "name": "Kitsune",
+            "rarity": "Mythical",
+            "color": "#c27a2d",
+            "image": "./img/items/kitsune.webp"
+          }
+        ]
+      },
       {
         "at": "2026-12-21T00:00:00.000Z",
         "fruits": [
@@ -829,6 +852,47 @@
       }
     ],
     "mirage": [
+      {
+        "at": "2026-12-21T06:00:00.000Z",
+        "fruits": [
+          {
+            "name": "Spring",
+            "rarity": "Common",
+            "color": "#8d8d8d",
+            "image": "./img/items/spring.webp"
+          },
+          {
+            "name": "Bomb",
+            "rarity": "Common",
+            "color": "#8d8d8d",
+            "image": "./img/items/bomb.webp"
+          },
+          {
+            "name": "Smoke",
+            "rarity": "Common",
+            "color": "#8d8d8d",
+            "image": "./img/items/smoke.webp"
+          },
+          {
+            "name": "Ice",
+            "rarity": "Uncommon",
+            "color": "#1fc22d",
+            "image": "./img/items/ice.webp"
+          },
+          {
+            "name": "Creation",
+            "rarity": "Legendary",
+            "color": "#c22d6f",
+            "image": "./img/items/creation.webp"
+          },
+          {
+            "name": "Control",
+            "rarity": "Mythical",
+            "color": "#c27a2d",
+            "image": "./img/items/control.webp"
+          }
+        ]
+      },
       {
         "at": "2026-12-21T00:00:00.000Z",
         "fruits": [
