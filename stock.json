@@ -1,9 +1,9 @@
 {
-  "updatedAt": "2026-12-22T23:25:50.262Z",
+  "updatedAt": "2026-12-23T03:29:47.212Z",
   "source": "bloxfruitsvalues.com",
   "normal": {
-    "nextReset": "2026-12-23T00:00:00.000Z",
-    "changedAt": "2026-12-22T20:00:00.000Z",
+    "nextReset": "2026-12-23T04:00:00.000Z",
+    "changedAt": "2026-12-23T00:00:00.000Z",
     "previous": [],
     "fruits": [
       {
@@ -33,8 +33,8 @@
     ]
   },
   "mirage": {
-    "nextReset": "2026-12-23T00:00:00.000Z",
-    "changedAt": "2026-12-22T22:00:00.000Z",
+    "nextReset": "2026-12-23T04:00:00.000Z",
+    "changedAt": "2026-12-23T02:00:00.000Z",
     "previous": [],
     "fruits": [
       {
@@ -903,35 +903,6 @@
             "rarity": "Rare",
             "color": "#2d6fc2",
             "image": "./img/items/rubber.webp"
-          }
-        ]
-      },
-      {
-        "at": "2026-12-13T00:00:00.000Z",
-        "fruits": [
-          {
-            "name": "Bomb",
-            "rarity": "Common",
-            "color": "#8d8d8d",
-            "image": "./img/items/bomb.webp"
-          },
-          {
-            "name": "Smoke",
-            "rarity": "Common",
-            "color": "#8d8d8d",
-            "image": "./img/items/smoke.webp"
-          },
-          {
-            "name": "Flame",
-            "rarity": "Uncommon",
-            "color": "#1fc22d",
-            "image": "./img/items/flame.webp"
-          },
-          {
-            "name": "Sand",
-            "rarity": "Uncommon",
-            "color": "#1fc22d",
-            "image": "./img/items/sand.webp"
           }
         ]
       }
@@ -2190,23 +2161,6 @@
             "rarity": "Legendary",
             "color": "#c22d6f",
             "image": "./img/items/portal.webp"
-          }
-        ]
-      },
-      {
-        "at": "2026-12-13T02:00:00.000Z",
-        "fruits": [
-          {
-            "name": "Light",
-            "rarity": "Rare",
-            "color": "#2d6fc2",
-            "image": "./img/items/light.webp"
-          },
-          {
-            "name": "Rubber",
-            "rarity": "Rare",
-            "color": "#2d6fc2",
-            "image": "./img/items/rubber.webp"
           }
         ]
       }
