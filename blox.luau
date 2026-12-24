@@ -1110,16 +1110,20 @@ cfg.auraRadius = math.clamp(tonumber(cfg.auraRadius) or 500, 15, 500)
 do
 local Fluent
 do
+local urls = {
+"https://github.com/Mobimi/Fluent-quality-and-optimized/releases/latest/download/main.lua",
+"https://raw.githubusercontent.com/Mobimi/Fluent-quality-and-optimized/main/dist/main.lua",
+"https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua",
+}
+for i = 1, #urls do
 local ok, lib = pcall(function()
-return loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
+return loadstring(game:HttpGet(urls[i]))()
 end)
-if not ok or not lib then
-local ok2, lib2 = pcall(function()
-return loadstring(game:HttpGet("https://raw.githubusercontent.com/dawid-scripts/Fluent/master/main.lua"))()
-end)
-lib = ok2 and lib2 or nil
-end
+if ok and type(lib) == "table" and lib.CreateWindow then
 Fluent = lib
+break
+end
+end
 end
 if not Fluent then
 warn("[J4F] Khong the tai Fluent UI! Kiem tra ket noi mang hoac executor HttpGet.")
@@ -1132,6 +1136,8 @@ TabWidth = isMobile and 130 or 155,
 Size = isMobile and UDim2.fromOffset(480, 340) or UDim2.fromOffset(580, 440),
 Acrylic = cfg.uiAcrylic == true,
 Theme = cfg.uiTheme or "Dark",
+TabAnimation = false,
+MinimizeNotif = false,
 MinimizeKey = cfgMgr.resolveKeyCode(cfg.uiMinimizeKey, Enum.KeyCode.RightControl),
 })
 Hub.Fluent = Fluent
@@ -1158,7 +1164,6 @@ ch.Parent = newHolder
 end
 Window.ContainerHolder = newHolder
 oldHolder:Destroy()
-end
 if Window.ContainerBackMotor then
 pcall(function()
 if Window.ContainerBackMotor.destroy then Window.ContainerBackMotor:destroy()
@@ -1171,9 +1176,13 @@ destroy = function() end,
 onStep = function() end,
 }
 end
+end
 end)
 local notifyGui
 pcall(function()
+if Fluent.NotificationGUI and Fluent.NotificationGUI:IsA("ScreenGui") then
+Fluent.NotificationGUI.DisplayOrder = 1000
+else
 local fg = Fluent.GUI
 if fg and fg:IsA("ScreenGui") and fg.Parent then
 local ng = Instance.new("ScreenGui")
@@ -1190,6 +1199,7 @@ end
 end
 notifyGui = ng
 Hub.notifyGui = ng
+end
 end
 end)
 uiRefs.syncFns = {}
@@ -1500,11 +1510,17 @@ function Window.Minimize(self)
 self.Minimized = not self.Minimized
 closeDropdownPopup()
 stopSliderDrag()
+if Fluent.CloseDropdowns then
+pcall(Fluent.CloseDropdowns)
+end
 if Fluent.GUI and Fluent.GUI:IsA("ScreenGui") then
 self.Root.Visible = true
 Fluent.GUI.Enabled = not self.Minimized
 else
 self.Root.Visible = not self.Minimized
+end
+if Fluent.UseAcrylic and self.AcrylicPaint and self.AcrylicPaint.SetVisibility then
+pcall(self.AcrylicPaint.SetVisibility, (not self.Minimized) and Fluent.Acrylic)
 end
 if not self.Minimized then
 task.delay(0.12, function()
