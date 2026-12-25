@@ -1313,6 +1313,25 @@ or (Window.Root and Window.Root:FindFirstAncestorOfClass("ScreenGui"))
 local hubNotifGui = (Fluent.NotificationGUI and Fluent.NotificationGUI:IsA("ScreenGui")) and Fluent.NotificationGUI or nil
 Hub.fluentGui = hubGui
 Hub.fluentNotifGui = hubNotifGui
+pcall(function()
+local dedupRoots = {}
+local okH, g1 = pcall(function() return type(gethui) == "function" and gethui() or nil end)
+if okH and g1 then table.insert(dedupRoots, g1) end
+local okC, cg = pcall(function() return game:GetService("CoreGui") end)
+if okC and cg and cg ~= g1 then table.insert(dedupRoots, cg) end
+for _, root in ipairs(dedupRoots) do
+local okCh, chs = pcall(function() return root:GetChildren() end)
+if okCh and chs then
+for _, ch in ipairs(chs) do
+pcall(function()
+if ch ~= hubGui and ch ~= hubNotifGui and (ch.Name == "Fluent" or ch.Name == "FluentNotifications" or ch:GetAttribute("J4F_HubGui") == true) then
+ch:Destroy()
+end
+end)
+end
+end
+end
+end)
 if hubGui then
 pcall(function()
 if hubGui.Parent == nil then
