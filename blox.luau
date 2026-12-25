@@ -15,7 +15,7 @@ pcall(function()
 local g1 = (type(gethui) == "function" and pcall(gethui) and gethui()) or nil
 for _, root in ipairs({ g1, game:GetService("CoreGui") }) do
 if root then
-for _, gName in ipairs({ "J4F_FovOverlay", "J4F_NotifyGui", "J4F_TogglePill" }) do
+for _, gName in ipairs({ "J4F_FovOverlay", "J4F_NotifyGui", "J4F_TogglePill", "J4F_AfkOverlay" }) do
 local old = root:FindFirstChild(gName)
 if old then old:Destroy() end
 end
@@ -70,6 +70,15 @@ tweenAttachment = nil,
 tweenCurVel = Vector3.zero,
 tweenLastPos = nil,
 tweenRbCooldownUntil = 0,
+activeTween = nil,
+activeTweenGoal = nil,
+activeTweenSpeed = 0,
+activeTweenHrp = nil,
+origFog = nil,
+origMaxZoom = nil,
+afkOverlayGui = nil,
+rejoinConn = nil,
+adminHopConn = nil,
 gliding = false,
 noclipActive = false,
 noclipSteppedConn = nil,
@@ -311,27 +320,35 @@ end)
 end
 end
 end
+local function stopActiveTween()
+if state.activeTween then
+pcall(function() state.activeTween:Cancel() end)
+state.activeTween = nil
+end
+state.activeTweenGoal = nil
+state.activeTweenSpeed = 0
+state.activeTweenHrp = nil
+end
+Hub.stopActiveTween = stopActiveTween
 local function ensureAntiGravity(hrp, enabled)
 if enabled then
 if not hrp or not hrp.Parent then return end
-if not state.tweenAttachment or state.tweenAttachment.Parent ~= hrp then
-if state.tweenAttachment then pcall(function() state.tweenAttachment:Destroy() end) end
-state.tweenAttachment = Instance.new("Attachment")
-state.tweenAttachment.Name = "J4F_TweenAtt"
-state.tweenAttachment.Parent = hrp
+if state.tweenAttachment then
+pcall(function() state.tweenAttachment:Destroy() end)
+state.tweenAttachment = nil
 end
-if not state.tweenVelocity or state.tweenVelocity.Parent ~= hrp then
+if not state.tweenVelocity or state.tweenVelocity.Parent ~= hrp or not state.tweenVelocity:IsA("BodyVelocity") then
 if state.tweenVelocity then pcall(function() state.tweenVelocity:Destroy() end) end
-local lv = Instance.new("LinearVelocity")
-lv.Name = "J4F_AntiGrav"
-lv.Attachment0 = state.tweenAttachment
-lv.MaxForce = math.huge
-lv.VectorVelocity = Vector3.zero
-lv.RelativeTo = Enum.ActuatorRelativeTo.World
-lv.Parent = hrp
-state.tweenVelocity = lv
+local bv = Instance.new("BodyVelocity")
+bv.Name = "J4F_AntiGrav"
+bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+bv.Velocity = Vector3.zero
+bv.P = 1250
+bv.Parent = hrp
+state.tweenVelocity = bv
 end
 else
+stopActiveTween()
 local hadAntiGrav = (state.tweenVelocity ~= nil) or (state.tweenAttachment ~= nil)
 if not hadAntiGrav and state.tweenLastPos == nil and state.tweenCurVel == Vector3.zero then
 return
@@ -361,76 +378,44 @@ hum.Sit = false
 end
 setNoClip(true)
 ensureAntiGravity(hrp, true)
+hrp.AssemblyLinearVelocity = Vector3.zero
+hrp.AssemblyAngularVelocity = Vector3.zero
 local curPos = hrp.Position
-local stepDt = math.clamp(dt or 0.016, 0.004, 0.035)
-if state.tweenLastPos and state.tweenCurVel.Magnitude > 80 then
-local moved = curPos - state.tweenLastPos
-if moved.Magnitude > 40 and moved:Dot(state.tweenCurVel) < 0 then
-state.tweenRbCooldownUntil = os.clock() + 0.45
-state.tweenCurVel = Vector3.zero
-end
-end
 local diff = targetPos - curPos
 local dist = diff.Magnitude
-local isFarmHover = (allowCloseBurst ~= false)
-if dist <= 0.6 or (isFarmHover and dist <= 2.0) then
-state.tweenCurVel = Vector3.zero
-state.tweenLastPos = curPos
-if state.tweenVelocity then state.tweenVelocity.VectorVelocity = Vector3.zero end
-hrp.AssemblyLinearVelocity = Vector3.zero
-hrp.AssemblyAngularVelocity = Vector3.zero
-return dist <= 0.6
-end
-local direction = diff.Unit
-if direction.X ~= direction.X then return false end
-local baseSpeed = math.clamp(speed or 325, 80, 600)
+local baseSpeed = math.clamp(speed or 300, 80, 600)
 local _, yaw = hrp.CFrame:ToEulerAnglesYXZ()
-local uprightRot = CFrame.Angles(0, yaw, 0)
-if not isFarmHover and dist <= 1.5 then
+local destCF = CFrame.new(targetPos) * CFrame.Angles(0, yaw, 0)
+if dist <= 1.8 then
+stopActiveTween()
 state.tweenCurVel = Vector3.zero
 state.tweenLastPos = targetPos
-if state.tweenVelocity then state.tweenVelocity.VectorVelocity = Vector3.zero end
-hrp.AssemblyLinearVelocity = Vector3.zero
-hrp.AssemblyAngularVelocity = Vector3.zero
-hrp.CFrame = CFrame.new(targetPos) * uprightRot
+hrp.CFrame = destCF
 return true
 end
-if isFarmHover and dist <= 12 then
-if state.tweenVelocity then state.tweenVelocity.VectorVelocity = Vector3.zero end
-hrp.AssemblyLinearVelocity = Vector3.zero
-hrp.AssemblyAngularVelocity = Vector3.zero
-local step = math.min(math.clamp(dist * 16, 24, baseSpeed) * stepDt, dist)
-local nextPos = curPos + (direction * step)
-state.tweenCurVel = direction * (step / stepDt)
-state.tweenLastPos = nextPos
-hrp.CFrame = CFrame.new(nextPos) * uprightRot
+if dist <= 10 then
+stopActiveTween()
+local alpha = math.clamp((dt or 0.016) * 18, 0.2, 1)
+hrp.CFrame = hrp.CFrame:Lerp(destCF, alpha)
+state.tweenLastPos = hrp.Position
 return false
 end
-if isFarmHover and dist < 150 and os.clock() >= (state.tweenRbCooldownUntil or 0) then
-if state.tweenVelocity then state.tweenVelocity.VectorVelocity = Vector3.zero end
-hrp.AssemblyLinearVelocity = Vector3.zero
-hrp.AssemblyAngularVelocity = Vector3.zero
-local moveDist = math.min(math.max(baseSpeed, 1500) * stepDt, dist)
-local nextPos = curPos + (direction * moveDist)
-state.tweenCurVel = direction * baseSpeed
-state.tweenLastPos = nextPos
-hrp.CFrame = CFrame.new(nextPos) * uprightRot
+local tw = state.activeTween
+if tw and tw.PlaybackState == Enum.PlaybackState.Playing
+and state.activeTweenHrp == hrp
+and math.abs((state.activeTweenSpeed or 0) - baseSpeed) < 1
+and state.activeTweenGoal and (targetPos - state.activeTweenGoal).Magnitude < 3.0 then
 return false
 end
-if os.clock() < (state.tweenRbCooldownUntil or 0) then
-baseSpeed = math.min(baseSpeed * 0.80, 250)
-end
-local targetSpeed = (not isFarmHover and dist <= 24) and math.clamp(dist * 12, 24, baseSpeed) or baseSpeed
-local curSpeed = state.tweenCurVel.Magnitude
-local nextSpeed = curSpeed + (targetSpeed - curSpeed) * math.clamp(stepDt * 12, 0.15, 1)
-local moveDist = math.min(nextSpeed * stepDt, dist)
-local nextPos = curPos + (direction * moveDist)
-if state.tweenVelocity then state.tweenVelocity.VectorVelocity = Vector3.zero end
-hrp.AssemblyLinearVelocity = Vector3.zero
-hrp.AssemblyAngularVelocity = Vector3.zero
-state.tweenCurVel = direction * nextSpeed
-state.tweenLastPos = nextPos
-hrp.CFrame = CFrame.new(nextPos) * uprightRot
+stopActiveTween()
+local duration = math.max(dist / baseSpeed, 0.03)
+local newTw = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = destCF })
+state.activeTween = newTw
+state.activeTweenGoal = targetPos
+state.activeTweenSpeed = baseSpeed
+state.activeTweenHrp = hrp
+state.tweenLastPos = curPos
+newTw:Play()
 return false
 end
 local function glideToPosition(targetPos, speedOverride, stopCheck)
@@ -444,7 +429,7 @@ local dt = RunService.Heartbeat:Wait()
 hrp = getHRP()
 hum = getHum()
 if not hrp or not hum or hum.Health <= 0 then break end
-local liveSpeed = speedOverride or (cfg and cfg.tweenSpeed) or 325
+local liveSpeed = speedOverride or (cfg and cfg.tweenSpeed) or 300
 if stepMoveTowards(hrp, targetPos, liveSpeed, dt, false) then
 state.gliding = false
 ensureAntiGravity(hrp, false)
@@ -494,7 +479,7 @@ autoObservationEnabled = false,
 autoRaceV3Enabled = false,
 autoActiveV4Enabled = false,
 farmHeight = 15,
-tweenSpeed = 325,
+tweenSpeed = 300,
 bringMobEnabled = false,
 bringMobRadius = 400,
 autoKatakuriEnabled = false,
@@ -649,12 +634,23 @@ selectedTpNpc = "Blox Fruit Dealer",
 smartTpUsePortals = true,
 autoBuyHakiColorEnabled = false,
 autoFishingEnabled = false,
-autoFishMode = "Remote (Nhanh + Tu Nhat Ruong)",
+autoFishMode = "Instant Minigame (Chay -> Instant)",
 autoFishGrabTreasure = true,
 autoFishGotoSpot = false,
 autoFarmCandyEnabled = false,
 autoCandyHopEnabled = false,
 candyGiftEspEnabled = false,
+autoStatEnabled = false,
+statSelect = "Melee",
+statPointsPerTick = 5,
+autoSetSpawnEnabled = false,
+removeFogEnabled = false,
+infiniteZoomEnabled = false,
+disableDamageCounter = false,
+removeKenEffectEnabled = false,
+afkRenderMode = "Tat (Binh Thuong)",
+autoRejoinEnabled = false,
+autoHopAdminEnabled = false,
 webhookEnabled = false,
 webhookUrl = "",
 webhookEvents = {
@@ -828,6 +824,12 @@ fishCastAt = 0,
 fishCaughtCount = 0,
 fishChestCount = 0,
 fishNoBaitNotified = false,
+fishLastBiteClick = 0,
+fishWasPlaying = false,
+fishPlayingHadChest = false,
+lastSetSpawnAt = 0,
+lastCandyUiAt = 0,
+lastCandyStatusText = "",
 fishStatusText = "Dang nghi (Chua bat)",
 lastFishStatusText = "",
 lastBerryClaim = 0,
@@ -975,6 +977,9 @@ cfgMgr.PREF_KEYS = {
 "selectedTpIsland", "selectedTpNpc", "smartTpUsePortals",
 "autoBuyHakiColorEnabled", "autoFishMode", "autoFishGrabTreasure", "autoFishGotoSpot",
 "autoCandyHopEnabled", "candyGiftEspEnabled",
+"statSelect", "statPointsPerTick", "autoSetSpawnEnabled", "removeFogEnabled",
+"infiniteZoomEnabled", "disableDamageCounter", "removeKenEffectEnabled",
+"autoRejoinEnabled", "autoHopAdminEnabled",
 "webhookEnabled", "webhookUrl", "webhookEvents",
 }
 cfgMgr.FARM_TOGGLE_KEYS = {
@@ -988,7 +993,7 @@ cfgMgr.FARM_TOGGLE_KEYS = {
 "autoPirateRaidEnabled", "autoFactoryEnabled", "autoTrialV4Enabled",
 "autoBlazeEmberEnabled", "autoDojoTrainerEnabled", "autoDragonTalonV2Enabled", "autoDracoUpgradeEnabled",
 "autoGrabFruitEnabled", "autoBossSwordEnabled", "autoFishingEnabled",
-"autoFarmCandyEnabled",
+"autoFarmCandyEnabled", "autoStatEnabled",
 "islandTweenEnabled", "autoChestMirage",
 "flyBoatEnabled", "hitboxEnabled", "pvpAimEnabled", "pvpSkyEvadeEnabled", "pvpSpectateEnabled",
 "tpEnabled", "infinityJumpEnabled", "jumpHeightEnabled",
@@ -998,6 +1003,10 @@ local defVal = cfgMgr.defaults[key]
 if defVal == nil or rawVal == nil then return end
 if key == "auraRadius" and type(rawVal) == "number" then
 cfg.auraRadius = math.clamp(rawVal, 15, 500)
+return
+end
+if key == "autoFishMode" and rawVal == "Minigame (Giu Thanh)" then
+cfg.autoFishMode = "Instant Minigame (Chay -> Instant)"
 return
 end
 if key == "selectedBosses" or key == "pvpWhitelist" or key == "pvpBlacklist"
@@ -7741,7 +7750,9 @@ runtime.lastFishActionAt = os.clock()
 end)
 end
 function features.syncFishingConn()
-local isRemoteMode = tostring(cfg.autoFishMode or "Remote (Nhanh + Tu Nhat Ruong)"):find("Remote", 1, true) ~= nil
+local mode = tostring(cfg.autoFishMode or "Instant Minigame (Chay -> Instant)")
+local isRemoteMode = mode:find("Remote", 1, true) ~= nil
+local isInstantMinigame = mode:find("Instant", 1, true) ~= nil
 if cfg.autoFishingEnabled and isRemoteMode then
 if not runtime.fishingRemoteConn then
 local _, re = features.getFishingRemotes()
@@ -7763,6 +7774,8 @@ if runtime.fishingConn then
 pcall(function() runtime.fishingConn:Disconnect() end)
 runtime.fishingConn = nil
 end
+runtime.fishWasPlaying = false
+runtime.fishPlayingHadChest = false
 features.updateFishStatus("Dang cho quang can (Remote)...")
 elseif cfg.autoFishingEnabled and not isRemoteMode then
 if runtime.fishingRemoteConn then
@@ -7772,19 +7785,63 @@ end
 if not runtime.fishingConn then
 runtime.fishingConn = RunService.Heartbeat:Connect(function()
 if not state.alive or not cfg.autoFishingEnabled then return end
-local fState = features.getFishingState()
-if fState and fState.playing then
+local curMode = tostring(cfg.autoFishMode or "Instant Minigame (Chay -> Instant)")
+local curInstant = curMode:find("Instant", 1, true) ~= nil
+local fState, fCtrl = features.getFishingState()
+if not fState then return end
+if fState.playing then
+runtime.fishWasPlaying = true
+local hasChest = (fState.treasurePos ~= nil) or (type(fState.currentFish) == "table" and fState.currentFish.TreasureData ~= nil)
+if hasChest then
+runtime.fishPlayingHadChest = true
+end
+fState.velocity = 0
+if curInstant then
+fState.playerPos = fState.fishPos or 0.5
+if cfg.autoFishGrabTreasure and hasChest then
+fState.treasureProgress = 1
+end
+fState.progress = 1
+features.updateFishStatus(hasChest and "Minigame Instant (Co Ruong)!" or "Minigame Instant!")
+else
 local goal = fState.fishPos or 0.5
 if cfg.autoFishGrabTreasure and fState.treasurePos and (fState.treasureProgress or 0) < 1 then
 goal = math.clamp(fState.treasurePos + 0.02, 0.05, 0.95)
 fState.treasureProgress = math.max(fState.treasureProgress or 0, 0.98)
 end
 fState.playerPos = goal
-fState.velocity = 0
+end
+return
+end
+if runtime.fishWasPlaying then
+runtime.fishWasPlaying = false
+runtime.fishCaughtCount = (runtime.fishCaughtCount or 0) + 1
+if runtime.fishPlayingHadChest and cfg.autoFishGrabTreasure then
+runtime.fishChestCount = (runtime.fishChestCount or 0) + 1
+end
+runtime.fishPlayingHadChest = false
+runtime.fishCastAt = 0
+runtime.lastFishActionAt = os.clock()
+features.updateFishStatus("Da cau xong! Chuan bi tha moi tiep...")
+return
+end
+if fState.isBiting then
+local now = os.clock()
+if fCtrl and (now - (runtime.fishLastBiteClick or 0)) >= 0.35 then
+runtime.fishLastBiteClick = now
+features.updateFishStatus("Phat hien dau ! -> Giat can vao Minigame...")
+task.spawn(function()
+pcall(function()
+fCtrl:Activated()
+task.wait(0.05)
+fCtrl:Deactivated()
+end)
+end)
+end
 end
 end)
 end
-features.updateFishStatus("Dang chay che do Minigame...")
+features.updateFishStatus(isInstantMinigame and "Che do Instant Minigame (Tha chay -> ! -> Instant)" or "Dang chay che do Minigame thuong...")
 else
 if runtime.fishingConn then
 pcall(function() runtime.fishingConn:Disconnect() end)
@@ -7794,9 +7851,12 @@ if runtime.fishingRemoteConn then
 pcall(function() runtime.fishingRemoteConn:Disconnect() end)
 runtime.fishingRemoteConn = nil
 end
+runtime.fishWasPlaying = false
+runtime.fishPlayingHadChest = false
 runtime.fishWaitingBite = false
 runtime.fishCatchBusy = false
 runtime.fishCastBusy = false
+runtime.fishCastAt = 0
 runtime.fishNoBaitNotified = false
 features.updateFishStatus("Dang nghi (Chua bat)")
 end
@@ -7839,7 +7899,7 @@ return
 else
 runtime.fishNoBaitNotified = false
 end
-local isRemoteMode = tostring(cfg.autoFishMode or "Remote (Nhanh + Tu Nhat Ruong)"):find("Remote", 1, true) ~= nil
+local isRemoteMode = tostring(cfg.autoFishMode or "Instant Minigame (Chay -> Instant)"):find("Remote", 1, true) ~= nil
 local fState, fCtrl = features.getFishingState()
 if cfg.autoFishGotoSpot and (not runtime.fishWaitingBite and not runtime.fishCatchBusy) and (not fState or not fState.playing) then
 local spots = workspace:FindFirstChild("ActiveFishingSpots")
@@ -7921,20 +7981,23 @@ end)
 return
 end
 if not fState or not fCtrl or fState.playing then return end
-if fState.isBiting and (now - (runtime.lastFishActionAt or 0) >= 0.35) then
+if (fState.bobber or fState.isBobbing) and not fState.isBiting and (runtime.fishCastAt or 0) > 0 and (now - runtime.fishCastAt) > 22 then
+runtime.fishCastAt = 0
 runtime.lastFishActionAt = now
+features.updateFishStatus("Qua 22s chua can -> thu can tha lai...")
 task.spawn(function()
-if fState.RemoteFunction then
-pcall(function() fState.RemoteFunction:InvokeServer("Catching", true, { fastBite = true }) end)
-end
 pcall(function()
 fCtrl:Activated()
 task.wait(0.05)
 fCtrl:Deactivated()
 end)
 end)
-elseif rodTool and fCtrl:IsIdle() and not fState.bobber and not fCtrl:IsInCombatOrBusy() and (now - (runtime.lastFishActionAt or 0) >= 1.5) then
+return
+end
+if rodTool and fCtrl:IsIdle() and not fState.bobber and not fState.isBobbing and not fState.isThrowing and not fState.isBiting and not fCtrl:IsInCombatOrBusy() and (now - (runtime.lastFishActionAt or 0) >= 0.9) then
 runtime.lastFishActionAt = now
+runtime.fishCastAt = now
+features.updateFishStatus("Da tha moi (Chay) | Dang cho dau ! ...")
 task.spawn(function()
 pcall(function()
 fCtrl:Activated()
@@ -9489,6 +9552,229 @@ fb.origEffects[inst] = nil
 end
 end
 end
+function uiRefs.setRemoveFog(enabled)
+if enabled then
+if not state.origFog then
+local atmosList = {}
+for _, v in ipairs(Lighting:GetChildren()) do
+if v:IsA("Atmosphere") then
+table.insert(atmosList, { obj = v, density = v.Density, haze = v.Haze })
+end
+end
+state.origFog = {
+fogEnd = Lighting.FogEnd,
+fogStart = Lighting.FogStart,
+atmos = atmosList,
+}
+end
+pcall(function()
+Lighting.FogEnd = 1e9
+Lighting.FogStart = 0
+for _, item in ipairs(state.origFog.atmos) do
+if item.obj and item.obj.Parent then
+item.obj.Density = 0
+item.obj.Haze = 0
+end
+end
+end)
+elseif state.origFog then
+pcall(function()
+Lighting.FogEnd = state.origFog.fogEnd
+Lighting.FogStart = state.origFog.fogStart
+for _, item in ipairs(state.origFog.atmos) do
+if item.obj and item.obj.Parent then
+item.obj.Density = item.density
+item.obj.Haze = item.haze
+end
+end
+end)
+state.origFog = nil
+end
+end
+function uiRefs.setInfiniteZoom(enabled)
+if enabled then
+if state.origMaxZoom == nil then
+pcall(function() state.origMaxZoom = player.CameraMaxZoomDistance end)
+end
+pcall(function() player.CameraMaxZoomDistance = 1500 end)
+elseif state.origMaxZoom ~= nil then
+pcall(function() player.CameraMaxZoomDistance = state.origMaxZoom end)
+state.origMaxZoom = nil
+end
+end
+function uiRefs.setDisableDamageCounter(enabled)
+local wantEnabled = not (enabled == true)
+pcall(function()
+local assets = ReplicatedStorage:FindFirstChild("Assets")
+local guiDir = assets and assets:FindFirstChild("GUI")
+local tmpl = guiDir and guiDir:FindFirstChild("DamageCounter")
+if tmpl then
+if tmpl:IsA("BillboardGui") or tmpl:IsA("ScreenGui") then
+tmpl.Enabled = wantEnabled
+elseif tmpl:IsA("GuiObject") then
+tmpl.Visible = wantEnabled
+end
+end
+local pg = player:FindFirstChild("PlayerGui")
+if pg then
+for _, ch in ipairs(pg:GetChildren()) do
+if ch.Name == "DamageCounter" then
+if ch:IsA("ScreenGui") or ch:IsA("BillboardGui") then
+ch.Enabled = wantEnabled
+elseif ch:IsA("GuiObject") then
+ch.Visible = wantEnabled
+end
+end
+end
+end
+end)
+end
+function uiRefs.setRemoveKenEffect(enabled)
+pcall(function()
+local wantOn = (enabled == true)
+for _, name in ipairs({ "KenColor", "ColorCorrection", "Blur" }) do
+local obj = Lighting:FindFirstChild(name)
+if obj and obj:IsA("PostEffect") then
+if wantOn then
+if obj.Name == "KenColor" or (obj:IsA("BlurEffect") and obj.Size > 0) then
+obj.Enabled = false
+elseif obj:IsA("ColorCorrectionEffect") and obj.TintColor ~= Color3.new(1, 1, 1) and obj.Name:lower():find("ken") then
+obj.Enabled = false
+end
+elseif obj.Name == "KenColor" then
+obj.Enabled = true
+end
+end
+end
+local pg = player:FindFirstChild("PlayerGui")
+local kenGui = pg and (pg:FindFirstChild("Ken") or pg:FindFirstChild("ObservationOverlay"))
+if kenGui then
+if kenGui:IsA("ScreenGui") then
+kenGui.Enabled = not wantOn
+elseif kenGui:IsA("GuiObject") then
+kenGui.Visible = not wantOn
+end
+end
+end)
+end
+function uiRefs.setAfkRenderMode(mode)
+if state.afkOverlayGui then
+pcall(function() state.afkOverlayGui:Destroy() end)
+state.afkOverlayGui = nil
+end
+if not mode or mode == "Tat (Binh Thuong)" then
+pcall(function() RunService:Set3dRenderingEnabled(true) end)
+return
+end
+local isWhite = tostring(mode):find("Trang", 1, true) ~= nil
+pcall(function()
+local root = (type(gethui) == "function" and pcall(gethui) and gethui()) or game:GetService("CoreGui")
+local old = root:FindFirstChild("J4F_AfkOverlay")
+if old then old:Destroy() end
+local sg = Instance.new("ScreenGui")
+sg.Name = "J4F_AfkOverlay"
+sg.IgnoreGuiInset = true
+sg.ResetOnSpawn = false
+sg.DisplayOrder = 50
+sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+local bg = Instance.new("Frame")
+bg.Size = UDim2.fromScale(1, 1)
+bg.BackgroundColor3 = isWhite and Color3.new(1, 1, 1) or Color3.new(0, 0, 0)
+bg.BorderSizePixel = 0
+bg.Parent = sg
+local btn = Instance.new("TextButton")
+btn.Size = UDim2.fromOffset(180, 34)
+btn.Position = UDim2.new(0.5, -90, 0, 18)
+btn.BackgroundColor3 = isWhite and Color3.fromRGB(30, 30, 35) or Color3.fromRGB(235, 235, 240)
+btn.TextColor3 = isWhite and Color3.new(1, 1, 1) or Color3.new(0, 0, 0)
+btn.Font = Enum.Font.GothamSemibold
+btn.TextSize = 13
+btn.Text = "Tat Man Hinh AFK"
+btn.AutoButtonColor = true
+btn.Parent = sg
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 8)
+corner.Parent = btn
+btn.MouseButton1Click:Connect(function()
+cfg.afkRenderMode = "Tat (Binh Thuong)"
+uiRefs.setAfkRenderMode("Tat (Binh Thuong)")
+if uiRefs.syncAll then uiRefs.syncAll() end
+end)
+sg.Parent = root
+state.afkOverlayGui = sg
+RunService:Set3dRenderingEnabled(false)
+end)
+end
+function features.syncAutoRejoin()
+if state.rejoinConn then
+pcall(function() state.rejoinConn:Disconnect() end)
+state.rejoinConn = nil
+end
+if not cfg.autoRejoinEnabled then return end
+pcall(function()
+local cg = game:GetService("CoreGui")
+local promptGui = cg:FindFirstChild("RobloxPromptGui")
+local overlay = promptGui and promptGui:FindFirstChild("promptOverlay")
+if overlay then
+state.rejoinConn = overlay.ChildAdded:Connect(function(ch)
+if state.alive and cfg.autoRejoinEnabled and ch.Name == "ErrorPrompt" then
+task.wait(1.5)
+if state.alive and cfg.autoRejoinEnabled then
+pcall(function() TeleportService:Teleport(game.PlaceId, player) end)
+end
+end
+end)
+end
+end)
+end
+function features.syncAdminHop()
+if state.adminHopConn then
+pcall(function() state.adminHopConn:Disconnect() end)
+state.adminHopConn = nil
+end
+if not cfg.autoHopAdminEnabled then return end
+state.adminHopConn = Players.PlayerAdded:Connect(function(p)
+if not state.alive or not cfg.autoHopAdminEnabled or p == player then return end
+local isAdmin = false
+pcall(function()
+if p:GetAttribute("Admin") == true or p:GetRankInGroup(4372130) >= 100 then
+isAdmin = true
+end
+end)
+if isAdmin then
+notify("Anti Admin", "Phat hien Admin vao server (" .. p.Name .. "), dang hop ngay!", nil, 4)
+if Hub.executeHop then Hub.executeHop() end
+end
+end)
+end
+function features.stepAutoStat()
+if not cfg.autoStatEnabled then return end
+local data = player:FindFirstChild("Data")
+local pts = data and data:FindFirstChild("Points")
+if not pts or pts.Value <= 0 then return end
+local commF = getCommF()
+if not commF then return end
+local amt = math.min(pts.Value, math.max(1, math.floor(tonumber(cfg.statPointsPerTick) or 5)))
+pcall(function() commF:InvokeServer("AddPoint", cfg.statSelect or "Melee", amt) end)
+end
+function features.updateCandyStatus()
+if not uiRefs or not uiRefs.candyStatusPara or (Window and Window.Minimized) or uiRefs.activeTabIndex ~= 4 then return end
+local candies = 0
+pcall(function()
+local data = player:FindFirstChild("Data")
+local cVal = data and data:FindFirstChild("Candies")
+if cVal and tonumber(cVal.Value) then
+candies = tonumber(cVal.Value)
+else
+candies = tonumber(player:GetAttribute("Candies")) or tonumber(player:GetAttribute("Candy")) or 0
+end
+end)
+local desc = string.format("Candies: %d | Hop qua da pha: %d", candies, runtime.autoCandyBoxesBroken or 0)
+if desc ~= runtime.lastCandyStatusText then
+runtime.lastCandyStatusText = desc
+pcall(function() uiRefs.candyStatusPara:SetDesc(desc) end)
+end
+end
 function uiRefs.updateConfigStatus()
 if not uiRefs.configStatusPara then return end
 local autoStr = cfg.autoSaveConfig and "BAT (tu luu sau 0.6s)" or "TAT"
@@ -9507,6 +9793,7 @@ uiRefs.updateStatusTab(true)
 elseif idx == 4 then
 if uiRefs.updateFarmStatus then uiRefs.updateFarmStatus() end
 if Hub.updateEliteStatus then Hub.updateEliteStatus() end
+if features.updateCandyStatus then features.updateCandyStatus() end
 elseif idx == 5 and uiRefs.moonStatusPara then
 local _, moonStr, _, mInfo = features.getMoonInfo()
 local mDesc = (mInfo and mInfo.fullDesc) or moonStr
@@ -9532,6 +9819,13 @@ Fluent.MinimizeKey = kc
 Window.MinimizeKey = kc
 end)
 uiRefs.setFpsBoost(cfg.fpsBoostEnabled == true)
+uiRefs.setRemoveFog(cfg.removeFogEnabled == true)
+uiRefs.setInfiniteZoom(cfg.infiniteZoomEnabled == true)
+uiRefs.setDisableDamageCounter(cfg.disableDamageCounter == true)
+uiRefs.setRemoveKenEffect(cfg.removeKenEffectEnabled == true)
+uiRefs.setAfkRenderMode(cfg.afkRenderMode)
+features.syncAutoRejoin()
+features.syncAdminHop()
 if Hub.syncSilentAimHook then Hub.syncSilentAimHook() end
 if cfg.autoShootGunEnabled or cfg.smartMasteryEnabled then
 if Hub.ensureGunTargetHook then Hub.ensureGunTargetHook() end
@@ -9571,7 +9865,21 @@ local extractDropdownSingle = Hub.extractDropdownSingle
 local extractDropdownItems = Hub.extractDropdownItems
 local bindSync = Hub.bindSync
 local loadStartedAt = os.clock()
-uiRefs.registerTab(1, "Status", "activity", function(TabStatus)
+uiRefs.registerTab(1, "Trang Thai", "home", function(TabStatus)
+local SecQuick = TabStatus:Section("Thao Tac Nhanh (Quick Actions)")
+SecQuick:Button({
+Title = "Dung Moi Auto Farm (1 Click)",
+Desc = "Tat nhanh tat ca farm, aura, tween dao va tha quai",
+Callback = function() if uiRefs.stopAllFarm then uiRefs.stopAllFarm() end end,
+})
+SecQuick:Button({
+Title = "Vao Hai Tac (Pirates)",
+Callback = function() local c = getCommF(); if c then pcall(function() c:InvokeServer("SetTeam", "Pirates") end) end end,
+})
+SecQuick:Button({
+Title = "Vao Hai Quan (Marines)",
+Callback = function() local c = getCommF(); if c then pcall(function() c:InvokeServer("SetTeam", "Marines") end) end end,
+})
 local SecStatEvents = TabStatus:Section("Thoi Gian Su Kien (Pirate Raid & Factory)")
 uiRefs.statusPirateRaidPara = SecStatEvents:Paragraph({ Title = "Pirate Raid (Castle - Sea 3)", Desc = "Dang kiem tra..." })
 uiRefs.statusFactoryPara = SecStatEvents:Paragraph({ Title = "Factory Raid / Core (Sea 2)", Desc = "Dang kiem tra..." })
@@ -9636,7 +9944,7 @@ end
 end,
 })
 end, true)
-uiRefs.registerTab(2, "Combat & Aura", "swords", function(TabCombat)
+uiRefs.registerTab(2, "Chien Dau", "swords", function(TabCombat)
 local SecMelee = TabCombat:Section("Aura Melee / Sword")
 SecMelee:CfgDropdown("autoEquipType", "Auto Equip Khi Farm", { "Melee", "Sword", "Blox Fruit", "Gun" })
 SecMelee:CfgToggle("autoEquipEnabled", "Auto Equip Khi Khong Dung Farm", "Tu cam vu khi da chon khi Aura bat gap quai")
@@ -9715,6 +10023,7 @@ SecBuffs:CfgToggle("autoBusoEnabled", "Auto Buso Haki")
 SecBuffs:CfgToggle("autoObservationEnabled", "Auto Observation (Haki Quan Sat)", "Tu bat Ken khi con song, khong bi break va chua bat", function(v) if v then Hub.tryActivateObservation(getChar()) end end)
 SecBuffs:CfgToggle("autoRaceV3Enabled", "Auto Race V3")
 SecBuffs:CfgToggle("autoActiveV4Enabled", "Auto Active Race V4", "Bat theo su kien day thanh RaceEnergy (tranh loi khi chet)", function(v) if v then Hub.tryActivateRaceV4(getChar()) end end)
+SecBuffs:CfgToggle("removeKenEffectEnabled", "Xoa Hieu Ung Mo Man Hinh Ken (Remove Observation Effect)", "Giu tam nhin ro khi bat Haki Quan Sat", uiRefs.setRemoveKenEffect)
 end)
 local function onServerPlayerListChanged()
 if not state.alive then return end
@@ -9726,7 +10035,7 @@ end
 end
 trackConn(Players.PlayerAdded:Connect(onServerPlayerListChanged))
 trackConn(Players.PlayerRemoving:Connect(onServerPlayerListChanged))
-uiRefs.registerTab(3, "PvP", "crosshair", function(TabPvP)
+uiRefs.registerTab(3, "PvP & ESP", "crosshair", function(TabPvP)
 local SecAim = TabPvP:Section("Aimbot & Target Lock")
 uiRefs.pvpStatusPara = SecAim:Paragraph({ Title = "Trang Thai Muc Tieu PvP", Desc = "Chua khoa muc tieu nao." })
 SecAim:CfgToggle("pvpAimEnabled", "Bat Aimbot / Target Lock", "Ho tro ca Silent Aim (khong xoay cam) lan Camera Lock (xoay cam muot)", function(v)
@@ -9855,16 +10164,21 @@ SecFilter:CfgToggle("pvpIgnoreTeamAllies", "Bo Qua Dong Minh / Team")
 SecFilter:CfgToggle("pvpIgnoreSafeZone", "Bo Qua SafeZone / Bat Tu")
 SecFilter:CfgToggle("pvpTargetMobs", "Aim Ca Quai (Test Silent / Farm Skill)", "Bat len de khoa ca quai trong vong FOV neu khong co nguoi choi")
 local SecSurv = TabPvP:Section("Sinh Ton & Ho Tro PvP")
-SecSurv:CfgToggle("pvpSkyEvadeEnabled", "Sky-Evade (Tu Bay Ne Khi Mau Thap)", "Tu bay vot len troi khi mau tut duoi nguong, cho hoi mau roi ha xuong", function(v)
+SecSurv:CfgToggle("pvpSkyEvadeEnabled", "Safe Mode / Sky-Evade (Tu Bay Ne Khi Mau Thap)", "Tu bay vot len troi khi mau tut duoi nguong, cho hoi mau roi ha xuong", function(v)
 if not v then runtime.pvpEvading = false; runtime.pvpEvadeReturnPos = nil end
 end)
 SecSurv:CfgSlider("pvpEvadeHpPct", "% HP Kich Hoat Sky-Evade", 10, 60, 5)
 SecSurv:CfgSlider("pvpReturnHpPct", "% HP Quay Lai Danh Tiep", 40, 95, 5)
 SecSurv:CfgToggle("pvpSpectateEnabled", "Spectate Muc Tieu", "Xem goc nhin nguoi dang khoa trong PvP", function(v) if not v then Hub.restoreSpectateCamera() end end)
 SecSurv:CfgToggle("pvpAutoEnablePvp", "Auto Enable PvP", "Tu dong bat lai PvP neu dang bi tat")
+local SecEsp = TabPvP:Section("Player ESP & PvP Intel")
+SecEsp:CfgToggle("espEnabled", "Player ESP", nil, function(v) if not v then Hub.clearBillboardMap(state.espBillboards) end end)
+SecEsp:CfgToggle("espShowText", "ESP: Hien Ten & Khoang Cach")
+SecEsp:CfgToggle("espShowBar", "ESP: Hien Thanh Mau")
+SecEsp:CfgToggle("espShowIntel", "ESP: Hien PvP Intel (PvP/Ken/V4/Vu Khi)", "Hien trang thai PvP ON/OFF/SAFE/COMBAT/ALLY, Bounty, Ken, Race V4 %, Stun va vu khi")
 end)
-uiRefs.registerTab(4, "Farm & Boss", "skull", function(TabFarm)
-local SecCore = TabFarm:Section("Dieu Khien & Thong So Farm")
+uiRefs.registerTab(4, "Farm & Su Kien", "flame", function(TabFarm)
+local SecCore = TabFarm:Section("Cai Dat Farm Chung")
 uiRefs.farmStatusPara = SecCore:Paragraph({ Title = "Trang Thai Farm", Desc = "Dang nghi (Idle)" })
 SecCore:Button({
 Title = "Dung Moi Auto Farm",
@@ -9882,7 +10196,9 @@ SecCore:CfgToggle("bringMobEnabled", "Bring Mob (Gom Quai Khi Farm)", "Giu quai 
 if not v then Hub.releaseAllBroughtMobs() end
 end)
 SecCore:CfgSlider("bringMobRadius", "Pham Vi Gom Quai", 80, 600, 10)
+SecCore:CfgToggle("autoSetSpawnEnabled", "Auto Set Spawn Point", "Tu luu diem hoi sinh tai dao hien tai moi 15 giay")
 local SecCandy = TabFarm:Section("Su Kien Giang Sinh: Auto Farm Candy (Hop Qua)")
+uiRefs.candyStatusPara = SecCandy:Paragraph({ Title = "Trang Thai Candy & Hop Qua", Desc = "Candies: ... | Hop qua da pha: 0" })
 uiRefs.autoFarmCandyToggle = SecCandy:CfgToggle("autoFarmCandyEnabled", "Auto Farm Candy (Hop Qua + Quai + Keo Roi)", "Tu bay pha hop qua (ChristmasGiftBoxes), doi & diet quai neu hop ra quai va nhat keo roi", function(v)
 if not v then
 if features.resetCandyState then features.resetCandyState() end
@@ -9959,20 +10275,11 @@ uiRefs.syncing = prevSync
 notify("Boss Scanner", "Da quet thay " .. #fresh .. " Boss.", "refresh-cw")
 end,
 })
-local SecEvBoss = TabFarm:Section("Boss Su Kien & Dragon Hunter (C1 / C2 / C3)")
+local SecEvBoss = TabFarm:Section("Boss Su Kien & Dragon Hunter (Bo Belt)")
 uiRefs.autoIndraToggle = SecEvBoss:CfgToggle("autoIndraEnabled", "Auto Rip_Indra (Tu Dat God's Chalice & Danh)", "Co Chalice tu bay dat len be Castle; khi rip_indra spawn tu bay den danh", uiRefs.updateFarmStatus)
 uiRefs.autoSoulReaperToggle = SecEvBoss:CfgToggle("autoSoulReaperEnabled", "Auto Soul Reaper (Tu Dat Hallow Essence & Danh)", "Co Hallow Essence tu dat tai Haunted Castle; khi Soul Reaper spawn tu bay den danh", uiRefs.updateFarmStatus)
 uiRefs.autoTyrantToggle = SecEvBoss:CfgToggle("autoTyrantEnabled", "Auto Tyrant of the Skies (Tiki Outpost)", "Tu farm quai Tiki nap 4 Eyes va bay danh Tyrant of the Skies khi spawn", uiRefs.updateFarmStatus)
 uiRefs.autoDragonHunterToggle = SecEvBoss:CfgToggle("autoDragonHunterEnabled", "Auto Dragon Hunter Quest (Hydra - Bo Belt)", "Tu nhan quest Dragon Hunter (RF/DragonHunter), danh quai Hydra & nhat Blaze Ember (khong lam Dojo Belt)", uiRefs.updateFarmStatus)
-local SecMat = TabFarm:Section("Materials & Farm Ruong Toan Map (A3 / A4)")
-SecMat:CfgDropdown("selectedMaterial", "Chon Nguyen Lieu (Materials)", features.MATERIAL_LIST)
-uiRefs.autoMaterialToggle = SecMat:CfgToggle("autoMaterialEnabled", "Auto Farm Materials Da Chon", "Tu bay den dung bai quai cua nguyen lieu da chon (ho tro ca Sea 1 / 2 / 3)", uiRefs.updateFarmStatus)
-uiRefs.autoChestAllToggle = SecMat:CfgToggle("autoChestAllMap", "Auto Farm Chest Toan Map (Beli / Chalice / Fist)", "Quet ca ChestModels lan _ChestTagged toan map", function(v)
-if not v then runtime.allChestTarget = nil; runtime.allChestTargetSince = 0 end
-uiRefs.updateFarmStatus()
-end)
-SecMat:CfgDropdown("autoChestAllStyle", "Kieu Nhat Ruong Toan Map", { "Tween", "TP" })
-SecMat:CfgToggle("autoChestStopSpecial", "Tu Dung Khi Nhat God's Chalice / Fist of Darkness", "Tu dong tat Auto Chest ngay lap tuc va bao thong bao de khong mat do hiem")
 local SecKata = TabFarm:Section("Katakuri / Bones / Ectoplasm (Haunted Ship)")
 uiRefs.autoKatakuriToggle = SecKata:CfgToggle("autoKatakuriEnabled", "Auto Farm Katakuri / Dough King", nil, function(v)
 if not v then runtime.autoKatakuriTarget = nil; features.resetPatrol("katakuri") end
@@ -9988,6 +10295,15 @@ uiRefs.autoEctoplasmToggle = SecKata:CfgToggle("autoEctoplasmEnabled", "Auto Far
 if not v then runtime.autoEctoplasmTarget = nil; features.resetPatrol("ectoplasm") end
 uiRefs.updateFarmStatus()
 end)
+local SecMat = TabFarm:Section("Materials & Farm Ruong Toan Map (A3 / A4)")
+SecMat:CfgDropdown("selectedMaterial", "Chon Nguyen Lieu (Materials)", features.MATERIAL_LIST)
+uiRefs.autoMaterialToggle = SecMat:CfgToggle("autoMaterialEnabled", "Auto Farm Materials Da Chon", "Tu bay den dung bai quai cua nguyen lieu da chon (ho tro ca Sea 1 / 2 / 3)", uiRefs.updateFarmStatus)
+uiRefs.autoChestAllToggle = SecMat:CfgToggle("autoChestAllMap", "Auto Farm Chest Toan Map (Beli / Chalice / Fist)", "Quet ca ChestModels lan _ChestTagged toan map", function(v)
+if not v then runtime.allChestTarget = nil; runtime.allChestTargetSince = 0 end
+uiRefs.updateFarmStatus()
+end)
+SecMat:CfgDropdown("autoChestAllStyle", "Kieu Nhat Ruong Toan Map", { "Tween", "TP" })
+SecMat:CfgToggle("autoChestStopSpecial", "Tu Dung Khi Nhat God's Chalice / Fist of Darkness", "Tu dong tat Auto Chest ngay lap tuc va bao thong bao de khong mat do hiem")
 local SecServerEv = TabFarm:Section("Su Kien Server: Pirate Raid & Factory (F3)")
 uiRefs.autoPirateRaidToggle = SecServerEv:CfgToggle("autoPirateRaidEnabled", "Auto Pirate Raid (Castle on the Sea - Sea 3)", "Co hai tac cong Castle tu uu tien bay ve don sach lay Trai Ac Quy free roi farm tiep", function(v)
 if not v then runtime.pirateRaidLastSeen = 0 end
@@ -10006,7 +10322,7 @@ Hub.syncDungeonLoop()
 uiRefs.updateFarmStatus()
 end)
 end)
-uiRefs.registerTab(5, "Islands & Trial", "compass", function(TabIslands)
+uiRefs.registerTab(5, "Dao, Toc & Vu Khi", "compass", function(TabIslands)
 local SecSecret = TabIslands:Section("Secret Islands (ESP & Tween)")
 uiRefs.islandTweenSlider = bindSync(SecSecret:Slider({
 Title = "Toc Do Tween (Dung Chung Toan Hub)",
@@ -10100,43 +10416,21 @@ uiRefs.autoTushitaToggle = SecWeap:CfgToggle("autoTushitaEnabled", "Auto Tushita
 uiRefs.autoCdkToggle = SecWeap:CfgToggle("autoCdkHelperEnabled", "Auto CDK Helper (Trial & Cursed Skeleton)", "Theo doi tien do Yama/Tushita CDK, tu danh quai Trial & Cursed Skeleton Boss", uiRefs.updateFarmStatus)
 uiRefs.autoSoulGuitarToggle = SecWeap:CfgToggle("autoSoulGuitarEnabled", "Auto Soul Guitar (Full Moon Gravestone + Zombies)", "Full Moon tu bay ra Gravestone cau nguyen va gom danh 6 Living Zombie", uiRefs.updateFarmStatus)
 end)
-uiRefs.registerTab(6, "Fruit & Sea", "anchor", function(TabFruit)
-local SecMain = TabFruit:Section("Trai Ac Quy & Berry")
-SecMain:CfgToggle("fruitEspEnabled", "Fruit ESP (Trai Roi Tren Map)")
-SecMain:CfgToggle("berryEspEnabled", "Berry ESP (White Cloud, Pink Pig...)", "Quet toan map qua BerryBush (hien ten + mau rieng tung loai Berry)", Hub.updateBerryESP)
-SecMain:CfgToggle("autoStoreFruitEnabled", "Auto Cat Trai Vao Kho (Store)")
-SecMain:CfgToggle("autoRandomFruitEnabled", "Auto Random Fruit (Zioles/Cousin)")
-SecMain:Button({
-Title = "Cat Tat Ca Trai Ngay (1 Click)",
+uiRefs.registerTab(6, "Bien, Cau Ca & Thuyen", "anchor", function(TabFruit)
+local SecFish = TabFruit:Section("Auto Cau Ca (Instant Minigame & Remote)")
+uiRefs.fishStatusPara = SecFish:Paragraph({ Title = "Trang Thai Cau Ca", Desc = "Dang nghi (Chua bat) | Da cau: 0 | Ruong: 0" })
+SecFish:CfgDropdown("autoFishMode", "Che Do Cau Ca", { "Instant Minigame (Chay -> Instant)", "Minigame (Giu Thanh Thuong)", "Remote (Nhanh + Tu Nhat Ruong)" }, "Mac dinh: tha moi chay -> hien dau ! giat can -> instant xong minigame", features.syncFishingConn)
+uiRefs.autoFishingToggle = SecFish:CfgToggle("autoFishingEnabled", "Auto Cau Ca (Tha Chay -> ! -> Instant)", "Tu cam can, tha moi chay, phat hien dau ! la vao minigame roi instant ngay (hoac Remote)", features.syncFishingConn)
+SecFish:CfgToggle("autoFishGrabTreasure", "Luon Lay Ruong Kho Bau Khi Co (Treasure Chest)", "Khi ca co TreasureData/Ruong se tu dong dat tien do ruong 100%")
+SecFish:CfgToggle("autoFishGotoSpot", "Tu Bay Toi Diem Cau Ca Gan Nhat (ActiveFishingSpots)")
+SecFish:Button({
+Title = "Mo Bang Fish Index (1 Click)",
 Callback = function()
-local count = Hub.storeAllFruits(true)
-notify("Fruit Store", count > 0 and ("Da cat " .. count .. " trai!") or "Khong co trai nao de cat.", "package")
+local fi = player:FindFirstChild("PlayerGui") and player.PlayerGui:FindFirstChild("FishIndex")
+if fi then fi.Enabled = not fi.Enabled
+else notify("Fish Index", "Khong tim thay PlayerGui.FishIndex.", nil, 2.5) end
 end,
 })
-SecMain:Button({
-Title = "Random Fruit Ngay (1 Click)",
-Callback = function() local c = getCommF(); if c then pcall(function() c:InvokeServer("Cousin", "Buy", "DLCBoxData") end) end end,
-})
-SecMain:Button({
-Title = "Reset Stat (Mua Bang F)",
-Callback = function() local c = getCommF(); if c then pcall(function() c:InvokeServer("BlackbeardReward", "Refund", "2") end) end end,
-})
-local SecGrab = TabFruit:Section("Auto Nhat Trai Roi & Hai Berry (W2 / F2)")
-uiRefs.autoGrabFruitToggle = SecGrab:CfgToggle("autoGrabFruitEnabled", "Auto Nhat Trai Ac Quy Roi Tren Map (W2)", "Phat hien trai roi tren map se tu bay toi nhat ngay lap tuc", function(v)
-if not v then runtime.fruitMissingSince = 0 end
-uiRefs.updateFarmStatus()
-end)
-SecGrab:CfgToggle("autoStoreGrabbedFruit", "Tu Cat Kho Ngay Khi Nhat Trai Roi")
-SecGrab:CfgToggle("autoHopFindFruit", "Auto Hop Server San Trai Roi", "Khong thay trai roi sau 8 giay se tu doi server")
-SecGrab:CfgMultiDropdown("berryCollectFilter", "Loc Loai Berry Can Hai (F2)", features.BERRY_FILTER_VALUES, nil, "Chon Tat Ca hoac tich rieng mau Berry muon hai", function(map)
-if next(map) == nil then map["Tat Ca (All)"] = true end
-end, { AllowNone = false })
-SecGrab:CfgDropdown("berryCollectStyle", "Kieu Hai Berry", { "Tween", "TP" })
-uiRefs.autoBerryToggle = SecGrab:CfgToggle("autoBerryEnabled", "Auto Hai Berry Toan Map (RF/ClaimBerry)", "Quet sach bui BerryBush tren map va hai tu dong", function(v)
-if not v then runtime.berryEmptySince = 0 end
-uiRefs.updateFarmStatus()
-end)
-SecGrab:CfgToggle("autoBerryHop", "Auto Hop Khi Hai Sach Berry")
 local SecSea = TabFruit:Section("Auto Sea Events & Shark Anchor (S1 / S3)")
 SecSea:CfgMultiDropdown("seaEventTargets", "Chon Muc Tieu Sea Event Can Danh", features.SEA_EVENT_TARGET_LIST, nil, "Tich chon rieng tung loai quai bien muon tu dong tieu diet")
 local function onSeaToggleOff()
@@ -10155,12 +10449,6 @@ if not v and runtime.seaEventBoatDriving then Hub.releaseBoat(); runtime.seaEven
 end)
 uiRefs.autoSharkAnchorToggle = SecSea:CfgToggle("autoSharkAnchorEnabled", "Auto San Shark Anchor (S3 - Magnet + Anchored TS)", "Tu kiem tra/craft Monster Magnet va uu tien san Anchored Terror Shark", onSeaToggleOff)
 SecSea:Button({ Title = "Craft Monster Magnet Ngay (1 Click)", Callback = function() task.spawn(features.craftRecipeKey, "SharkAnchor", 1, false) end })
-local SecFish = TabFruit:Section("Auto Cau Ca - Fishing Remote (U3)")
-uiRefs.fishStatusPara = SecFish:Paragraph({ Title = "Trang Thai Cau Ca", Desc = "Dang nghi (Chua bat) | Da cau: 0 | Ruong: 0" })
-SecFish:CfgDropdown("autoFishMode", "Che Do Cau Ca", { "Remote (Nhanh + Tu Nhat Ruong)", "Minigame (Giu Thanh)" }, "Remote cau truc tiep qua FishingRequest (nhanh, khong khoa camera, tu lay ruong)", features.syncFishingConn)
-uiRefs.autoFishingToggle = SecFish:CfgToggle("autoFishingEnabled", "Auto Cau Ca (Remote + Fast Bite + Bat Ca & Ruong)", "Tu cam can, tu tim mat nuoc quanh day, quang max luc 100%, can la bat ngay + lay luon ruong", features.syncFishingConn)
-SecFish:CfgToggle("autoFishGrabTreasure", "Luon Lay Ruong Kho Bau Khi Co (Treasure Chest)", "Khi ca co TreasureData se tu dong gui tien do ruong 100% de nhat luon")
-SecFish:CfgToggle("autoFishGotoSpot", "Tu Bay Toi Diem Cau Ca Gan Nhat (ActiveFishingSpots)")
 local SecBoat = TabFruit:Section("Thuyen & Fly Boat Pro")
 uiRefs.boatStatusPara = SecBoat:Paragraph({ Title = "Trang Thai Thuyen", Desc = "Dang quet thuyen..." })
 SecBoat:CfgSlider("boatSpeed", "Toc Do Thuyen (Boat MaxSpeed)", 150, 700, 10, "Chi ap dung thuyen cu (thuyen ServerSim update moi bi game khoa phia Server)", function() Hub.updateBoatSpeeds(true) end)
@@ -10287,8 +10575,40 @@ end
 end
 end,
 })
+local SecMain = TabFruit:Section("Trai Ac Quy & Berry")
+SecMain:CfgToggle("fruitEspEnabled", "Fruit ESP (Trai Roi Tren Map)")
+SecMain:CfgToggle("berryEspEnabled", "Berry ESP (White Cloud, Pink Pig...)", "Quet toan map qua BerryBush (hien ten + mau rieng tung loai Berry)", Hub.updateBerryESP)
+SecMain:CfgToggle("autoStoreFruitEnabled", "Auto Cat Trai Vao Kho (Store)")
+SecMain:CfgToggle("autoRandomFruitEnabled", "Auto Random Fruit (Zioles/Cousin)")
+SecMain:Button({
+Title = "Cat Tat Ca Trai Ngay (1 Click)",
+Callback = function()
+local count = Hub.storeAllFruits(true)
+notify("Fruit Store", count > 0 and ("Da cat " .. count .. " trai!") or "Khong co trai nao de cat.", "package")
+end,
+})
+SecMain:Button({
+Title = "Random Fruit Ngay (1 Click)",
+Callback = function() local c = getCommF(); if c then pcall(function() c:InvokeServer("Cousin", "Buy", "DLCBoxData") end) end end,
+})
+local SecGrab = TabFruit:Section("Auto Nhat Trai Roi & Hai Berry (W2 / F2)")
+uiRefs.autoGrabFruitToggle = SecGrab:CfgToggle("autoGrabFruitEnabled", "Auto Nhat Trai Ac Quy Roi Tren Map (W2)", "Phat hien trai roi tren map se tu bay toi nhat ngay lap tuc", function(v)
+if not v then runtime.fruitMissingSince = 0 end
+uiRefs.updateFarmStatus()
 end)
-uiRefs.registerTab(7, "Craft, Ren & Vo", "hammer", function(TabWorkshop)
+SecGrab:CfgToggle("autoStoreGrabbedFruit", "Tu Cat Kho Ngay Khi Nhat Trai Roi")
+SecGrab:CfgToggle("autoHopFindFruit", "Auto Hop Server San Trai Roi", "Khong thay trai roi sau 8 giay se tu doi server")
+SecGrab:CfgMultiDropdown("berryCollectFilter", "Loc Loai Berry Can Hai (F2)", features.BERRY_FILTER_VALUES, nil, "Chon Tat Ca hoac tich rieng mau Berry muon hai", function(map)
+if next(map) == nil then map["Tat Ca (All)"] = true end
+end, { AllowNone = false })
+SecGrab:CfgDropdown("berryCollectStyle", "Kieu Hai Berry", { "Tween", "TP" })
+uiRefs.autoBerryToggle = SecGrab:CfgToggle("autoBerryEnabled", "Auto Hai Berry Toan Map (RF/ClaimBerry)", "Quet sach bui BerryBush tren map va hai tu dong", function(v)
+if not v then runtime.berryEmptySince = 0 end
+uiRefs.updateFarmStatus()
+end)
+SecGrab:CfgToggle("autoBerryHop", "Auto Hop Khi Hai Sach Berry")
+end)
+uiRefs.registerTab(7, "Che Tao & Shop", "hammer", function(TabWorkshop)
 local SecCraft = TabWorkshop:Section("Che Tao Tu Xa - Remote Craft (W3)")
 uiRefs.craftStatusPara = SecCraft:Paragraph({ Title = "Nguyen Lieu & Trang Thai Recipe", Desc = "Chon vat pham va bam Kiem Tra Nguyen Lieu de xem so luong thieu/du." })
 SecCraft:CfgDropdown("selectedCraftRecipe", "Chon Vat Pham Che Tao", features.RECIPE_LIST, nil, function(s) task.spawn(features.checkCraftRecipe, s) end)
@@ -10330,6 +10650,14 @@ SecLegend:CfgDropdown("selectedBossSword", "Chon Kiem Boss Muon San", features.B
 uiRefs.autoBossSwordToggle = SecLegend:CfgToggle("autoBossSwordEnabled", "Auto San Kiem Boss Da Chon (W6)", "Tu bay danh Boss roi kiem da chon va tu dung ngay khi co kiem", uiRefs.updateFarmStatus)
 SecLegend:CfgToggle("autoBuyHakiColorEnabled", "Auto Mua Mau Haki Hiem (Barista Cousin - U3)", "Tu mua Winter Sky / Pure Red / Snow White khi Barista ban trong server")
 SecLegend:Button({ Title = "Check & Mua Mau Haki Ngay (1 Click)", Callback = function() features.checkHakiColorDealer(false) end })
+local SecStat = TabWorkshop:Section("Tu Dong Cong Diem Stat & Reset Stat")
+SecStat:CfgDropdown("statSelect", "Chon Nhanh Cong Diem", { "Melee", "Defense", "Sword", "Gun", "Demon Fruit" })
+SecStat:CfgSlider("statPointsPerTick", "So Diem Cong Moi Lan", 1, 50, 1)
+SecStat:CfgToggle("autoStatEnabled", "Auto Cong Diem Stat")
+SecStat:Button({
+Title = "Reset Stat (Mua Bang F)",
+Callback = function() local c = getCommF(); if c then pcall(function() c:InvokeServer("BlackbeardReward", "Refund", "2") end) end end,
+})
 end)
 uiRefs.registerTab(8, "Hitbox", "box", function(TabHitbox)
 local SecCfg = TabHitbox:Section("Cau Hinh Hitbox")
@@ -10395,7 +10723,20 @@ Callback = function(v) cfg.selectedBodyParts[cfg.currentHBT][pName] = v end,
 }), function() return cfg.selectedBodyParts[cfg.currentHBT][pName] == true end)
 end
 end)
-uiRefs.registerTab(9, "Player & Utils", "user", function(TabUtils)
+uiRefs.registerTab(9, "Di Chuyen & Server", "map-pin", function(TabUtils)
+local SecWorld = TabUtils:Section("Chuyen Sea (World Travel)")
+SecWorld:Button({
+Title = "Qua Sea 1 (First Sea)",
+Callback = function() local c = getCommF(); if c then pcall(function() c:InvokeServer("TravelMain") end) end end,
+})
+SecWorld:Button({
+Title = "Qua Sea 2 (Second Sea)",
+Callback = function() local c = getCommF(); if c then pcall(function() c:InvokeServer("TravelDressrosa") end) end end,
+})
+SecWorld:Button({
+Title = "Qua Sea 3 (Third Sea)",
+Callback = function() local c = getCommF(); if c then pcall(function() c:InvokeServer("TravelZou") end) end end,
+})
 local SecTp = TabUtils:Section("Teleport Dao & NPC Thong Minh (U1)")
 local islandTpNames = features.getIslandTpList()
 if not table.find(islandTpNames, cfg.selectedTpIsland) and islandTpNames[1] then cfg.selectedTpIsland = islandTpNames[1] end
@@ -10429,12 +10770,7 @@ SecMove:CfgSlider("jumpHeightValue", "Jump Height", 7.2, 400, 1, nil, function()
 SecMove:CfgSlider("dashLengthValue", "Dash Length", 0, 300, 5, nil, function() Hub.applyCharMovementAttrs() end)
 SecMove:CfgToggle("waterWalkEnabled", "Water Walk (Di Tren Nuoc)", nil, Hub.syncWaterWalkFoam)
 SecMove:CfgToggle("antiWaterEnabled", "Anti Water (Chong Chim)")
-SecMove:CfgToggle("antiAfkEnabled", "Anti AFK")
-local SecEsp = TabUtils:Section("Player ESP & PvP Intel")
-SecEsp:CfgToggle("espEnabled", "Player ESP", nil, function(v) if not v then Hub.clearBillboardMap(state.espBillboards) end end)
-SecEsp:CfgToggle("espShowText", "ESP: Hien Ten & Khoang Cach")
-SecEsp:CfgToggle("espShowBar", "ESP: Hien Thanh Mau")
-SecEsp:CfgToggle("espShowIntel", "ESP: Hien PvP Intel (PvP/Ken/V4/Vu Khi)", "Hien trang thai PvP ON/OFF/SAFE/COMBAT/ALLY, Bounty, Ken, Race V4 %, Stun va vu khi")
+SecMove:CfgToggle("infiniteZoomEnabled", "Infinite Camera Zoom", "Mo rong zoom toi da len 1500 stud", uiRefs.setInfiniteZoom)
 local SecHop = TabUtils:Section("Server Info & Hopper Pro")
 uiRefs.serverStatusPara = SecHop:Paragraph({ Title = "Trang Thai Server Hien Tai", Desc = "Dang do ping & thong tin server..." })
 SecHop:Button({
@@ -10486,26 +10822,15 @@ SecHop:CfgDropdown("hopSortMode", "3. Kieu Hop", { "Lowest Player (It Nguoi Nhat
 SecHop:Button({ Title = "4. Hop Server Ngay", Desc = "Hop dung Region & Kieu Hop da chon, tu thu server ke neu day/loi (bam lai de huy)", Callback = function() Hub.startServerHop() end })
 SecHop:CfgToggle("hopAutoReexec", "Tu Chay Lai Hub Sau Khi Hop", "Dung queue_on_teleport tu nap lai script tu GitHub khi qua server moi")
 SecHop:Button({ Title = "Rejoin Server Hien Tai", Callback = Hub.rejoinCurrentServer })
-local SecMisc = TabUtils:Section("Tien Ich Khac")
-SecMisc:Button({
-Title = "Remove Fog & Tang FPS",
-Callback = function()
-for _, v in ipairs(Lighting:GetChildren()) do
-if v:IsA("Atmosphere") or v.Name:find("Fog") then pcall(function() v:Destroy() end) end
-end
-Lighting.FogEnd = 9e9; Lighting.FogStart = 0; Lighting.GlobalShadows = false; Lighting.ExposureCompensation = 0.5
-notify("Visuals", "Da xoa suong mu & giam do bong.", "sun")
-end,
-})
-SecMisc:Button({
-Title = "Load Infinite Yield",
-Callback = function() pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source"))() end) end,
-})
+local SecAfk = TabUtils:Section("Bao Ve AFK (Auto Rejoin & Anti Admin)")
+SecAfk:CfgToggle("antiAfkEnabled", "Anti AFK")
+SecAfk:CfgToggle("autoRejoinEnabled", "Auto Rejoin Khi Bi Kick / Rot Mang", "Tu ket noi lai khi xuat hien ErrorPrompt", features.syncAutoRejoin)
+SecAfk:CfgToggle("autoHopAdminEnabled", "Auto Hop Khi Co Admin Vao Server", "Kiem tra rank group Blox Fruits & attribute Admin", features.syncAdminHop)
 end)
-uiRefs.registerTab(10, "Settings", "settings", function(TabSettings)
+uiRefs.registerTab(10, "Cai Dat & FPS", "settings", function(TabSettings)
 local themeList = { "Dark", "Darker", "Light", "Aqua", "Amethyst", "Rose" }
 pcall(function() if type(Fluent.Themes) == "table" and #Fluent.Themes > 0 then themeList = Fluent.Themes end end)
-local SecUi = TabSettings:Section("Giao Dien & Hieu Nang")
+local SecUi = TabSettings:Section("Giao Dien & Toi Uu FPS")
 SecUi:CfgDropdown("uiTheme", "Chon Giao Dien (Theme)", themeList, nil, function(s)
 pcall(function() Fluent:SetTheme(s) end)
 uiRefs.applyControlTheme()
@@ -10524,6 +10849,9 @@ end
 end,
 }), function() return cfg.uiMinimizeKey end)
 SecUi:CfgToggle("fpsBoostEnabled", "FPS Boost (Giam Hieu Ung Nhe)", "Tat bong & Particle/Trail/Smoke/Fire/Sparkles trong workspace (co the bat lai binh thuong)", uiRefs.setFpsBoost)
+SecUi:CfgToggle("removeFogEnabled", "Remove Fog (Xoa Suong Mu)", "Xoa Fog & Atmosphere (co the bat lai binh thuong)", uiRefs.setRemoveFog)
+SecUi:CfgToggle("disableDamageCounter", "Tat So Sat Thuong (Damage Counter)", "An so dame bay len de do lag khi danh quai dong", uiRefs.setDisableDamageCounter)
+SecUi:CfgDropdown("afkRenderMode", "Man Hinh AFK (Tiet Kiem GPU)", { "Tat (Binh Thuong)", "Man Hinh Den (Tiet Kiem GPU)", "Man Hinh Trang" }, "Tat 3D render de treo may sieu nhe (khong tu luu khi rejoin)", uiRefs.setAfkRenderMode, { NoAutoSave = true })
 local SecCfg = TabSettings:Section("Config & Auto Save")
 uiRefs.configStatusPara = SecCfg:Paragraph({ Title = "Trang Thai Config", Desc = "Tu dong luu: BAT | File: j4f_bf_config.json" })
 SecCfg:CfgToggle("autoSaveConfig", "Tu Dong Luu Config (Auto Save)", "Moi khi chinh bat ky nut / thanh truot / danh sach nao se tu luu vao j4f_bf_config.json", function() cfgMgr.save(); uiRefs.updateConfigStatus() end, { NoAutoSave = true })
@@ -10570,6 +10898,10 @@ notify("Discord Webhook", ok and "Da gui tin nhan test toi Discord!" or ("Loi: "
 end,
 })
 local SecSys = TabSettings:Section("He Thong")
+SecSys:Button({
+Title = "Load Infinite Yield",
+Callback = function() pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source"))() end) end,
+})
 SecSys:Button({
 Title = "Unload & Don Dep Hub",
 Desc = "Ngat toan bo loop, ket noi va xoa GUI sach se",
@@ -11349,6 +11681,7 @@ end
 if not (Window and Window.Minimized) then
 local tabIdx = uiRefs.activeTabIndex
 if tabIdx == 1 then uiRefs.updateStatusTab(false)
+elseif tabIdx == 4 then if features.updateCandyStatus then features.updateCandyStatus() end
 elseif tabIdx == 9 then uiRefs.updateServerStatus()
 elseif tabIdx == 5 and uiRefs.moonStatusPara then
 local _, moonStr, _, mInfo = features.getMoonInfo()
@@ -11359,6 +11692,15 @@ pcall(function() uiRefs.moonStatusPara:SetDesc(mDesc) end)
 end
 end
 end
+if cfg.autoStatEnabled and features.stepAutoStat then features.stepAutoStat() end
+if cfg.autoSetSpawnEnabled and (now - (runtime.lastSetSpawnAt or 0) >= 15) then
+runtime.lastSetSpawnAt = now
+task.spawn(function()
+local c = getCommF()
+if c then pcall(function() c:InvokeServer("SetSpawnPoint") end) end
+end)
+end
+if cfg.removeKenEffectEnabled and uiRefs.setRemoveKenEffect then uiRefs.setRemoveKenEffect(true) end
 if cfg.fruitEspEnabled or next(state.fruitEspBillboards) ~= nil then Hub.updateFruitESP() end
 if cfg.berryEspEnabled or next(state.berryEspBillboards) ~= nil then Hub.updateBerryESP() end
 if cfg.flowerEspEnabled or next(state.flowerEspBillboards) ~= nil then features.updateFlowerESP() end
@@ -11566,12 +11908,20 @@ if runtime.seaRockExcludeZone then pcall(function() runtime.seaRockExcludeZone:D
 if runtime.blazeEmberConn then pcall(function() runtime.blazeEmberConn:Disconnect() end); runtime.blazeEmberConn = nil end
 if runtime.fishingConn then pcall(function() runtime.fishingConn:Disconnect() end); runtime.fishingConn = nil end
 if runtime.fishingRemoteConn then pcall(function() runtime.fishingRemoteConn:Disconnect() end); runtime.fishingRemoteConn = nil end
+if state.rejoinConn then pcall(function() state.rejoinConn:Disconnect() end); state.rejoinConn = nil end
+if state.adminHopConn then pcall(function() state.adminHopConn:Disconnect() end); state.adminHopConn = nil end
 if uiRefs.stopSliderDrag then uiRefs.stopSliderDrag() end
 if uiRefs.closeDropdownPopup then uiRefs.closeDropdownPopup() end
 Hub.syncNoClipConns(false)
 for _, conn in ipairs(state.connections) do pcall(function() conn:Disconnect() end) end
 table.clear(state.connections)
+if Hub.stopActiveTween then Hub.stopActiveTween() end
 uiRefs.setFpsBoost(false)
+if uiRefs.setRemoveFog then uiRefs.setRemoveFog(false) end
+if uiRefs.setInfiniteZoom then uiRefs.setInfiniteZoom(false) end
+if uiRefs.setDisableDamageCounter then uiRefs.setDisableDamageCounter(false) end
+if uiRefs.setRemoveKenEffect then uiRefs.setRemoveKenEffect(false) end
+if uiRefs.setAfkRenderMode then uiRefs.setAfkRenderMode("Tat (Binh Thuong)") end
 ensureAntiGravity(getHRP(), false)
 setNoClip(false)
 Hub.releaseAllBroughtMobs()
@@ -11616,6 +11966,12 @@ else
 _G.J4F_DIAG = nil
 end
 if cfg.fpsBoostEnabled then uiRefs.setFpsBoost(true) end
+if cfg.removeFogEnabled and uiRefs.setRemoveFog then uiRefs.setRemoveFog(true) end
+if cfg.infiniteZoomEnabled and uiRefs.setInfiniteZoom then uiRefs.setInfiniteZoom(true) end
+if cfg.disableDamageCounter and uiRefs.setDisableDamageCounter then uiRefs.setDisableDamageCounter(true) end
+if cfg.removeKenEffectEnabled and uiRefs.setRemoveKenEffect then uiRefs.setRemoveKenEffect(true) end
+if features.syncAutoRejoin then features.syncAutoRejoin() end
+if features.syncAdminHop then features.syncAdminHop() end
 Hub.syncSilentAimHook()
 if cfg.autoShootGunEnabled or cfg.smartMasteryEnabled then Hub.ensureGunTargetHook() end
 Hub.syncCombatConnections()
