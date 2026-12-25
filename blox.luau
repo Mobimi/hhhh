@@ -2491,9 +2491,11 @@ do
 local groundRayParams = RaycastParams.new()
 groundRayParams.FilterType = Enum.RaycastFilterType.Exclude
 local BODY_PARTS = { "Head", "UpperTorso", "RightUpperArm", "RightLowerArm", "RightHand", "LeftUpperArm", "LowerTorso", "ModelHitbox", "RightFoot", "HumanoidRootPart", "Torso" }
-local auraEntryPool = {}
-local auraTargetsScratch = {}
+local auraCachePool = {}
+local auraCacheScratch = {}
 local auraValidScratch = {}
+local auraQueryPool = {}
+local auraQueryScratch = {}
 local auraOtherPool = {}
 local auraOtherScratch = {}
 local mobValidNameCache = setmetatable({}, { __mode = "k" })
@@ -2631,7 +2633,7 @@ end
 local function sortAuraEntry(a, b)
 return a.dist < b.dist
 end
-local function getAuraTargetsInto(maxRange, includeMobs, includePlayers, outTbl)
+local function getAuraTargetsInto(maxRange, includeMobs, includePlayers, outTbl, entryPool)
 table.clear(outTbl)
 local hrp = getHRP()
 if not hrp then return outTbl end
@@ -2640,10 +2642,10 @@ local nearCap = hrp:FindFirstChild("Buddha") and 125 or 75
 local poolIdx = 0
 local function pushEntry(model, part, hum, d, owned)
 poolIdx += 1
-local entry = auraEntryPool[poolIdx]
+local entry = entryPool[poolIdx]
 if not entry then
 entry = {}
-auraEntryPool[poolIdx] = entry
+entryPool[poolIdx] = entry
 end
 entry.model = model
 entry.part = part
@@ -2695,7 +2697,7 @@ end
 return outTbl
 end
 local function getAuraTargets(maxRange, includeMobs, includePlayers)
-return getAuraTargetsInto(maxRange, includeMobs, includePlayers, auraTargetsScratch)
+return getAuraTargetsInto(maxRange, includeMobs, includePlayers, auraQueryScratch, auraQueryPool)
 end
 Hub.getAuraTargets = getAuraTargets
 local cachedSendHitsFn = nil
@@ -2725,16 +2727,20 @@ end
 end
 return auraValidScratch
 end
-local fresh = getAuraTargetsInto(maxRange, includeMobs, includePlayers, auraTargetsScratch)
+local fresh = getAuraTargetsInto(maxRange, includeMobs, includePlayers, auraCacheScratch, auraCachePool)
 runtime.auraTargetCache = fresh
 runtime.auraTargetCacheKey = key
 runtime.auraTargetCacheAt = now
 return fresh
 end
+Hub.getAuraTargetsCached = getAuraTargetsCached
 local function fireCombatControllerHit(targets, weaponTool)
 local total = #targets
 if total == 0 then return false end
-local count = math.min(total, 16)
+if not (runtime.attackRemoteDirect and runtime.attackRemoteDirect.Parent and runtime.hitRemoteDirect and runtime.hitRemoteDirect.Parent) then
+refreshCombatRemotes(true)
+end
+local count = math.min(total, 25)
 local hrp = getHRP()
 local nearCap = (hrp and hrp:FindFirstChild("Buddha")) and 125 or 75
 local primaryIdx = 1
@@ -2791,9 +2797,11 @@ pcall(function()
 runtime.attackRemoteDirect:FireServer(attackDur, runtime.auraComboIndex)
 end)
 end
+local sent = false
 if sendHits then
-pcall(sendHits, firstPart, auraOtherScratch)
-elseif runtime.hitRemoteDirect then
+sent = pcall(sendHits, firstPart, auraOtherScratch)
+end
+if not sent and runtime.hitRemoteDirect then
 local hitToken = generateHitId()
 pcall(function()
 runtime.hitRemoteDirect:FireServer(firstPart, auraOtherScratch, nil, hitToken)
@@ -2857,16 +2865,14 @@ return
 end
 runtime.lastFruitAttack = now
 local skillIdx = math.clamp(tonumber(cfg.fruitSelectedSkill) or 1, 1, 5)
-if leftClickRemote and leftClickRemote:IsA("RemoteEvent") then
-groundRayParams.FilterDescendantsInstances = { c }
-local rayDist = hum.HipHeight + hrp.Size.Y * 0.5 + 4
-local onGround = workspace:Raycast(hrp.Position, Vector3.new(0, -rayDist, 0), groundRayParams) ~= nil
+local function pickFruitTargetAndDir()
 local pool = {}
 for i = 1, #targets do
 if targets[i].dist <= 75 then table.insert(pool, targets[i]) end
 end
 if #pool == 0 then pool = targets end
 local pickedTarget = pool[1]
+local pickedDir = nil
 if cfg.fruitSweep360 and #pool > 1 then
 local distinct = {}
 for i = 1, #pool do
@@ -2887,14 +2893,74 @@ if #distinct > 0 then
 runtime.fruitSweepCursor = ((runtime.fruitSweepCursor or 0) % #distinct) + 1
 local entry = distinct[runtime.fruitSweepCursor]
 pickedTarget = entry.target
-leftClickRemote:FireServer(entry.dir, skillIdx, onGround)
+pickedDir = entry.dir
 end
 elseif pickedTarget and pickedTarget.part and pickedTarget.part.Parent then
-local dir = computeFruitAimDir(hrp, pickedTarget.part.Position)
-leftClickRemote:FireServer(dir, skillIdx, onGround)
+pickedDir = computeFruitAimDir(hrp, pickedTarget.part.Position)
+end
+return pickedTarget, pickedDir
+end
+local isMovesetV2Tap = (tool:GetAttribute("MovesetV2") == true)
+and (tool:GetAttribute("CooldownTAP") ~= nil or tool.Name == "Light-Light" or tool.Name == "Dark-Dark")
+local v2Event = isMovesetV2Tap and tool:FindFirstChild("RemoteEvent") or nil
+local v2Func = isMovesetV2Tap and tool:FindFirstChild("RemoteFunction") or nil
+if leftClickRemote and leftClickRemote:IsA("RemoteEvent") then
+groundRayParams.FilterDescendantsInstances = { c }
+local rayDist = hum.HipHeight + hrp.Size.Y * 0.5 + 4
+local onGround = workspace:Raycast(hrp.Position, Vector3.new(0, -rayDist, 0), groundRayParams) ~= nil
+local pickedTarget, pickedDir = pickFruitTargetAndDir()
+if pickedDir then
+leftClickRemote:FireServer(pickedDir, skillIdx, onGround)
 end
 runtime.fruitFires = (runtime.fruitFires or 0) + 1
 runtime.lastFruitDebug = string.format("fired_lcr(s%d):%s->%s", skillIdx, tostring(tool.Name), tostring(pickedTarget and pickedTarget.model.Name or "?"))
+elseif v2Event and v2Event:IsA("RemoteEvent") and v2Func and v2Func:IsA("RemoteFunction") then
+if tool.Parent ~= c then
+pcall(function() hum:EquipTool(tool) end)
+runtime.lastFruitDebug = "equipping_v2:" .. tostring(tool.Name)
+return
+end
+if (runtime.fruitTapInFlight or 0) >= 2 then return end
+local pickedTarget, pickedDir = pickFruitTargetAndDir()
+if not (pickedTarget and pickedTarget.part and pickedTarget.part.Parent and pickedDir) then return end
+local aimPos = pickedTarget.part.Position
+runtime.fruitTapInFlight = (runtime.fruitTapInFlight or 0) + 1
+if tool.Name == "Light-Light" then
+local bowEnds = c:GetAttribute("LightBowEnds")
+if type(bowEnds) == "number" and workspace:GetServerTimeNow() < bowEnds then
+v2Event:FireServer(true)
+v2Event:FireServer(aimPos)
+task.spawn(function()
+pcall(function() v2Func:InvokeServer("TAP", "Bow", false) end)
+runtime.fruitTapInFlight = math.max((runtime.fruitTapInFlight or 1) - 1, 0)
+end)
+else
+runtime.fruitTapCombo = ((runtime.fruitTapCombo or 0) % 4) + 1
+local comboIdx = runtime.fruitTapCombo
+v2Event:FireServer(false)
+v2Event:FireServer(aimPos)
+task.spawn(function()
+pcall(function() v2Func:InvokeServer("TAP", pickedDir, comboIdx) end)
+runtime.fruitTapInFlight = math.max((runtime.fruitTapInFlight or 1) - 1, 0)
+end)
+end
+elseif tool.Name == "Dark-Dark" then
+v2Event:FireServer(aimPos)
+task.spawn(function()
+pcall(function() v2Func:InvokeServer("TAP", pickedDir) end)
+runtime.fruitTapInFlight = math.max((runtime.fruitTapInFlight or 1) - 1, 0)
+end)
+else
+runtime.fruitTapCombo = ((runtime.fruitTapCombo or 0) % 4) + 1
+local comboIdx = runtime.fruitTapCombo
+v2Event:FireServer(aimPos)
+task.spawn(function()
+pcall(function() v2Func:InvokeServer("TAP", pickedDir, comboIdx) end)
+runtime.fruitTapInFlight = math.max((runtime.fruitTapInFlight or 1) - 1, 0)
+end)
+end
+runtime.fruitFires = (runtime.fruitFires or 0) + 1
+runtime.lastFruitDebug = string.format("fired_v2:%s->%s", tostring(tool.Name), tostring(pickedTarget.model.Name))
 else
 fireCombatControllerHit(targets, tool)
 runtime.fruitFires = (runtime.fruitFires or 0) + 1
@@ -9360,7 +9426,7 @@ end
 end,
 }), function() return (cfg.auraMode == "Encode") and "Encode (Net Proxy XOR)" or "Unencode (CombatUtil)" end)
 local SecFruit = TabCombat:Section("Aura Fruit (M1 Trai)")
-SecFruit:CfgToggle("auraFruitEnabled", "Aura Fruit (M1 Trai Ac Quy)", "Ho tro ca LeftClickRemote lan CombatController, map dung FruitTAPCooldown = 0.95", Hub.syncCombatConnections)
+SecFruit:CfgToggle("auraFruitEnabled", "Aura Fruit (M1 Trai Ac Quy)", "Ho tro LeftClickRemote + MovesetV2 (Light/Dark) + CombatController, map FruitTAPCooldown = 0.95", Hub.syncCombatConnections)
 SecFruit:CfgToggle("autoEquipFruit", "Tu Cam Trai Truoc Khi Danh")
 SecFruit:CfgSlider("auraFruitRadius", "Aura Fruit Range", 20, 600, 10)
 SecFruit:CfgSlider("auraFruitDelay", "Aura Fruit Delay (giay)", 0.035, 2.0, 0.005, "Toi thieu 0.035s (thap hon server se drop don)", nil, { Float = true, MinClamp = 0.035 })
