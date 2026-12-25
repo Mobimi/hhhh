@@ -93,8 +93,11 @@ fpsBoost = {
 active = false,
 origGlobalShadows = nil,
 origWater = nil,
+origFastMode = nil,
+origCloudsEnabled = nil,
 origEffects = setmetatable({}, { __mode = "k" }),
 descConn = nil,
+lightingConn = nil,
 },
 }
 local cfg
@@ -530,6 +533,8 @@ autoRandomFruitEnabled = false,
 fruitEspEnabled = false,
 berryEspEnabled = false,
 boatSpeed = 200,
+tpBoatEnabled = false,
+tpBoatSpeed = 120,
 flyBoatEnabled = false,
 flyBoatSpeed = 250,
 flyBoatHeight = 135,
@@ -641,6 +646,8 @@ autoOpenFishChest = false,
 autoFarmCandyEnabled = false,
 autoCandyHopEnabled = false,
 candyGiftEspEnabled = false,
+autoPresentDropEnabled = false,
+autoPresentStoreEnabled = true,
 autoDeliverGiftsEnabled = false,
 autoRestockGiftsEnabled = false,
 autoSummonKrampusEnabled = false,
@@ -776,6 +783,15 @@ santaStatusCache = nil,
 treeElfStatusCache = nil,
 lastSantaStatusText = "",
 lastKrampusStatusText = "",
+presentDropOverrideActive = false,
+presentDropMovePos = nil,
+presentDropStatus = nil,
+lastPresentRoundDone = 0,
+presentDropLastInteract = 0,
+presentDropLastStoreAt = 0,
+presentDropLastPortalAt = 0,
+presentDropPickedAny = false,
+lastPresentStatusText = "",
 masterBossList = {},
 lastBossDeadTime = 0,
 hoppedServers = {},
@@ -978,7 +994,7 @@ cfgMgr.PREF_KEYS = {
 "flowerEspEnabled", "mirageGearEspEnabled",
 "islandEspList", "autoChestStyle", "autoChestType", "autoUpgradeRaceEnabled",
 "autoStoreFruitEnabled", "autoRandomFruitEnabled", "fruitEspEnabled", "berryEspEnabled",
-"boatSpeed", "flyBoatSpeed", "flyBoatHeight", "flyBoatStyle", "flyBoatOffSeatMode", "selectedBoatName",
+"boatSpeed", "tpBoatSpeed", "flyBoatSpeed", "flyBoatHeight", "flyBoatStyle", "flyBoatOffSeatMode", "selectedBoatName",
 "hitboxSize", "showHitbox", "selectedBodyParts", "mobPath",
 "pvpAimMode", "pvpTargetPriority", "pvpFovRadius", "pvpFovCenter", "pvpPrediction", "pvpCamSmooth",
 "pvpIgnoreTeamAllies", "pvpIgnoreSafeZone", "pvpTargetMobs",
@@ -998,7 +1014,7 @@ cfgMgr.PREF_KEYS = {
 "autoBuyLegendSwordEnabled", "autoAssembleTTK", "selectedBossSword",
 "selectedTpIsland", "selectedTpNpc", "smartTpUsePortals",
 "autoBuyHakiColorEnabled", "autoFishMode", "autoFishGrabTreasure", "autoFishGotoSpot", "autoOpenFishChest",
-"autoCandyHopEnabled", "candyGiftEspEnabled",
+"autoCandyHopEnabled", "candyGiftEspEnabled", "autoPresentStoreEnabled",
 "autoRestockGiftsEnabled", "dodgeKrampusSkillsEnabled",
 "statSelect", "statPointsPerTick", "autoSetSpawnEnabled", "removeFogEnabled",
 "infiniteZoomEnabled", "disableDamageCounter", "removeKenEffectEnabled",
@@ -1016,9 +1032,9 @@ cfgMgr.FARM_TOGGLE_KEYS = {
 "autoPirateRaidEnabled", "autoFactoryEnabled", "autoTrialV4Enabled",
 "autoBlazeEmberEnabled", "autoDojoTrainerEnabled", "autoDragonTalonV2Enabled", "autoDracoUpgradeEnabled",
 "autoGrabFruitEnabled", "autoBossSwordEnabled", "autoFishingEnabled",
-"autoFarmCandyEnabled", "autoDeliverGiftsEnabled", "autoSummonKrampusEnabled", "autoKillKrampusEnabled", "autoStatEnabled",
+"autoFarmCandyEnabled", "autoPresentDropEnabled", "autoDeliverGiftsEnabled", "autoSummonKrampusEnabled", "autoKillKrampusEnabled", "autoStatEnabled",
 "islandTweenEnabled", "autoChestMirage",
-"flyBoatEnabled", "hitboxEnabled", "pvpAimEnabled", "pvpSkyEvadeEnabled", "pvpSpectateEnabled",
+"flyBoatEnabled", "tpBoatEnabled", "hitboxEnabled", "pvpAimEnabled", "pvpSkyEvadeEnabled", "pvpSpectateEnabled",
 "tpEnabled", "infinityJumpEnabled", "jumpHeightEnabled",
 }
 local function applyConfigKey(key, rawVal)
@@ -3006,8 +3022,12 @@ runtime.fruitFires = (runtime.fruitFires or 0) + 1
 runtime.lastFruitDebug = string.format("fired_lcr(s%d):%s->%s", skillIdx, tostring(tool.Name), tostring(pickedTarget and pickedTarget.model.Name or "?"))
 elseif v2Event and v2Event:IsA("RemoteEvent") and v2Func and v2Func:IsA("RemoteFunction") then
 if tool.Parent ~= c then
+if forceRun or cfg.autoEquipFruit then
 pcall(function() hum:EquipTool(tool) end)
 runtime.lastFruitDebug = "equipping_v2:" .. tostring(tool.Name)
+else
+runtime.lastFruitDebug = "need_equip_v2:" .. tostring(tool.Name)
+end
 return
 end
 if (runtime.fruitTapInFlight or 0) >= 2 then return end
@@ -5230,7 +5250,9 @@ local activeIsland = (cfg.islandTweenEnabled["Mirage Island"] and "Mirage Island
 or (cfg.islandTweenEnabled["Kitsune Island"] and "Kitsune Island")
 or (cfg.islandTweenEnabled["Prehistoric Island"] and "Prehistoric Island")
 or nil
-if activeIsland then
+if runtime.presentDropOverrideActive and runtime.presentDropStatus then
+text = runtime.presentDropStatus
+elseif activeIsland then
 local obj = (activeIsland == "Mirage Island" and runtime.mirage)
 or (activeIsland == "Kitsune Island" and runtime.kitsune)
 or (activeIsland == "Prehistoric Island" and runtime.prehistoric)
@@ -5350,7 +5372,7 @@ local offKeys = {
 "autoPirateRaidEnabled", "autoFactoryEnabled", "autoTrialV4Enabled",
 "autoBlazeEmberEnabled", "autoDojoTrainerEnabled", "autoDragonTalonV2Enabled", "autoDracoUpgradeEnabled",
 "autoGrabFruitEnabled", "autoBossSwordEnabled", "autoFishingEnabled",
-"autoFarmCandyEnabled", "autoDeliverGiftsEnabled", "autoSummonKrampusEnabled", "autoKillKrampusEnabled",
+"autoFarmCandyEnabled", "autoPresentDropEnabled", "autoDeliverGiftsEnabled", "autoSummonKrampusEnabled", "autoKillKrampusEnabled",
 }
 for i = 1, #offKeys do cfg[offKeys[i]] = false end
 for k in pairs(cfg.islandTweenEnabled) do cfg.islandTweenEnabled[k] = false end
@@ -5378,6 +5400,7 @@ runtime.farmPatrolLabel = nil
 runtime.autoRaidTarget = nil
 runtime.autoDungeonTarget = nil
 if features.resetCandyState then features.resetCandyState() end
+if features.resetPresentDropState then features.resetPresentDropState() end
 runtime.autoChimneyTarget = nil
 runtime.autoChimneyArrivedAt = 0
 runtime.chestTarget = nil
@@ -5400,7 +5423,7 @@ local stopToggleKeys = {
 "autoPirateRaidToggle", "autoFactoryToggle", "autoTrialV4Toggle",
 "autoBlazeEmberToggle", "autoDojoTrainerToggle", "autoDragonTalonV2Toggle", "autoDracoUpgradeToggle",
 "autoGrabFruitToggle", "autoBossSwordToggle", "autoFishingToggle",
-"autoFarmCandyToggle", "autoDeliverGiftsToggle", "autoSummonKrampusToggle", "autoKillKrampusToggle",
+"autoFarmCandyToggle", "autoPresentDropToggle", "autoDeliverGiftsToggle", "autoSummonKrampusToggle", "autoKillKrampusToggle",
 }
 for _, key in ipairs(stopToggleKeys) do
 local tog = uiRefs[key]
@@ -6358,6 +6381,7 @@ if trackedBox and trackedBox.Parent and trackedBox:GetAttribute("GiftBoxState") 
 local boxPos = runtime.autoCandyBoxLastPos
 if boxPos and (myPos - boxPos).Magnitude <= 16 then
 features.hitGiftBox(trackedBox)
+return
 end
 end
 local activeMob = runtime.autoCandyActiveMob
@@ -6403,6 +6427,41 @@ runtime.autoCandyActiveMob = nil
 runtime.autoCandyActiveMobPos = nil
 end
 end
+local curLockBox = runtime.autoCandyTargetBox
+if curLockBox and curLockBox.Parent and curLockBox:GetAttribute("GiftBoxState") ~= "Broken" then
+local skipUntil = runtime.autoCandySkipBoxes[curLockBox]
+if not skipUntil or now >= skipUntil then
+local _, lPos = getGiftBoxPartAndPos(curLockBox)
+if lPos then
+local lDist = (myPos - lPos).Magnitude
+local lHits = tonumber(curLockBox:GetAttribute("GiftBoxHits")) or 0
+if lHits > 0 or lDist <= 28 or (runtime.autoCandyBoxArrivedAt or 0) > 0 then
+runtime.autoCandyBoxLastPos = lPos
+if lHits ~= runtime.autoCandyBoxLastHits then
+runtime.autoCandyBoxLastHits = lHits
+runtime.autoCandyBoxArrivedAt = now
+elseif lDist <= 20 then
+if (runtime.autoCandyBoxArrivedAt or 0) == 0 then
+runtime.autoCandyBoxArrivedAt = now
+elseif (now - runtime.autoCandyBoxArrivedAt) > 4.5 then
+runtime.autoCandySkipBoxes[curLockBox] = now + 30
+runtime.autoCandyTargetBox = nil
+runtime.autoCandyBoxSince = 0
+runtime.autoCandyBoxArrivedAt = 0
+runtime.autoCandyBoxLastPos = nil
+return nil, lPos + Vector3.new(0, 6, 0), "Auto Candy | Bo qua hop qua bi ket..."
+end
+elseif lDist > 28 then
+runtime.autoCandyBoxArrivedAt = 0
+end
+if lDist <= 16 then
+features.hitGiftBox(curLockBox)
+end
+return nil, lPos + Vector3.new(0, 4, 0), string.format("Auto Candy | Dang pha hop qua (%dm | %d/3 hit | Da pha: %d)", math.floor(lDist), lHits, runtime.autoCandyBoxesBroken or 0)
+end
+end
+end
+end
 local bestMob, bestMobHRP, bestMobDist = nil, nil, math.huge
 for _, inst in ipairs(CollectionService:GetTagged("ChristmasGiftMob")) do
 if inst:IsA("Model") then
@@ -6410,7 +6469,8 @@ local mHum = inst:FindFirstChildOfClass("Humanoid")
 local mHRP = inst:FindFirstChild("HumanoidRootPart")
 if mHum and mHum.Health > 0 and mHRP then
 local d = (myPos - mHRP.Position).Magnitude
-if d <= 2500 and d < bestMobDist then
+local inRange = (d <= 220) or (inst == runtime.autoCandyActiveMob and d <= 450)
+if inRange and d < bestMobDist then
 bestMobDist = d; bestMob = inst; bestMobHRP = mHRP
 end
 end
@@ -6538,13 +6598,10 @@ end
 end
 end
 local chosenBox, chosenPos, chosenDist = bestBox, bestPos, bestDist
-if trackedValid then
-local significantlyCloser = bestBox and (bestDist < trackedDist * 0.65 and (trackedDist - bestDist) > 120)
-if trackedHits > 0 or trackedDist <= 80 or not bestBox or not significantlyCloser then
+if trackedValid and (not bestBox or (bestDist + 12 >= trackedDist)) then
 chosenBox = curTarget
 chosenPos = trackedPos
 chosenDist = trackedDist
-end
 end
 if not chosenBox or not chosenPos then
 runtime.autoCandyTargetBox = nil
@@ -6712,8 +6769,276 @@ end
 end
 return stockHave, stockNeed, ornHave, ornNeed
 end
+local PRESENT_PAD_FALLBACK = Vector3.new(-1095, 36, -14528)
+local function getPresentPadPos()
+local pad = workspace:FindFirstChild("PresentPad")
+if pad then
+if pad:IsA("BasePart") then
+return pad.Position + Vector3.new(0, pad.Size.Y * 0.5 + 3.5, 0)
+elseif pad:IsA("Model") then
+local ok, p = pcall(function() return pad:GetPivot().Position end)
+if ok and typeof(p) == "Vector3" then return p + Vector3.new(0, 8, 0) end
+end
+end
+return PRESENT_PAD_FALLBACK
+end
+local function getPresentCountdownInfo()
+local serverNow = workspace:GetServerTimeNow()
+local nextAt = tonumber(workspace:GetAttribute("ChristmasPresentsAt"))
+local lastDropped = tonumber(workspace:GetAttribute("ChristmasPresentsDropped")) or 0
+local remSec = nextAt and (nextAt - serverNow) or nil
+local sinceDrop = (lastDropped > 0) and (serverNow - lastDropped) or math.huge
+return remSec, sinceDrop, lastDropped
+end
+local function isEventGiftTool(t)
+if not t or not t:IsA("Tool") then return false end
+local nameLower = t.Name:lower()
+if nameLower == "sunken chest" or nameLower:find("sunken chest", 1, true) then return false end
+if nameLower:find("gift", 1, true) or nameLower:find("present", 1, true) then return true end
+if t:FindFirstChild("EatRemote") ~= nil then return true end
+if t:GetAttribute("OriginalName") ~= nil
+and t.ToolTip ~= "Melee" and t.ToolTip ~= "Sword" and t.ToolTip ~= "Gun" and t.ToolTip ~= "Blox Fruit" then
+return true
+end
+if t.Name:find("Fruit", 1, true) and t.ToolTip ~= "Blox Fruit" then return true end
+return false
+end
+local function findEventGiftTool()
+local c = getChar()
+if c then
+for _, t in ipairs(c:GetChildren()) do
+if isEventGiftTool(t) then return t end
+end
+end
+local bp = player:FindFirstChild("Backpack")
+if bp then
+for _, t in ipairs(bp:GetChildren()) do
+if isEventGiftTool(t) then return t end
+end
+end
+return nil
+end
+local function storeEventGiftTool(tool)
+if not tool or not tool.Parent then return false end
+local now = os.clock()
+if (now - (runtime.presentDropLastStoreAt or 0)) < 0.75 then return false end
+runtime.presentDropLastStoreAt = now
+local orig = tostring(tool:GetAttribute("OriginalName") or tool.Name)
+local commF = getCommF()
+local stored = false
+if commF then
+local ok, res = pcall(function() return commF:InvokeServer("StoreFruit", orig, tool) end)
+if ok and res then stored = true end
+end
+if not stored and tool.Parent then
+for _, d in ipairs(tool:GetChildren()) do
+local dl = d.Name:lower()
+if dl:find("store", 1, true) and not dl:find("eat", 1, true) then
+if d:IsA("RemoteFunction") then
+local ok, res = pcall(function() return d:InvokeServer(orig) end)
+if ok and res then stored = true break end
+elseif d:IsA("RemoteEvent") then
+pcall(function() d:FireServer(orig) end)
+task.wait(0.15)
+if not tool.Parent then stored = true break end
+end
+end
+end
+end
+if not tool.Parent then stored = true end
+return stored
+end
+local PRESENT_EXCLUDE_ROOTS = {
+Characters = true, Enemies = true, ChristmasGiftBoxes = true, NPCs = true, Boats = true,
+}
+local function isExcludedPresentObj(obj)
+if not obj or not obj:IsDescendantOf(workspace) then return true end
+local nl = obj.Name:lower()
+if nl == "presentpad" or nl == "presentcountdown" or nl == "christmasgiftboxes"
+or nl == "christmasgiftsacks" or nl == "christmasgiftbox" or nl == "giftsack" then
+return true
+end
+local cur = obj
+while cur and cur.Parent ~= workspace do
+if cur:IsA("Model") and Players:GetPlayerFromCharacter(cur) then return true end
+cur = cur.Parent
+end
+if cur and PRESENT_EXCLUDE_ROOTS[cur.Name] then return true end
+if cur and cur:IsA("Model") and Players:GetPlayerFromCharacter(cur) then return true end
+return false
+end
+local function findHighlightedPresent(padPos)
+local bestObj, bestPart, bestPos, bestDist = nil, nil, nil, math.huge
+local function consider(obj, maxDist)
+if not obj or isExcludedPresentObj(obj) then return end
+local part = nil
+if obj:IsA("BasePart") then
+part = obj
+elseif obj:IsA("Tool") then
+part = obj:FindFirstChild("Handle") or obj:FindFirstChildWhichIsA("BasePart", true)
+elseif obj:IsA("Model") then
+part = obj.PrimaryPart or obj:FindFirstChild("Handle") or obj:FindFirstChildWhichIsA("BasePart", true)
+end
+if not (part and part.Parent) then return end
+local d = (padPos - part.Position).Magnitude
+if d <= maxDist and d < bestDist then
+bestDist = d; bestObj = obj; bestPart = part; bestPos = part.Position
+end
+end
+local searchRoots = { workspace, Lighting, player:FindFirstChild("PlayerGui") }
+for _, root in ipairs(searchRoots) do
+if root then
+for _, d in ipairs(root:GetDescendants()) do
+if (d:IsA("Highlight") or d:IsA("SelectionBox")) and d.Enabled ~= false then
+local target = d.Adornee or d.Parent
+if target and target ~= root then
+consider(target, 450)
+end
+end
+end
+end
+end
+if bestObj then return bestObj, bestPart, bestPos end
+local containers = { workspace }
+for _, fName in ipairs({ "Presents", "ChristmasPresents", "Gifts", "ChristmasGifts", "DroppedPresents", "DroppedGifts" }) do
+local f = workspace:FindFirstChild(fName)
+if f then table.insert(containers, f) end
+end
+for _, cont in ipairs(containers) do
+for _, ch in ipairs(cont:GetChildren()) do
+local nl = ch.Name:lower()
+if (nl:find("present", 1, true) or nl:find("gift", 1, true)) and not isExcludedPresentObj(ch) then
+local hasInteract = ch:IsA("Tool")
+or ch:FindFirstChildWhichIsA("ProximityPrompt", true) ~= nil
+or ch:FindFirstChildWhichIsA("ClickDetector", true) ~= nil
+or ch:FindFirstChildWhichIsA("TouchTransmitter", true) ~= nil
+if hasInteract or not nl:find("giantpresent", 1, true) then
+consider(ch, 420)
+end
+end
+end
+end
+return bestObj, bestPart, bestPos
+end
+function features.resetPresentDropState()
+runtime.presentDropOverrideActive = false
+runtime.presentDropMovePos = nil
+runtime.presentDropStatus = nil
+runtime.presentDropPickedAny = false
+end
+function features.scanPresentDrop(myHRP)
+if not cfg.autoPresentDropEnabled then
+if runtime.presentDropOverrideActive then features.resetPresentDropState() end
+return false
+end
+local now = os.clock()
+local remSec, sinceDrop, lastDropped = getPresentCountdownInfo()
+local inPreWindow = (remSec ~= nil and remSec <= 300 and remSec > -10)
+local inDropWindow = (lastDropped > 0 and sinceDrop >= -2 and sinceDrop <= 95 and runtime.lastPresentRoundDone ~= lastDropped)
+if not inPreWindow and not inDropWindow then
+if runtime.presentDropOverrideActive then features.resetPresentDropState() end
+return false
+end
+runtime.presentDropOverrideActive = true
+local c, hum = getChar(), getHum()
+if c and hum and Hub.isCharacterSeated and Hub.isCharacterSeated(c, hum) and Hub.standFromBoat then
+Hub.standFromBoat(hum)
+end
+local padPos = getPresentPadPos()
+local myPos = myHRP.Position
+local padDist = (myPos - padPos).Magnitude
+if padDist > 3500 and features.SEA3_PORTALS and (now - (runtime.presentDropLastPortalAt or 0)) >= 4.0 then
+local bestPortal, bestPortalDist = nil, padDist
+for _, pPos in ipairs(features.SEA3_PORTALS) do
+local dFromPortal = (pPos - padPos).Magnitude
+if dFromPortal + 2500 < bestPortalDist then
+bestPortalDist = dFromPortal
+bestPortal = pPos
+end
+end
+if bestPortal then
+local commF = getCommF()
+if commF then
+runtime.presentDropLastPortalAt = now
+task.spawn(function()
+pcall(function() commF:InvokeServer("requestEntrance", bestPortal) end)
+end)
+end
+end
+end
+if inDropWindow then
+if cfg.autoPresentStoreEnabled then
+local giftTool = findEventGiftTool()
+if giftTool then
+local gName = tostring(giftTool.Name)
+if storeEventGiftTool(giftTool) then
+runtime.presentDropPickedAny = true
+notify("Auto Delivery", "Da nhat & cat qua vao kho: " .. gName, "gift", 4)
+end
+end
+end
+local obj, part, pPos = findHighlightedPresent(padPos)
+if obj and part and pPos then
+runtime.presentDropMovePos = pPos + Vector3.new(0, 1.5, 0)
+local dist = (myPos - pPos).Magnitude
+if dist <= 15 and (now - (runtime.presentDropLastInteract or 0)) >= 0.25 then
+runtime.presentDropLastInteract = now
+if fireproximityprompt then
+for _, pp in ipairs(obj:GetDescendants()) do
+if pp:IsA("ProximityPrompt") and pp.Enabled then pcall(fireproximityprompt, pp) end
+end
+if obj:IsA("ProximityPrompt") and obj.Enabled then pcall(fireproximityprompt, obj) end
+end
+if fireclickdetector then
+for _, cd in ipairs(obj:GetDescendants()) do
+if cd:IsA("ClickDetector") then pcall(fireclickdetector, cd) end
+end
+if obj:IsA("ClickDetector") then pcall(fireclickdetector, obj) end
+end
+if firetouchinterest then
+pcall(function() firetouchinterest(myHRP, part, 0); firetouchinterest(myHRP, part, 1) end)
+end
+end
+runtime.presentDropStatus = string.format("Auto Delivery | Nhat qua co vien mau (%dm)", math.floor(dist))
+return true
+end
+local hasGiftNow = (findEventGiftTool() ~= nil)
+if (runtime.presentDropPickedAny and not hasGiftNow) or sinceDrop >= 25 or sinceDrop >= 90 then
+runtime.lastPresentRoundDone = lastDropped
+features.resetPresentDropState()
+return false
+end
+runtime.presentDropMovePos = padPos
+runtime.presentDropStatus = "Auto Delivery | Dang cho qua roi xuong PresentPad..."
+return true
+end
+runtime.presentDropPickedAny = false
+runtime.presentDropMovePos = padPos
+local clamped = math.max(remSec or 0, 0)
+runtime.presentDropStatus = string.format("Auto Delivery | Cho tai PresentPad (%02d:%02d)", math.floor(clamped / 60), math.floor(clamped) % 60)
+return true
+end
 function features.renderChristmasStatuses()
 if not uiRefs or (Hub.Window and Hub.Window.Minimized) or uiRefs.activeTabIndex ~= 5 then return end
+if uiRefs.presentDropStatusPara then
+local remSec = getPresentCountdownInfo()
+local pText
+if runtime.presentDropOverrideActive and runtime.presentDropStatus then
+pText = runtime.presentDropStatus
+elseif remSec ~= nil then
+local clamped = math.max(math.floor(remSec), 0)
+local hh = math.floor(clamped / 3600)
+local mm = math.floor((clamped % 3600) / 60)
+local ss = clamped % 60
+pText = string.format("Phat qua tiep: %02d:%02d:%02d | Trang thai: %s", hh, mm, ss, cfg.autoPresentDropEnabled and "Dang canh (<= 05:00 se bay)" or "Dang tat")
+else
+pText = "Chua doc duoc dong ho ChristmasPresentsAt"
+end
+if pText ~= runtime.lastPresentStatusText then
+runtime.lastPresentStatusText = pText
+pcall(function() uiRefs.presentDropStatusPara:SetDesc(pText) end)
+end
+end
 if uiRefs.santaStatusPara then
 local sc = runtime.santaStatusCache
 local sText
@@ -8036,7 +8361,7 @@ local fCtrl = fState and fState.Controller
 return fState, fCtrl
 end
 function features.handleRemoteFishBite(fishData)
-if not cfg.autoFishingEnabled or runtime.fishCatchBusy then return end
+if not cfg.autoFishingEnabled or runtime.fishCatchBusy or runtime.presentDropOverrideActive then return end
 local mode = tostring(cfg.autoFishMode or "Remote (Nhanh + Tu Nhat Ruong)")
 if not mode:find("Remote", 1, true) then return end
 local rf = features.getFishingRemotes()
@@ -8191,7 +8516,7 @@ runtime.fishingRemoteConn = nil
 end
 if not runtime.fishingConn then
 runtime.fishingConn = RunService.Heartbeat:Connect(function()
-if not state.alive or not cfg.autoFishingEnabled then return end
+if not state.alive or not cfg.autoFishingEnabled or runtime.presentDropOverrideActive then return end
 local curMode = tostring(cfg.autoFishMode or "Instant Minigame (Chay -> PERFECT! -> Instant)")
 local curInstant = curMode:find("Instant", 1, true) ~= nil
 local fState = features.getFishingState()
@@ -8382,7 +8707,7 @@ features.openAllSunkenChests(false)
 end
 end
 function features.stepFishingPoll()
-if not cfg.autoFishingEnabled then return end
+if not cfg.autoFishingEnabled or runtime.presentDropOverrideActive then return end
 if runtime.fishOpenChestBusy then return end
 features.syncFishingConn()
 local c = getChar()
@@ -10072,12 +10397,15 @@ end
 local FPS_BOOST_CLASSES = {
 ParticleEmitter = true, Trail = true, Beam = true,
 Smoke = true, Fire = true, Sparkles = true,
+PointLight = true, SpotLight = true, SurfaceLight = true,
 }
 local FPS_BOOST_POST_CLASSES = {
 BloomEffect = true, BlurEffect = true, SunRaysEffect = true, DepthOfFieldEffect = true,
 }
 local FPS_TRANSIENT_FOLDERS = {
 Characters = true, Enemies = true, _WorldOrigin = true,
+ChristmasGiftBoxes = true, ChristmasRoomFx = true,
+Terrain = true, FogBanks = true, Effects = true,
 }
 function uiRefs.setFpsBoost(enabled)
 local fb = state.fpsBoost
@@ -10088,14 +10416,32 @@ if fb.active then return end
 fb.active = true
 if fb.origGlobalShadows == nil then fb.origGlobalShadows = Lighting.GlobalShadows end
 Lighting.GlobalShadows = false
+pcall(function()
+local gMod = ReplicatedStorage:FindFirstChild("Global")
+local g = gMod and require(gMod)
+if type(g) == "table" then
+if fb.origFastMode == nil then fb.origFastMode = (g.FastMode == true) end
+g.FastMode = true
+end
+end)
 for _, ch in ipairs(Lighting:GetChildren()) do
 if FPS_BOOST_POST_CLASSES[ch.ClassName] then
 if fb.origEffects[ch] == nil then fb.origEffects[ch] = ch.Enabled end
 if ch.Enabled then ch.Enabled = false end
 end
 end
+if not fb.lightingConn then
+fb.lightingConn = Lighting.ChildAdded:Connect(function(ch)
+if not fb.active or not state.alive then return end
+if FPS_BOOST_POST_CLASSES[ch.ClassName] then
+if fb.origEffects[ch] == nil then fb.origEffects[ch] = ch.Enabled end
+if ch.Enabled then ch.Enabled = false end
+end
+end)
+end
 local terrain = workspace.Terrain
-if terrain and not fb.origWater then
+if terrain then
+if not fb.origWater then
 fb.origWater = {
 waveSize = terrain.WaterWaveSize,
 waveSpeed = terrain.WaterWaveSpeed,
@@ -10105,6 +10451,12 @@ terrain.WaterWaveSize = 0
 terrain.WaterWaveSpeed = 0
 terrain.WaterReflectance = 0
 end
+local clouds = terrain:FindFirstChildOfClass("Clouds")
+if clouds then
+if fb.origCloudsEnabled == nil then fb.origCloudsEnabled = clouds.Enabled end
+if clouds.Enabled then clouds.Enabled = false end
+end
+end
 local function isTransientDesc(inst)
 local cur = inst
 while cur and cur.Parent and cur.Parent ~= workspace do
@@ -10113,7 +10465,13 @@ end
 return cur ~= nil and FPS_TRANSIENT_FOLDERS[cur.Name] == true
 end
 local function disableEffect(inst, trackOrig)
-if not inst or not FPS_BOOST_CLASSES[inst.ClassName] then return end
+if not inst then return end
+if inst.ClassName == "Clouds" then
+if fb.origCloudsEnabled == nil then fb.origCloudsEnabled = inst.Enabled end
+if inst.Enabled then inst.Enabled = false end
+return
+end
+if not FPS_BOOST_CLASSES[inst.ClassName] then return end
 if trackOrig and fb.origEffects[inst] == nil then
 fb.origEffects[inst] = inst.Enabled
 end
@@ -10122,6 +10480,11 @@ end
 if not fb.descConn then
 fb.descConn = workspace.DescendantAdded:Connect(function(inst)
 if not fb.active or not state.alive then return end
+if inst.ClassName == "Clouds" then
+if fb.origCloudsEnabled == nil then fb.origCloudsEnabled = inst.Enabled end
+if inst.Enabled then inst.Enabled = false end
+return
+end
 if not FPS_BOOST_CLASSES[inst.ClassName] then return end
 if inst.Enabled then
 if not isTransientDesc(inst) and fb.origEffects[inst] == nil then
@@ -10149,10 +10512,19 @@ end
 end)
 else
 if fb.descConn then pcall(function() fb.descConn:Disconnect() end); fb.descConn = nil end
-if not fb.active and fb.origGlobalShadows == nil and not fb.origWater and next(fb.origEffects) == nil then
+if fb.lightingConn then pcall(function() fb.lightingConn:Disconnect() end); fb.lightingConn = nil end
+if not fb.active and fb.origGlobalShadows == nil and not fb.origWater and fb.origFastMode == nil and fb.origCloudsEnabled == nil and next(fb.origEffects) == nil then
 return
 end
 fb.active = false
+if fb.origFastMode ~= nil then
+pcall(function()
+local gMod = ReplicatedStorage:FindFirstChild("Global")
+local g = gMod and require(gMod)
+if type(g) == "table" then g.FastMode = fb.origFastMode end
+end)
+fb.origFastMode = nil
+end
 if fb.origGlobalShadows ~= nil then
 pcall(function() Lighting.GlobalShadows = fb.origGlobalShadows end)
 fb.origGlobalShadows = nil
@@ -10168,6 +10540,12 @@ end)
 end
 fb.origWater = nil
 end
+if fb.origCloudsEnabled ~= nil then
+local terrain = workspace.Terrain
+local clouds = terrain and terrain:FindFirstChildOfClass("Clouds")
+if clouds then pcall(function() clouds.Enabled = fb.origCloudsEnabled end) end
+fb.origCloudsEnabled = nil
+end
 for inst, origEnabled in pairs(fb.origEffects) do
 if inst and inst.Parent then pcall(function() inst.Enabled = origEnabled end) end
 fb.origEffects[inst] = nil
@@ -10177,36 +10555,131 @@ end
 function uiRefs.setRemoveFog(enabled)
 if enabled then
 if not state.origFog then
-local atmosList = {}
+local atmosMap = {}
 for _, v in ipairs(Lighting:GetChildren()) do
 if v:IsA("Atmosphere") then
-table.insert(atmosList, { obj = v, density = v.Density, haze = v.Haze })
+atmosMap[v] = { density = v.Density, haze = v.Haze, glare = v.Glare }
 end
 end
-state.origFog = {
-fogEnd = Lighting.FogEnd,
-fogStart = Lighting.FogStart,
-atmos = atmosList,
-}
+local postFX = {}
+for _, fxName in ipairs({ "EnvironmentBlurEffect", "EnvironmentDepthOfFieldEffect" }) do
+local fx = Lighting:FindFirstChild(fxName)
+if fx and fx:IsA("PostEffect") then
+postFX[fx] = fx.Enabled
 end
+end
+local vtMod, fogBanksWasOn = nil, true
 pcall(function()
-Lighting.FogEnd = 1e9
-Lighting.FogStart = 0
-for _, item in ipairs(state.origFog.atmos) do
-if item.obj and item.obj.Parent then
-item.obj.Density = 0
-item.obj.Haze = 0
+local util = ReplicatedStorage:FindFirstChild("Util")
+local mod = util and util:FindFirstChild("VisualToggles")
+if mod then
+vtMod = require(mod)
+if type(vtMod) == "table" and type(vtMod.isOn) == "function" then
+fogBanksWasOn = vtMod.isOn("FogBanks")
 end
 end
 end)
-elseif state.origFog then
+state.origFog = {
+fogEnd = Lighting.FogEnd,
+fogStart = Lighting.FogStart,
+fakeFogAttr = Lighting:GetAttribute("FakeFog"),
+atmos = atmosMap,
+postFX = postFX,
+vtMod = vtMod,
+fogBanksWasOn = fogBanksWasOn,
+childConn = nil,
+}
+end
+local fogState = state.origFog
 pcall(function()
-Lighting.FogEnd = state.origFog.fogEnd
-Lighting.FogStart = state.origFog.fogStart
-for _, item in ipairs(state.origFog.atmos) do
-if item.obj and item.obj.Parent then
-item.obj.Density = item.density
-item.obj.Haze = item.haze
+if fogState.vtMod and type(fogState.vtMod.set) == "function" then
+fogState.vtMod.set("FogBanks", false)
+end
+end)
+local function applyFogNow()
+if Lighting.FogEnd < 1e8 then Lighting.FogEnd = 1e9 end
+if Lighting.FogStart ~= 0 then Lighting.FogStart = 0 end
+if Lighting:GetAttribute("FakeFog") == true then Lighting:SetAttribute("FakeFog", false) end
+for obj in pairs(fogState.atmos) do
+if obj and obj.Parent then
+if obj.Density ~= 0 then obj.Density = 0 end
+if obj.Haze ~= 0 then obj.Haze = 0 end
+if obj.Glare ~= 0 then obj.Glare = 0 end
+end
+end
+for fx in pairs(fogState.postFX) do
+if fx and fx.Parent and fx.Enabled then fx.Enabled = false end
+end
+local fogFolder = workspace:FindFirstChild("Fog")
+if fogFolder then
+for _, ch in ipairs(fogFolder:GetChildren()) do
+if ch:IsA("BasePart") and ch.LocalTransparencyModifier ~= 1 then
+ch.LocalTransparencyModifier = 1
+end
+end
+end
+local banksFolder = workspace:FindFirstChild("FogBanks")
+if banksFolder then
+for _, ch in ipairs(banksFolder:GetDescendants()) do
+if ch:IsA("BasePart") and ch.LocalTransparencyModifier ~= 1 then
+ch.LocalTransparencyModifier = 1
+end
+end
+end
+end
+if not fogState.childConn then
+fogState.childConn = Lighting.ChildAdded:Connect(function(ch)
+if not state.origFog or not state.alive then return end
+if ch:IsA("Atmosphere") then
+if fogState.atmos[ch] == nil then
+fogState.atmos[ch] = { density = ch.Density, haze = ch.Haze, glare = ch.Glare }
+end
+ch.Density = 0; ch.Haze = 0; ch.Glare = 0
+elseif (ch.Name == "EnvironmentBlurEffect" or ch.Name == "EnvironmentDepthOfFieldEffect") and ch:IsA("PostEffect") then
+if fogState.postFX[ch] == nil then fogState.postFX[ch] = ch.Enabled end
+ch.Enabled = false
+end
+end)
+end
+pcall(applyFogNow)
+pcall(function() RunService:UnbindFromRenderStep("J4F_RemoveFog") end)
+pcall(function()
+RunService:BindToRenderStep("J4F_RemoveFog", Enum.RenderPriority.Last.Value + 2500, function()
+if not state.alive or not state.origFog then return end
+applyFogNow()
+end)
+end)
+elseif state.origFog then
+local fogState = state.origFog
+pcall(function() RunService:UnbindFromRenderStep("J4F_RemoveFog") end)
+if fogState.childConn then pcall(function() fogState.childConn:Disconnect() end); fogState.childConn = nil end
+pcall(function()
+if fogState.vtMod and type(fogState.vtMod.set) == "function" then
+fogState.vtMod.set("FogBanks", fogState.fogBanksWasOn ~= false)
+end
+Lighting:SetAttribute("FakeFog", fogState.fakeFogAttr)
+Lighting.FogEnd = fogState.fogEnd
+Lighting.FogStart = fogState.fogStart
+for obj, orig in pairs(fogState.atmos) do
+if obj and obj.Parent then
+obj.Density = orig.density
+obj.Haze = orig.haze
+obj.Glare = orig.glare
+end
+end
+for fx, origEnabled in pairs(fogState.postFX) do
+if fx and fx.Parent then fx.Enabled = origEnabled end
+end
+local fogFolder = workspace:FindFirstChild("Fog")
+if fogFolder then
+for _, ch in ipairs(fogFolder:GetChildren()) do
+if ch:IsA("BasePart") then ch.LocalTransparencyModifier = 0 end
+end
+end
+local banksFolder = workspace:FindFirstChild("FogBanks")
+if banksFolder then
+for _, ch in ipairs(banksFolder:GetDescendants()) do
+if ch:IsA("BasePart") then ch.LocalTransparencyModifier = 0 end
 end
 end
 end)
@@ -10922,6 +11395,21 @@ uiRefs.updateFarmStatus()
 end)
 end)
 uiRefs.registerTab(5, "Event Farm", "flame", function(TabEvent)
+local SecPresent = TabEvent:Section("Su Kien Giang Sinh: Auto Delivery (Phat Qua PresentPad)")
+uiRefs.presentDropStatusPara = SecPresent:Paragraph({ Title = "Dong Ho Phat Qua (PresentPad)", Desc = "Dang doc dong ho ChristmasPresentsAt..." })
+uiRefs.autoPresentDropToggle = SecPresent:CfgToggle("autoPresentDropEnabled", "Auto Delivery (00:05:00 -> Tam Dung Farm)", "Con <= 5 phut se tam dung moi farm, bay toi PresentPad doi qua vien mau, nhat va store vao kho; xong tu quay lai farm", function(v)
+if not v and features.resetPresentDropState then features.resetPresentDropState() end
+uiRefs.updateFarmStatus()
+end)
+SecPresent:CfgToggle("autoPresentStoreEnabled", "Tu Dong Cat Hop Qua Vao Kho (Store)", "Sau khi nhat qua su kien se tu goi StoreFruit cat vao inventory")
+SecPresent:Button({
+Title = "Bay Toi O Tron PresentPad Ngay",
+Callback = function()
+if features.smartTeleportTo then
+features.smartTeleportTo(Vector3.new(-1095, 36, -14528), "PresentPad (North Pole)")
+end
+end,
+})
 local SecCandy = TabEvent:Section("Su Kien Giang Sinh: Auto Farm Candy (Hop Qua)")
 uiRefs.candyStatusPara = SecCandy:Paragraph({ Title = "Trang Thai Candy & Hop Qua", Desc = "Candies: ... | Hop qua da pha: 0" })
 uiRefs.autoFarmCandyToggle = SecCandy:CfgToggle("autoFarmCandyEnabled", "Auto Farm Candy (Hop Qua + Quai + Keo Roi)", "Tu bay pha hop qua (ChristmasGiftBoxes), doi & diet quai neu hop ra quai va nhat keo roi", function(v)
@@ -11113,6 +11601,8 @@ SecSea:Button({ Title = "Craft Monster Magnet Ngay (1 Click)", Callback = functi
 local SecBoat = TabFruit:Section("Thuyen & Fly Boat Pro")
 uiRefs.boatStatusPara = SecBoat:Paragraph({ Title = "Trang Thai Thuyen", Desc = "Dang quet thuyen..." })
 SecBoat:CfgSlider("boatSpeed", "Toc Do Thuyen (Boat MaxSpeed)", 150, 700, 10, "Chi ap dung thuyen cu (thuyen ServerSim update moi bi game khoa phia Server)", function() Hub.updateBoatSpeeds(true) end)
+SecBoat:CfgToggle("tpBoatEnabled", "TP Boat Speed (Tang Toc Thuyen Dang TP)", "Ap dung TP Walk cho thuyen khi ngoi lai (W/A/S/D). Muot tren thuyen cu; thuyen ServerSim moi se thu dich chuyen nhung Server van dong bo lai vi tri")
+SecBoat:CfgSlider("tpBoatSpeed", "Toc Do TP Boat (Studs/s)", 20, 600, 10)
 local flyBoatToggle = SecBoat:CfgToggle("flyBoatEnabled", "Fly Boat (Bay Thuyen Pro)", "Chi hoat dong voi thuyen cu (thuyen ServerSim update moi bi game khoa phia Server)", function(v)
 if not v then Hub.releaseBoat() end
 end)
@@ -11509,8 +11999,8 @@ pcall(function() Fluent.MinimizeKey = kc; Window.MinimizeKey = kc end)
 end
 end,
 }), function() return cfg.uiMinimizeKey end)
-SecUi:CfgToggle("fpsBoostEnabled", "FPS Boost (Giam Hieu Ung Nhe)", "Tat bong & Particle/Trail/Smoke/Fire/Sparkles trong workspace (co the bat lai binh thuong)", uiRefs.setFpsBoost)
-SecUi:CfgToggle("removeFogEnabled", "Remove Fog (Xoa Suong Mu)", "Xoa Fog & Atmosphere (co the bat lai binh thuong)", uiRefs.setRemoveFog)
+SecUi:CfgToggle("fpsBoostEnabled", "FPS Boost Pro (Update Moi)", "Bat FastMode, tat bong/nuoc dong/may/den/Particle/Trail/Beam/PostFX (giu nguyen Highlight & ESP)", uiRefs.setFpsBoost)
+SecUi:CfgToggle("removeFogEnabled", "Remove Fog (Ca Sea 6 / Leviathan)", "Xoa Fog, Atmosphere, FakeFog & FogBanks trong Sea Danger 1-6 (tat di se khoi phuc)", uiRefs.setRemoveFog)
 SecUi:CfgToggle("disableDamageCounter", "Tat So Sat Thuong (Damage Counter)", "An so dame bay len de do lag khi danh quai dong", uiRefs.setDisableDamageCounter)
 SecUi:CfgDropdown("afkRenderMode", "Man Hinh AFK (Tiet Kiem GPU)", { "Tat (Binh Thuong)", "Man Hinh Den (Tiet Kiem GPU)", "Man Hinh Trang" }, "Tat 3D render de treo may sieu nhe (khong tu luu khi rejoin)", uiRefs.setAfkRenderMode, { NoAutoSave = true })
 local SecCfg = TabSettings:Section("Config & Auto Save")
@@ -11586,8 +12076,8 @@ or (cfg.autoDungeonEnabled and runtime.autoDungeonTarget ~= nil)
 or (runtime.extMovePos ~= nil)
 or (runtime.farmPatrolPos ~= nil)
 local hasIslandMove = cfg.islandTweenEnabled["Mirage Island"] or cfg.islandTweenEnabled["Kitsune Island"] or cfg.islandTweenEnabled["Prehistoric Island"]
-local needWork = cfg.tpEnabled or cfg.pvpSkyEvadeEnabled or runtime.pvpEvading
-or hasIslandMove or cfg.autoChestMirage or cfg.flyBoatEnabled or cfg.autoFarmCandyEnabled
+local needWork = cfg.tpEnabled or cfg.tpBoatEnabled or cfg.pvpSkyEvadeEnabled or runtime.pvpEvading
+or hasIslandMove or cfg.autoChestMirage or cfg.flyBoatEnabled or cfg.autoFarmCandyEnabled or runtime.presentDropOverrideActive
 or hasFarmTarget or runtime.manualTrialGlide or runtime.boatReturnActive or state.gliding
 or state.noclipActive or state.tweenVelocity ~= nil or runtime.bringAnchorPos ~= nil
 if not needWork then
@@ -11608,7 +12098,7 @@ local c = getChar()
 local hrp = getHRP(c)
 local hum = getHum(c)
 if not c or not hrp or not hum then return end
-if cfg.autoFarmCandyEnabled and features.stepCandyFast then
+if cfg.autoFarmCandyEnabled and not runtime.presentDropOverrideActive and features.stepCandyFast then
 features.stepCandyFast(hrp)
 end
 if cfg.tpEnabled and not Hub.isCharacterSeated(c, hum) and hum.MoveDirection.Magnitude > 0 then
@@ -11641,6 +12131,13 @@ end
 elseif runtime.pvpEvading then
 runtime.pvpEvading = false
 runtime.pvpEvadeReturnPos = nil
+end
+if not movedByHub and runtime.presentDropOverrideActive and runtime.presentDropMovePos then
+if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
+Hub.releaseAllBroughtMobs()
+end
+stepMoveTowards(hrp, runtime.presentDropMovePos, cfg.tweenSpeed, dt, false)
+movedByHub = true
 end
 if not movedByHub and hasIslandMove then
 for name, enabled in pairs(cfg.islandTweenEnabled) do
@@ -11823,6 +12320,48 @@ end
 end
 end
 end
+if cfg.tpBoatEnabled and not cfg.flyBoatEnabled and not runtime.boatReturnActive and not runtime.presentDropOverrideActive then
+local boat, seat = Hub.findActiveBoat(hum, hrp)
+if boat and boat.Parent and seat and seat.Parent and Hub.isSeatedOnBoatSeat(seat, hum) then
+local cam = workspace.CurrentCamera
+local look = Vector3.new(0, 0, -1)
+local right = Vector3.new(1, 0, 0)
+if cam then
+local fl = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+local fr = Vector3.new(cam.CFrame.RightVector.X, 0, cam.CFrame.RightVector.Z)
+if fl.Magnitude > 0.01 then look = fl.Unit end
+if fr.Magnitude > 0.01 then right = fr.Unit end
+elseif seat:IsA("BasePart") then
+local fl = Vector3.new(seat.CFrame.LookVector.X, 0, seat.CFrame.LookVector.Z)
+local fr = Vector3.new(seat.CFrame.RightVector.X, 0, seat.CFrame.RightVector.Z)
+if fl.Magnitude > 0.01 then look = fl.Unit end
+if fr.Magnitude > 0.01 then right = fr.Unit end
+end
+local moveDir = Vector3.zero
+if UserInputService:GetFocusedTextBox() == nil then
+if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveDir += look end
+if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveDir -= look end
+if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveDir += right end
+if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveDir -= right end
+end
+if moveDir.Magnitude < 0.01 and hum.MoveDirection.Magnitude > 0.05 then
+moveDir = Vector3.new(hum.MoveDirection.X, 0, hum.MoveDirection.Z)
+end
+if moveDir.Magnitude > 0.01 then
+local stepDt = math.min(dt, 0.05)
+local stepVec = moveDir.Unit * (cfg.tpBoatSpeed or 120) * stepDt
+if not Hub.isServerBoat(boat) then
+Hub.refreshSimRadius(550)
+pcall(function()
+if boat.PrimaryPart then boat:PivotTo(boat:GetPivot() + stepVec)
+else seat.CFrame = seat.CFrame + stepVec end
+end)
+else
+pcall(function() boat:PivotTo(boat:GetPivot() + stepVec) end)
+end
+end
+end
+end
 if not movedByHub then
 local farmTarget = (cfg.autoEliteBossEnabled and runtime.autoEliteTarget)
 or runtime.extMoveModel
@@ -11883,6 +12422,24 @@ spawnLoop(isMobile and 0.6 or 0.4, function()
 local c = getChar()
 local myHRP = getHRP(c)
 if not myHRP then return end
+if features.renderChristmasStatuses then
+features.renderChristmasStatuses()
+end
+if features.scanPresentDrop and features.scanPresentDrop(myHRP) then
+runtime.autoEliteTarget = nil
+runtime.extMoveModel = nil
+runtime.extMovePos = nil
+runtime.extStatusLabel = runtime.presentDropStatus
+runtime.autoBossTarget = nil
+runtime.autoBoneTarget = nil
+runtime.autoEctoplasmTarget = nil
+runtime.autoKatakuriTarget = nil
+runtime.autoRaidTarget = nil
+runtime.autoDungeonTarget = nil
+runtime.farmPatrolPos = nil
+runtime.farmPatrolLabel = nil
+return
+end
 if cfg.autoQuestEliteEnabled or cfg.autoEliteBossEnabled then
 local eliteModel = Hub.findLiveEliteBoss()
 runtime.liveEliteName = eliteModel and eliteModel.Name or nil
