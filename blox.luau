@@ -13,11 +13,33 @@ _G.J4F_WINDOW = nil
 end
 pcall(function()
 local g1 = (type(gethui) == "function" and pcall(gethui) and gethui()) or nil
+local killNames = {
+J4F_FovOverlay = true,
+J4F_NotifyGui = true,
+J4F_TogglePill = true,
+J4F_AfkOverlay = true,
+Fluent = true,
+FluentNotifications = true,
+}
 for _, root in ipairs({ g1, game:GetService("CoreGui") }) do
 if root then
-for _, gName in ipairs({ "J4F_FovOverlay", "J4F_NotifyGui", "J4F_TogglePill", "J4F_AfkOverlay" }) do
-local old = root:FindFirstChild(gName)
-if old then old:Destroy() end
+for _, ch in ipairs(root:GetChildren()) do
+local shouldKill = killNames[ch.Name] == true or ch:GetAttribute("J4F_HubGui") == true
+if not shouldKill and ch.Name == "ScreenGui" and ch:IsA("ScreenGui") then
+if ch:FindFirstChild("J4F_DropdownPopup", true) then
+shouldKill = true
+else
+for _, d in ipairs(ch:GetDescendants()) do
+if d:IsA("TextLabel") and d.Text == "J4F Blox Fruits" then
+shouldKill = true
+break
+end
+end
+end
+end
+if shouldKill then
+pcall(function() ch:Destroy() end)
+end
 end
 end
 end
@@ -1261,6 +1283,22 @@ MinimizeKey = cfgMgr.resolveKeyCode(cfg.uiMinimizeKey, Enum.KeyCode.RightControl
 Hub.Fluent = Fluent
 Hub.Window = Window
 _G.J4F_WINDOW = Window
+local hubGui = (Fluent.GUI and Fluent.GUI:IsA("ScreenGui") and Fluent.GUI)
+or (Window.Root and Window.Root:FindFirstAncestorOfClass("ScreenGui"))
+local hubNotifGui = (Fluent.NotificationGUI and Fluent.NotificationGUI:IsA("ScreenGui")) and Fluent.NotificationGUI or nil
+Hub.fluentGui = hubGui
+Hub.fluentNotifGui = hubNotifGui
+if hubGui then
+pcall(function() hubGui:SetAttribute("J4F_HubGui", true) end)
+pcall(function() hubGui.Enabled = true end)
+end
+if hubNotifGui then
+pcall(function() hubNotifGui:SetAttribute("J4F_HubGui", true) end)
+end
+Window.Minimized = false
+if Window.Root then
+pcall(function() Window.Root.Visible = true end)
+end
 if cfg.uiTransparency == false then
 pcall(function() Fluent:ToggleTransparency(false) end)
 end
@@ -1631,11 +1669,25 @@ stopSliderDrag()
 if Fluent.CloseDropdowns then
 pcall(Fluent.CloseDropdowns)
 end
-if Fluent.GUI and Fluent.GUI:IsA("ScreenGui") then
-self.Root.Visible = true
-Fluent.GUI.Enabled = not self.Minimized
-else
-self.Root.Visible = not self.Minimized
+local gui = (Fluent.GUI and Fluent.GUI:IsA("ScreenGui") and Fluent.GUI)
+or Hub.fluentGui
+or (self.Root and self.Root:FindFirstAncestorOfClass("ScreenGui"))
+if not self.Minimized then
+if gui and gui.Parent == nil then
+local safeParent = (type(gethui) == "function" and pcall(gethui) and gethui())
+or game:GetService("CoreGui")
+or player:FindFirstChildOfClass("PlayerGui")
+if safeParent then pcall(function() gui.Parent = safeParent end) end
+end
+if self.Root and self.Root.Parent == nil and gui then
+pcall(function() self.Root.Parent = gui end)
+end
+end
+if gui and gui:IsA("ScreenGui") then
+pcall(function() gui.Enabled = not self.Minimized end)
+end
+if self.Root then
+pcall(function() self.Root.Visible = not self.Minimized end)
 end
 if Fluent.UseAcrylic and self.AcrylicPaint and self.AcrylicPaint.SetVisibility then
 pcall(self.AcrylicPaint.SetVisibility, (not self.Minimized) and Fluent.Acrylic)
@@ -1712,6 +1764,8 @@ table.clear(state.connections)
 if toggleBtnGui then pcall(function() toggleBtnGui:Destroy() end); toggleBtnGui = nil end
 if notifyGui then pcall(function() notifyGui:Destroy() end); notifyGui = nil end
 if Fluent and not Fluent.Unloaded then pcall(function() Fluent:Destroy() end) end
+if Hub.fluentGui then pcall(function() Hub.fluentGui:Destroy() end); Hub.fluentGui = nil end
+if Hub.fluentNotifGui then pcall(function() Hub.fluentNotifGui:Destroy() end); Hub.fluentNotifGui = nil end
 if _G.J4F_WINDOW == Window then _G.J4F_WINDOW = nil end
 if _G.J4F_BF_CLEANUP_V2 == cleanupSelf then _G.J4F_BF_CLEANUP_V2 = nil end
 end
@@ -13773,6 +13827,8 @@ end
 if Hub.toggleBtnGui then pcall(function() Hub.toggleBtnGui:Destroy() end); Hub.toggleBtnGui = nil end
 if Hub.notifyGui then pcall(function() Hub.notifyGui:Destroy() end); Hub.notifyGui = nil end
 if Fluent and not Fluent.Unloaded then pcall(function() Fluent:Destroy() end) end
+if Hub.fluentGui then pcall(function() Hub.fluentGui:Destroy() end); Hub.fluentGui = nil end
+if Hub.fluentNotifGui then pcall(function() Hub.fluentNotifGui:Destroy() end); Hub.fluentNotifGui = nil end
 if _G.J4F_WINDOW == Window then _G.J4F_WINDOW = nil end
 if _G.J4F_BF_CLEANUP_V2 == cleanupSelf then _G.J4F_BF_CLEANUP_V2 = nil end
 _G.J4F_DIAG = nil
