@@ -7765,29 +7765,53 @@ end)
 cachedDialogueCtrl = (ok and dc) or false
 return cachedDialogueCtrl or nil
 end
+local function closeFishDialogueIfOpen()
+local dc = getDialogueCtrl()
+if not dc or type(dc.close) ~= "function" then return false end
+local hasSession = (dc.Active == true) or (dc.Terminating == true)
+if not hasSession and type(dc.getActiveDialogue) == "function" then
+local ok, sess = pcall(dc.getActiveDialogue)
+if ok and sess ~= nil then hasSession = true end
+end
+if hasSession then
+pcall(dc.close)
+return true
+end
+return false
+end
+local function syncFishingNoDialogueTag(active)
+if active then
+if not CollectionService:HasTag(player, "NO_DIALOGUE") then
+pcall(function() CollectionService:AddTag(player, "NO_DIALOGUE") end)
+state.fishingNoDialogueAdded = true
+end
+closeFishDialogueIfOpen()
+else
+if state.fishingNoDialogueAdded then
+state.fishingNoDialogueAdded = false
+pcall(function() CollectionService:RemoveTag(player, "NO_DIALOGUE") end)
+end
+end
+end
+Hub.syncFishingNoDialogueTag = syncFishingNoDialogueTag
 local function dismissCaughtFish()
 local rf = features.getFishingRemotes()
 task.spawn(function()
-if rf then
-pcall(function() rf:InvokeServer("RemoveBobberFish") end)
-end
-task.wait(0.55)
+task.wait(0.15)
+if rf then pcall(function() rf:InvokeServer("RemoveBobberFish") end) end
+task.wait(0.70)
 if not state.alive or not cfg.autoFishingEnabled then return end
+local fState = features.getFishingState()
+if fState and not fState.holding and not fState.bobber and not fState.playing then
 pcall(function()
 VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.ButtonR2, false, game)
-task.wait(0.04)
+task.wait(0.05)
 VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.ButtonR2, false, game)
 end)
-local dc = getDialogueCtrl()
-local t0 = os.clock()
-while state.alive and cfg.autoFishingEnabled and (os.clock() - t0) < 1.2 do
-if dc and dc.Active and type(dc.close) == "function" then
-pcall(dc.close)
+end
+task.wait(0.10)
+closeFishDialogueIfOpen()
 if rf then pcall(function() rf:InvokeServer("RemoveBobberFish") end) end
-break
-end
-task.wait(0.1)
-end
 end)
 end
 local function triggerFishingBiteReact(fState)
@@ -7821,6 +7845,7 @@ end)
 end
 function features.syncFishingConn()
 if Hub.syncWaterWalkFoam then Hub.syncWaterWalkFoam() end
+syncFishingNoDialogueTag(cfg.autoFishingEnabled == true)
 local mode = tostring(cfg.autoFishMode or "Instant Minigame (Chay -> PERFECT! -> Instant)")
 local isRemoteMode = mode:find("Remote", 1, true) ~= nil
 local isInstantMinigame = mode:find("Instant", 1, true) ~= nil
@@ -8059,13 +8084,9 @@ end
 if not fState.bobber and fState.isBobbing and not fState.playing and not fState.isThrowing then
 fState.isBobbing = false
 end
-if not fState.playing then
-local dc = getDialogueCtrl()
-if dc and dc.Active and type(dc.close) == "function" then
-pcall(dc.close)
+if not fState.playing and closeFishDialogueIfOpen() then
 local rf = features.getFishingRemotes()
 if rf then task.spawn(function() pcall(function() rf:InvokeServer("RemoveBobberFish") end) end) end
-end
 end
 if fState.playing or fState.reelingIn or fState.holding or fState.isThrowing or fState.isBiting then return end
 if fState.bobber and (runtime.fishCastAt or 0) > 0 and (now - runtime.fishCastAt) > 25 then
@@ -12056,6 +12077,7 @@ if runtime.seaRockExcludeZone then pcall(function() runtime.seaRockExcludeZone:D
 if runtime.blazeEmberConn then pcall(function() runtime.blazeEmberConn:Disconnect() end); runtime.blazeEmberConn = nil end
 if runtime.fishingConn then pcall(function() runtime.fishingConn:Disconnect() end); runtime.fishingConn = nil end
 if runtime.fishingRemoteConn then pcall(function() runtime.fishingRemoteConn:Disconnect() end); runtime.fishingRemoteConn = nil end
+if Hub.syncFishingNoDialogueTag then Hub.syncFishingNoDialogueTag(false) end
 if state.rejoinConn then pcall(function() state.rejoinConn:Disconnect() end); state.rejoinConn = nil end
 if state.adminHopConn then pcall(function() state.adminHopConn:Disconnect() end); state.adminHopConn = nil end
 if uiRefs.stopSliderDrag then uiRefs.stopSliderDrag() end
