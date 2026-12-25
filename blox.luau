@@ -220,10 +220,10 @@ end
 local p = resolvePart(obj)
 return p and p.Position or nil
 end
-function Hub.refreshSimRadius(neededRadius)
+function Hub.refreshSimRadius(neededRadius, allowUnlimited)
 if not sethiddenproperty then return end
 local now = os.clock()
-local targetRad = math.clamp(tonumber(neededRadius) or 550, 350, 1200)
+local targetRad = allowUnlimited and 1e9 or math.clamp(tonumber(neededRadius) or 550, 350, 1200)
 if state.simRadiusOverridden and (now - (runtime.lastSimRadiusSet or 0)) < 0.35 and (runtime.lastSimRadiusVal or 0) >= targetRad then
 return
 end
@@ -536,12 +536,15 @@ autoChestType = "All",
 autoUpgradeRaceEnabled = false,
 autoStoreFruitEnabled = false,
 bringFruitEnabled = false,
+bringFruitMode = "Gom Tai Cho (Max Radius - Khong Di Chuyen)",
 autoRandomFruitEnabled = false,
 fruitEspEnabled = false,
 berryEspEnabled = false,
 boatSpeed = 200,
+boatSpeedStyle = "ServerSim Turbo Assist (Auto Boost + Boiler + Khong Da)",
 tpBoatEnabled = false,
-tpBoatSpeed = 120,
+tpBoatSpeed = 280,
+oceanGlideHeight = 24,
 flyBoatEnabled = false,
 flyBoatSpeed = 250,
 flyBoatHeight = 135,
@@ -701,6 +704,10 @@ auraSteppedConnection = nil,
 clickFastConn = nil,
 lastClickFastAt = 0,
 lastBringFruitAt = 0,
+bringFruitBlinkBusy = false,
+serverBoatAssistLastStoke = 0,
+serverBoatBoostLatched = false,
+oceanGlideActive = false,
 auraComboIndex = 0,
 auraTargetCache = nil,
 auraTargetCacheAt = 0,
@@ -1008,8 +1015,8 @@ cfgMgr.PREF_KEYS = {
 "autoKitsuneTradeEnabled", "kitsuneTradeMin", "autoCollectDragonEgg",
 "flowerEspEnabled", "mirageGearEspEnabled",
 "islandEspList", "autoChestStyle", "autoChestType", "autoUpgradeRaceEnabled",
-"autoStoreFruitEnabled", "autoRandomFruitEnabled", "fruitEspEnabled", "berryEspEnabled",
-"boatSpeed", "tpBoatSpeed", "flyBoatSpeed", "flyBoatHeight", "flyBoatStyle", "flyBoatOffSeatMode", "selectedBoatName",
+"autoStoreFruitEnabled", "bringFruitMode", "autoRandomFruitEnabled", "fruitEspEnabled", "berryEspEnabled",
+"boatSpeed", "boatSpeedStyle", "tpBoatSpeed", "oceanGlideHeight", "flyBoatSpeed", "flyBoatHeight", "flyBoatStyle", "flyBoatOffSeatMode", "selectedBoatName",
 "hitboxSize", "showHitbox", "selectedBodyParts", "mobPath",
 "pvpAimMode", "pvpTargetPriority", "pvpFovRadius", "pvpFovCenter", "pvpPrediction", "pvpCamSmooth",
 "pvpIgnoreTeamAllies", "pvpIgnoreSafeZone", "pvpTargetMobs",
@@ -7968,6 +7975,128 @@ end
 end
 return stored
 end
+local cachedBoatDriving, cachedBoatInput
+local function getBoatDrivingModules()
+if cachedBoatDriving ~= nil or cachedBoatInput ~= nil then
+return cachedBoatDriving or nil, cachedBoatInput or nil
+end
+local ok, drv, inp = pcall(function()
+local bc = ReplicatedStorage:FindFirstChild("Controllers") and ReplicatedStorage.Controllers:FindFirstChild("BoatController")
+if not bc then return false, false end
+local dMod = bc:FindFirstChild("Driving")
+local iMod = bc:FindFirstChild("Input")
+return dMod and require(dMod) or false, iMod and require(iMod) or false
+end)
+cachedBoatDriving = (ok and drv) or false
+cachedBoatInput = (ok and inp) or false
+return cachedBoatDriving or nil, cachedBoatInput or nil
+end
+local function releaseServerBoatTurboAssist()
+if not runtime.serverBoatBoostLatched then return end
+runtime.serverBoatBoostLatched = false
+local _, Input = getBoatDrivingModules()
+if Input and type(Input.setBoostPressed) == "function" then
+pcall(function() Input.setBoostPressed(false) end)
+end
+end
+local function stepServerBoatTurboAssist(boat, seat, hum, hrp)
+local Driving, Input = getBoatDrivingModules()
+local d = (Driving and type(Driving.get) == "function") and Driving.get() or nil
+if not d then
+releaseServerBoatTurboAssist()
+return false
+end
+local st = (d.predictor and d.predictor.current) or (d.view and d.view.newest)
+local params = d.params
+local curBoat = d.model or boat
+if params and params.booster ~= nil and st and Input and type(Input.setBoostPressed) == "function" then
+local fuel = tonumber(st.fuel) or 0
+local boostCd = tonumber(st.boostCooldown) or 0
+if not runtime.serverBoatBoostLatched and fuel >= 0.92 and boostCd == 0 then
+runtime.serverBoatBoostLatched = true
+pcall(function() Input.setBoostPressed(true) end)
+elseif runtime.serverBoatBoostLatched and fuel <= 0.08 then
+runtime.serverBoatBoostLatched = false
+pcall(function() Input.setBoostPressed(false) end)
+end
+else
+releaseServerBoatTurboAssist()
+end
+if params and params.boiler ~= nil and st and (tonumber(st.fuel) or 1) < 0.85 and curBoat and curBoat.Parent then
+local now = os.clock()
+if (now - (runtime.serverBoatAssistLastStoke or 0)) >= 1.5 and type(fireproximityprompt) == "function" then
+runtime.serverBoatAssistLastStoke = now
+for _, desc in ipairs(curBoat:GetDescendants()) do
+if desc:IsA("ProximityPrompt") and desc.Enabled then
+local hint = (tostring(desc.Name) .. " " .. tostring(desc.ActionText) .. " " .. tostring(desc.ObjectText)):lower()
+if hint:find("stoke", 1, true) or hint:find("boiler", 1, true)
+or hint:find("fuel", 1, true) or hint:find("coal", 1, true) or hint:find("fire", 1, true) then
+pcall(fireproximityprompt, desc)
+end
+end
+end
+end
+end
+if uiRefs.boatStatusPara and st and not (Window and Window.Minimized) and uiRefs.activeTabIndex == 7 then
+local desc = string.format(
+"ServerSim Turbo | Speed: %.0f | Fuel: %d%% | Wind: +%d%% | Cruise: %d%%",
+math.abs(tonumber(st.speed) or 0),
+math.floor((tonumber(st.fuel) or 0) * 100),
+math.floor((tonumber(st.windBoost) or 0) * 100),
+math.floor((tonumber(st.cruise) or 0) * 100)
+)
+if desc ~= runtime.lastBoatStatusDesc then
+runtime.lastBoatStatusDesc = desc
+pcall(function() uiRefs.boatStatusPara:SetDesc(desc) end)
+end
+end
+return true
+end
+local function stepOceanGlide(c, hrp, hum, dt)
+if not c or not hrp or not hum or hum.Health <= 0 then return false end
+if Hub.isCharacterSeated and Hub.isCharacterSeated(c, hum) then
+standFromBoat(hum)
+end
+local cam = workspace.CurrentCamera
+local look = Vector3.new(0, 0, -1)
+local right = Vector3.new(1, 0, 0)
+if cam then
+local fl = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+local fr = Vector3.new(cam.CFrame.RightVector.X, 0, cam.CFrame.RightVector.Z)
+if fl.Magnitude > 0.01 then look = fl.Unit end
+if fr.Magnitude > 0.01 then right = fr.Unit end
+end
+local moveDir = Vector3.zero
+if UserInputService:GetFocusedTextBox() == nil then
+if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveDir += look end
+if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveDir -= look end
+if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveDir += right end
+if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveDir -= right end
+end
+if moveDir.Magnitude < 0.01 and hum.MoveDirection.Magnitude > 0.05 then
+moveDir = Vector3.new(hum.MoveDirection.X, 0, hum.MoveDirection.Z)
+end
+local targetY = math.clamp(tonumber(cfg.oceanGlideHeight) or 24, 10, 150)
+setNoClip(true)
+ensureAntiGravity(hrp, true)
+hrp.AssemblyLinearVelocity = Vector3.zero
+hrp.AssemblyAngularVelocity = Vector3.zero
+if moveDir.Magnitude > 0.01 then
+local u = moveDir.Unit
+local stepDt = math.min(dt, 0.05)
+local speed = math.clamp(tonumber(cfg.tpBoatSpeed) or 280, 50, 400)
+local nx = hrp.Position.X + u.X * speed * stepDt
+local nz = hrp.Position.Z + u.Z * speed * stepDt
+hrp.CFrame = CFrame.new(nx, targetY, nz) * CFrame.Angles(0, math.atan2(-u.X, -u.Z), 0)
+else
+hrp.CFrame = CFrame.new(hrp.Position.X, targetY, hrp.Position.Z) * hrp.CFrame.Rotation
+end
+runtime.oceanGlideActive = true
+return true
+end
+Hub.releaseServerBoatTurboAssist = releaseServerBoatTurboAssist
+Hub.stepServerBoatTurboAssist = stepServerBoatTurboAssist
+Hub.stepOceanGlide = stepOceanGlide
 Hub.getBoatSeaY = getBoatSeaY
 Hub.isServerBoat = isServerBoat
 Hub.getBoatSeat = getBoatSeat
@@ -8083,14 +8212,19 @@ if not c or not myHRP or not hum or hum.Health <= 0 then
 if forceNotify then notify("Bring Fruit", "Khong tim thay nhan vat de gom trai.", "alert-circle", 2.5) end
 return 0
 end
-Hub.refreshSimRadius(550)
+Hub.refreshSimRadius(1e9, true)
 local destCF = myHRP.CFrame * CFrame.new(0, 1, -2.5)
 local pulled = 0
+local farObj, farPart = nil, nil
 for _, obj in ipairs(workspace:GetChildren()) do
 if (obj:IsA("Tool") or obj:IsA("Model")) and (obj.Name:find("Fruit") or obj:GetAttribute("OriginalName")) then
 local part = resolvePart(obj)
 if part and part.Parent then
 pulled += 1
+if not farObj then
+farObj = obj
+farPart = part
+end
 pcall(function()
 part.CanCollide = false
 part.AssemblyLinearVelocity = Vector3.zero
@@ -8106,6 +8240,21 @@ pcall(function()
 firetouchinterest(myHRP, part, 0)
 firetouchinterest(myHRP, part, 1)
 end)
+local handle = obj:FindFirstChild("Handle")
+if handle and handle:IsA("BasePart") and handle ~= part then
+pcall(function()
+firetouchinterest(myHRP, handle, 0)
+firetouchinterest(myHRP, handle, 1)
+end)
+end
+for _, tt in ipairs(obj:GetDescendants()) do
+if tt:IsA("TouchTransmitter") and tt.Parent and tt.Parent:IsA("BasePart") then
+pcall(function()
+firetouchinterest(myHRP, tt.Parent, 0)
+firetouchinterest(myHRP, tt.Parent, 1)
+end)
+end
+end
 end
 if obj:IsA("Tool") then
 pcall(function() hum:EquipTool(obj) end)
@@ -8118,8 +8267,49 @@ task.delay(0.35, function()
 if state.alive then storeAllFruits(true) end
 end)
 end
+if tostring(cfg.bringFruitMode or ""):find("Bay Nhanh", 1, true) and farObj and farPart and not runtime.bringFruitBlinkBusy then
+runtime.bringFruitBlinkBusy = true
+task.spawn(function()
+local ok, _ = pcall(function()
+task.wait(0.35)
+if not state.alive or not farObj or farObj.Parent ~= workspace or not farPart or not farPart.Parent then return end
+local curHrp = getHRP()
+if not curHrp then return end
+local returnPos = curHrp.Position
+glideToPosition(farPart.Position + Vector3.new(0, 2, 0), cfg.tweenSpeed, function()
+return not state.alive or not farObj.Parent or farObj.Parent ~= workspace
+end)
+local h2 = getHRP()
+local hum2 = getHum()
+if h2 and farPart and farPart.Parent then
+if type(firetouchinterest) == "function" then
+pcall(function()
+firetouchinterest(h2, farPart, 0)
+firetouchinterest(h2, farPart, 1)
+end)
+end
+if farObj:IsA("Tool") and hum2 then
+pcall(function() hum2:EquipTool(farObj) end)
+end
+end
+if cfg.autoStoreFruitEnabled or cfg.autoStoreGrabbedFruit then
+storeAllFruits(true)
+end
+task.wait(0.25)
+if state.alive then
+glideToPosition(returnPos, cfg.tweenSpeed, function()
+return not state.alive
+end)
+end
+end)
+runtime.bringFruitBlinkBusy = false
+ensureAntiGravity(getHRP(), false)
+setNoClip(false)
+if not ok then return end
+end)
+end
 if forceNotify then
-notify("Bring Fruit", pulled > 0 and ("Da gom " .. tostring(pulled) .. " trai roi ve vi tri cua ban!") or "Khong co trai nao dang roi tren map.", "apple", 3)
+notify("Bring Fruit", pulled > 0 and ("Da gom " .. tostring(pulled) .. " trai roi (Max Radius)!") or "Khong co trai nao dang roi tren map.", "apple", 3)
 end
 return pulled
 end
@@ -11840,8 +12030,24 @@ SecSea:Button({ Title = "Craft Monster Magnet Ngay (1 Click)", Callback = functi
 local SecBoat = TabFruit:Section("Thuyen, TP Boat, Fly Boat & Mua Thuyen")
 uiRefs.boatStatusPara = SecBoat:Paragraph({ Title = "Trang Thai Thuyen", Desc = "Dang quet thuyen..." })
 SecBoat:CfgSlider("boatSpeed", "Toc Do Thuyen (Boat MaxSpeed)", 150, 700, 10, "Chi ap dung thuyen cu (thuyen ServerSim update moi bi game khoa phia Server)", function() Hub.updateBoatSpeeds(true) end)
-SecBoat:CfgToggle("tpBoatEnabled", "TP Boat Speed (Tang Toc Thuyen Dang TP)", "Ap dung TP Walk cho thuyen khi ngoi lai (W/A/S/D). Muot tren thuyen cu; thuyen ServerSim moi se thu dich chuyen nhung Server van dong bo lai vi tri")
-SecBoat:CfgSlider("tpBoatSpeed", "Toc Do TP Boat (Studs/s)", 20, 600, 10)
+SecBoat:CfgDropdown("boatSpeedStyle", "Kieu Tang Toc Thuyen / Di Bien", {
+"ServerSim Turbo Assist (Auto Boost + Boiler + Khong Da)",
+"Ocean Glide (Luot Bien Sieu Toc W/A/S/D)",
+"Legacy Boat TP (Thuyen Cu)",
+}, "Thuyen moi (ServerSim) bi khoa toc do phia Server -> dung Turbo Assist hoac Ocean Glide de luot bien sieu nhanh", function()
+if Hub.releaseServerBoatTurboAssist then Hub.releaseServerBoatTurboAssist() end
+runtime.oceanGlideActive = false
+end)
+SecBoat:CfgToggle("tpBoatEnabled", "Bat Tang Toc Thuyen / Ocean Glide", "Chay theo kieu da chon o tren (ServerSim Turbo / Ocean Glide / Legacy Boat TP)", function(v)
+if not v then
+if Hub.releaseServerBoatTurboAssist then Hub.releaseServerBoatTurboAssist() end
+runtime.oceanGlideActive = false
+ensureAntiGravity(getHRP(), false)
+setNoClip(false)
+end
+end)
+SecBoat:CfgSlider("tpBoatSpeed", "Toc Do Ocean Glide / Legacy TP (Studs/s)", 50, 400, 10)
+SecBoat:CfgSlider("oceanGlideHeight", "Do Cao Luot Bien (Ocean Glide Y)", 10, 120, 2)
 local flyBoatToggle = SecBoat:CfgToggle("flyBoatEnabled", "Fly Boat (Bay Thuyen Pro)", "Chi hoat dong voi thuyen cu (thuyen ServerSim update moi bi game khoa phia Server)", function(v)
 if not v then Hub.releaseBoat() end
 end)
@@ -11966,7 +12172,11 @@ end,
 })
 local SecFruitBerry = TabFruit:Section("Trai Ac Quy, Bring Fruit & Berry")
 SecFruitBerry:CfgToggle("fruitEspEnabled", "Fruit ESP (Trai Roi Tren Map)")
-SecFruitBerry:CfgToggle("bringFruitEnabled", "Bring Fruit (Gom Trai Roi Ve Cho Minh)", "Lien tuc keo trai dang roi/spawn ve truoc mat de nhat (hieu qua nhat trong tam ~550 studs; trai qua xa nen bat kem Auto Nhat Trai Roi)")
+SecFruitBerry:CfgToggle("bringFruitEnabled", "Bring Fruit (Gom Trai Roi - Khong Gioi Han Tam)", "Dung SimulationRadius toi da (1e9) gom moi trai dang roi/spawn tren toan map ve truoc mat")
+SecFruitBerry:CfgDropdown("bringFruitMode", "Kieu Bring Fruit (Khong Gioi Han Tam)", {
+"Gom Tai Cho (Max Radius - Khong Di Chuyen)",
+"Gom + Bay Nhanh Trai Xa (Quay Ve Cho Cu)",
+}, "Che do 1 gom tai cho bang Max SimRadius; che do 2 tu bay lay roi quay ve neu trai qua xa bi Server giu")
 SecFruitBerry:Button({
 Title = "Gom Tat Ca Trai Roi Ngay (1 Click)",
 Callback = function()
@@ -12572,8 +12782,32 @@ end
 end
 end
 if cfg.tpBoatEnabled and not cfg.flyBoatEnabled and not runtime.boatReturnActive and not runtime.presentDropOverrideActive then
+local bStyle = tostring(cfg.boatSpeedStyle or "ServerSim Turbo Assist (Auto Boost + Boiler + Khong Da)")
+if bStyle:find("Ocean Glide", 1, true) then
+if Hub.releaseServerBoatTurboAssist then Hub.releaseServerBoatTurboAssist() end
+if not movedByHub and Hub.stepOceanGlide and Hub.stepOceanGlide(c, hrp, hum, dt) then
+movedByHub = true
+end
+elseif bStyle:find("ServerSim", 1, true) then
+runtime.oceanGlideActive = false
+if not runtime.seaRockExcludeZone then
+pcall(function()
+local rgMod = ReplicatedStorage:FindFirstChild("RockGenerator")
+local rg = rgMod and require(rgMod)
+if type(rg) == "table" and type(rg.ExcludeSphere) == "function" then
+runtime.seaRockExcludeZone = rg.ExcludeSphere(Vector3.zero, 1e9)
+end
+end)
+end
 local boat, seat = Hub.findActiveBoat(hum, hrp)
-if boat and boat.Parent and seat and seat.Parent and Hub.isSeatedOnBoatSeat(seat, hum) then
+if Hub.stepServerBoatTurboAssist then
+Hub.stepServerBoatTurboAssist(boat, seat, hum, hrp)
+end
+else
+if Hub.releaseServerBoatTurboAssist then Hub.releaseServerBoatTurboAssist() end
+runtime.oceanGlideActive = false
+local boat, seat = Hub.findActiveBoat(hum, hrp)
+if boat and boat.Parent and seat and seat.Parent and Hub.isSeatedOnBoatSeat(seat, hum) and not Hub.isServerBoat(boat) then
 local cam = workspace.CurrentCamera
 local look = Vector3.new(0, 0, -1)
 local right = Vector3.new(1, 0, 0)
@@ -12600,17 +12834,21 @@ moveDir = Vector3.new(hum.MoveDirection.X, 0, hum.MoveDirection.Z)
 end
 if moveDir.Magnitude > 0.01 then
 local stepDt = math.min(dt, 0.05)
-local stepVec = moveDir.Unit * (cfg.tpBoatSpeed or 120) * stepDt
-if not Hub.isServerBoat(boat) then
+local stepVec = moveDir.Unit * math.clamp(tonumber(cfg.tpBoatSpeed) or 280, 50, 400) * stepDt
 Hub.refreshSimRadius(550)
 pcall(function()
 if boat.PrimaryPart then boat:PivotTo(boat:GetPivot() + stepVec)
 else seat.CFrame = seat.CFrame + stepVec end
 end)
+end
+end
+end
 else
-pcall(function() boat:PivotTo(boat:GetPivot() + stepVec) end)
+if runtime.serverBoatBoostLatched and Hub.releaseServerBoatTurboAssist then
+Hub.releaseServerBoatTurboAssist()
 end
-end
+if runtime.oceanGlideActive then
+runtime.oceanGlideActive = false
 end
 end
 if not movedByHub then
@@ -13399,6 +13637,8 @@ if uiRefs.setAfkRenderMode then uiRefs.setAfkRenderMode("Tat (Binh Thuong)") end
 ensureAntiGravity(getHRP(), false)
 setNoClip(false)
 Hub.releaseAllBroughtMobs()
+if Hub.releaseServerBoatTurboAssist then Hub.releaseServerBoatTurboAssist() end
+runtime.oceanGlideActive = false
 Hub.releaseBoat()
 Hub.releaseSimRadius()
 for _, tt in ipairs({ "self", "others", "mob" }) do Hub.disableHitbox(tt) end
