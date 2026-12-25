@@ -687,6 +687,8 @@ autoFishGotoSpot = false,
 autoOpenFishChest = false,
 autoWinterGachaEnabled = false,
 winterGachaAutoCloseSpinner = true,
+winterGachaCooldownEnds = 0,
+winterGachaCooldownUserId = 0,
 autoFarmCandyEnabled = false,
 autoCandyHopEnabled = false,
 candyGiftEspEnabled = false,
@@ -1084,7 +1086,7 @@ cfgMgr.PREF_KEYS = {
 "autoBuyLegendSwordEnabled", "autoAssembleTTK", "selectedBossSword",
 "selectedTpIsland", "selectedTpNpc", "smartTpUsePortals",
 "autoBuyHakiColorEnabled", "autoFishMode", "autoFishGrabTreasure", "autoFishGotoSpot", "autoOpenFishChest",
-"autoCandyHopEnabled", "candyGiftEspEnabled", "autoPresentStoreEnabled", "presentDropLeadMinutes", "winterGachaAutoCloseSpinner",
+"autoCandyHopEnabled", "candyGiftEspEnabled", "autoPresentStoreEnabled", "presentDropLeadMinutes", "winterGachaAutoCloseSpinner", "winterGachaCooldownEnds", "winterGachaCooldownUserId",
 "autoRestockGiftsEnabled", "dodgeKrampusSkillsEnabled",
 "statSelect", "statPointsPerTick", "autoSetSpawnEnabled", "removeFogEnabled",
 "infiniteZoomEnabled", "disableDamageCounter", "removeKenEffectEnabled",
@@ -7377,6 +7379,22 @@ task.wait(0.2)
 end
 end)
 end
+local function getWinterGachaCooldownEnds()
+local rt = tonumber(runtime.winterGachaCooldownEnds) or 0
+local saved = (cfg.winterGachaCooldownUserId == player.UserId) and (tonumber(cfg.winterGachaCooldownEnds) or 0) or 0
+if saved > rt then
+runtime.winterGachaCooldownEnds = saved
+rt = saved
+end
+return rt
+end
+local function setWinterGachaCooldownEnds(ts)
+local v = tonumber(ts) or 0
+runtime.winterGachaCooldownEnds = v
+cfg.winterGachaCooldownEnds = v
+cfg.winterGachaCooldownUserId = player.UserId
+if cfgMgr and cfgMgr.scheduleSave then cfgMgr.scheduleSave() end
+end
 function features.scanWinterGacha(myHRP)
 if not cfg.autoWinterGachaEnabled and not runtime.winterGachaOneShot then
 if runtime.winterGachaOverrideActive then features.resetWinterGachaState() end
@@ -7397,7 +7415,7 @@ return false
 end
 local cost = tonumber(runtime.winterGachaRollCost) or 250
 local candy = features.getCandyCount()
-local cdEnds = tonumber(runtime.winterGachaCooldownEnds) or 0
+local cdEnds = getWinterGachaCooldownEnds()
 local cdRem = cdEnds - serverNow
 if candy < cost then
 if runtime.winterGachaOneShot then
@@ -7413,7 +7431,10 @@ end
 if cdRem > 1 then
 if runtime.winterGachaOneShot then
 local rem = math.ceil(cdRem)
-notify("Winter Gacha", string.format("Dang hoi chieu: %02d:%02d", math.floor(rem / 60), rem % 60), nil, 3.5)
+local cdMsg = (rem >= 3600)
+and string.format("Dang hoi chieu: %02d:%02d:%02d", math.floor(rem / 3600), math.floor((rem % 3600) / 60), rem % 60)
+or string.format("Dang hoi chieu: %02d:%02d", math.floor(rem / 60), rem % 60)
+notify("Winter Gacha", cdMsg, nil, 3.5)
 runtime.winterGachaOneShot = false
 end
 runtime.winterGachaOverrideActive = false
@@ -7478,8 +7499,8 @@ end
 if type(chk.Price) == "table" and tonumber(chk.Price.Value) then
 runtime.winterGachaRollCost = tonumber(chk.Price.Value)
 end
-if type(chk.Cooldown) == "table" and tonumber(chk.Cooldown.TimeEnds) then
-runtime.winterGachaCooldownEnds = tonumber(chk.Cooldown.TimeEnds)
+if type(chk.Cooldown) == "table" and tonumber(chk.Cooldown.TimeEnds) and chk.Cooldown.RequirementMet == false then
+setWinterGachaCooldownEnds(math.max(tonumber(chk.Cooldown.TimeEnds), workspace:GetServerTimeNow() + 60))
 end
 if chk.PaidRandomItemsRestricted and chk.PaidRandomItemsRestricted.Value == true then
 runtime.winterGachaLastResult = "Bi han che theo khu vuc (Region)"
@@ -7493,8 +7514,8 @@ runtime.winterGachaBackoffUntil = os.clock() + 120
 return
 end
 if chk.Cooldown and chk.Cooldown.RequirementMet == false then
-if (runtime.winterGachaCooldownEnds or 0) <= workspace:GetServerTimeNow() + 1 then
-runtime.winterGachaCooldownEnds = workspace:GetServerTimeNow() + 60
+if getWinterGachaCooldownEnds() <= workspace:GetServerTimeNow() + 1 then
+setWinterGachaCooldownEnds(workspace:GetServerTimeNow() + 60)
 end
 runtime.winterGachaLastResult = tostring(chk.Cooldown.ErrorMessage or "Dang hoi chieu")
 return
@@ -7513,23 +7534,25 @@ local okP, p1, p2 = pcall(function()
 return rf:InvokeServer({ Context = "Purchase", BoxName = "Winter26Gacha" })
 end)
 if okP and p1 then
+local nextEnds = workspace:GetServerTimeNow() + 3600
+setWinterGachaCooldownEnds(nextEnds)
 runtime.winterGachaRollsDone = (runtime.winterGachaRollsDone or 0) + 1
 runtime.winterGachaLastResult = "Quay thanh cong! (Tong: " .. tostring(runtime.winterGachaRollsDone) .. ")"
-notify("Winter Gacha", "Da quay Winter26Gacha thanh cong! (Luot #" .. tostring(runtime.winterGachaRollsDone) .. ")", "gift", 4)
+notify("Winter Gacha", "Da quay Winter26Gacha thanh cong! (Luot #" .. tostring(runtime.winterGachaRollsDone) .. " - hen 1 gio sau)", "gift", 4)
 closeSpinnerSafe()
 task.wait(0.8)
 local okC2, chk2 = pcall(function()
 return rf:InvokeServer({ Context = "Check", BoxName = "Winter26Gacha" })
 end)
 if okC2 and type(chk2) == "table" and type(chk2.Cooldown) == "table" then
-if tonumber(chk2.Cooldown.TimeEnds) then
-runtime.winterGachaCooldownEnds = tonumber(chk2.Cooldown.TimeEnds)
+local tEnds = tonumber(chk2.Cooldown.TimeEnds)
+if tEnds and tEnds > workspace:GetServerTimeNow() + 5 then
+setWinterGachaCooldownEnds(tEnds)
+elseif chk2.Cooldown.RequirementMet == true
+and tonumber(chk2.Cooldown.RollTotal)
+and (tonumber(chk2.Cooldown.RollCount) or 0) < tonumber(chk2.Cooldown.RollTotal) then
+setWinterGachaCooldownEnds(0)
 end
-if chk2.Cooldown.RequirementMet == false and (runtime.winterGachaCooldownEnds or 0) <= workspace:GetServerTimeNow() + 1 then
-runtime.winterGachaCooldownEnds = workspace:GetServerTimeNow() + 60
-end
-else
-runtime.winterGachaBackoffUntil = os.clock() + 10
 end
 else
 local errMsg = (type(p2) == "table" and p2.ErrorMessage) or (type(p1) == "table" and p1.ErrorMessage) or tostring(p2 or p1 or "Loi quay")
@@ -7556,7 +7579,7 @@ if not uiRefs or (Hub.Window and Hub.Window.Minimized) or uiRefs.activeTabIndex 
 if uiRefs.winterGachaStatusPara then
 local candy = features.getCandyCount and features.getCandyCount() or 0
 local cost = tonumber(runtime.winterGachaRollCost) or 250
-local cdRem = math.max(0, math.floor((tonumber(runtime.winterGachaCooldownEnds) or 0) - workspace:GetServerTimeNow()))
+local cdRem = math.max(0, math.floor(getWinterGachaCooldownEnds() - workspace:GetServerTimeNow()))
 local cdStr
 if cdRem <= 0 then
 cdStr = "San sang"
