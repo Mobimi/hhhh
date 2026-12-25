@@ -4571,7 +4571,7 @@ local foam = (wcf and wcf:FindFirstChild("Foam;")) or wo:FindFirstChild("Foam;")
 return (foam and foam:IsA("BasePart")) and foam or nil
 end
 function Hub.syncWaterWalkFoam()
-local want = (cfg.waterWalkEnabled == true)
+local want = (cfg.waterWalkEnabled == true) and not (cfg.autoFishingEnabled == true)
 local foam = Hub.getFoamPart()
 if not foam then return end
 if state.lastFoamState == want and foam.CanCollide == want then return end
@@ -7640,7 +7640,7 @@ end
 local waterY = runtime.cachedFishWaterFn and runtime.cachedFishWaterFn(hrp.Position) or -4
 local maxLaunch = math.min(tonumber(rod and rod:GetAttribute("MaxLaunchDistance")) or 32.5, 32.5)
 local head = c:FindFirstChild("Head") or hrp
-local ignoreList = { c, workspace:FindFirstChild("Characters"), workspace:FindFirstChild("Enemies") }
+local ignoreList = { c, workspace:FindFirstChild("Characters"), workspace:FindFirstChild("Enemies"), workspace:FindFirstChild("_WorldOrigin") }
 local rp = RaycastParams.new()
 rp.FilterType = Enum.RaycastFilterType.Exclude
 local cleaned = {}
@@ -7785,6 +7785,7 @@ runtime.fishBiteBusy = false
 end)
 end
 function features.syncFishingConn()
+if Hub.syncWaterWalkFoam then Hub.syncWaterWalkFoam() end
 local mode = tostring(cfg.autoFishMode or "Instant Minigame (Chay -> PERFECT! -> Instant)")
 local isRemoteMode = mode:find("Remote", 1, true) ~= nil
 local isInstantMinigame = mode:find("Instant", 1, true) ~= nil
@@ -8008,8 +8009,22 @@ runtime.fishCastBusy = false
 end)
 return
 end
-if not fState or not fCtrl or fState.playing or fState.reelingIn or fState.holding or fState.isThrowing or fState.isBiting then return end
-if (fState.bobber or fState.isBobbing) and (runtime.fishCastAt or 0) > 0 and (now - runtime.fishCastAt) > 25 then
+if not fState or not fCtrl then return end
+if rodTool and rodTool.Parent == c and fState.currentFishingRod ~= rodTool then
+fState.currentFishingRod = rodTool
+if runtime.fishLastRod ~= rodTool then
+local rf = features.getFishingRemotes()
+if rf then
+runtime.fishLastRod = rodTool
+task.spawn(function() pcall(function() rf:InvokeServer("RodEquipped") end) end)
+end
+end
+end
+if not fState.bobber and fState.isBobbing and not fState.playing and not fState.isThrowing then
+fState.isBobbing = false
+end
+if fState.playing or fState.reelingIn or fState.holding or fState.isThrowing or fState.isBiting then return end
+if fState.bobber and (runtime.fishCastAt or 0) > 0 and (now - runtime.fishCastAt) > 25 then
 runtime.fishCastAt = 0
 runtime.lastFishActionAt = now
 features.updateFishStatus("Qua 25s chua thay dau ! -> thu can tha lai...")
@@ -8019,7 +8034,7 @@ end)
 return
 end
 if rodTool and not runtime.fishCastBusy and fState.currentFishingRod == rodTool
-and fCtrl:IsIdle() and not fState.bobber and not fState.isBobbing
+and fCtrl:IsIdle() and not fState.bobber
 and not fState.isThrowing and not fState.isBiting and not fState.holding
 and not fState.playing and not fState.reelingIn and not fCtrl:IsInCombatOrBusy()
 and (now - (runtime.lastFishActionAt or 0)) >= 1.1 then
@@ -8060,12 +8075,19 @@ local holdStart = os.clock()
 local hitPerfect = false
 while state.alive and cfg.autoFishingEnabled and fState.holding and (os.clock() - holdStart) < 2.8 do
 RunService.Heartbeat:Wait()
+local curC = getChar()
+local curHrp = getHRP(curC)
+local curHum = getHum(curC)
+if curC and curHrp and curHum and not Hub.isCharacterSeated(curC, curHum) then
+local flat = Vector3.new(waterPos.X - curHrp.Position.X, 0, waterPos.Z - curHrp.Position.Z)
+if flat.Magnitude > 0.5 then
+curHrp.CFrame = CFrame.lookAt(curHrp.Position, curHrp.Position + flat)
+end
+end
 local elapsedCast = tick() - (fState.StartedCastingAt or 0)
 if elapsedCast >= 0.22 and ((lcb and (tonumber(lcb.CastStrength) or 0) >= 98) or (not lcb and elapsedCast >= 0.6)) then
 hitPerfect = (lcb ~= nil) and ((tonumber(lcb.CastStrength) or 0) >= 98)
 if not (fState.surfaceData and fState.surfaceData.Valid) then
-local curC = getChar()
-local curHrp = getHRP(curC)
 local freshWater = (curC and curHrp and features.findFishWaterPos(curC, curHrp, rodTool)) or waterPos
 fState.surfaceData = { Position = freshWater, Valid = true }
 end
