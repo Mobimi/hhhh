@@ -8114,18 +8114,10 @@ local function dismissCaughtFish()
 local rf = features.getFishingRemotes()
 task.spawn(function()
 task.wait(0.15)
+closeFishDialogueIfOpen()
 if rf then pcall(function() rf:InvokeServer("RemoveBobberFish") end) end
-task.wait(0.70)
+task.wait(0.65)
 if not state.alive or not cfg.autoFishingEnabled then return end
-local fState = features.getFishingState()
-if fState and not fState.holding and not fState.bobber and not fState.playing then
-pcall(function()
-VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.ButtonR2, false, game)
-task.wait(0.05)
-VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.ButtonR2, false, game)
-end)
-end
-task.wait(0.10)
 closeFishDialogueIfOpen()
 if rf then pcall(function() rf:InvokeServer("RemoveBobberFish") end) end
 end)
@@ -8136,25 +8128,24 @@ runtime.fishBiteBusy = true
 runtime.fishLastBiteClick = os.clock()
 features.updateFishStatus("Phat hien dau ! do -> Giat can vao Minigame...")
 task.spawn(function()
-pcall(function()
-VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.ButtonR2, false, game)
-task.wait(0.03)
-VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.ButtonR2, false, game)
-end)
-task.wait(0.08)
-if state.alive and cfg.autoFishingEnabled and fState and fState.isBiting and not fState.playing then
-local rod = fState.rod or fState.currentFishingRod
+local rod = fState and (fState.rod or fState.currentFishingRod)
 if rod and rod.Parent then
 local prevSkill = rod:GetAttribute("ActiveSkill")
 pcall(function() rod:SetAttribute("ActiveSkill", "Instant Reaction") end)
 local t0 = os.clock()
-while state.alive and cfg.autoFishingEnabled and fState.isBiting and not fState.playing and (os.clock() - t0) < 0.35 do
+while state.alive and cfg.autoFishingEnabled and fState.isBiting and not fState.playing and (os.clock() - t0) < 0.20 do
 RunService.Heartbeat:Wait()
 end
 if rod.Parent and rod:GetAttribute("ActiveSkill") == "Instant Reaction" then
 pcall(function() rod:SetAttribute("ActiveSkill", prevSkill) end)
 end
 end
+if state.alive and cfg.autoFishingEnabled and fState and fState.isBiting and not fState.playing then
+pcall(function()
+VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.ButtonR2, false, game)
+task.wait(0.03)
+VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.ButtonR2, false, game)
+end)
 end
 runtime.fishBiteBusy = false
 end)
@@ -8403,6 +8394,15 @@ end
 if not fState.playing and closeFishDialogueIfOpen() then
 local rf = features.getFishingRemotes()
 if rf then task.spawn(function() pcall(function() rf:InvokeServer("RemoveBobberFish") end) end) end
+end
+if fState.holding and not runtime.fishCastBusy and not fState.playing then
+local heldFor = tick() - (fState.StartedCastingAt or 0)
+if heldFor >= 0.4 or heldFor < 0 then
+runtime.lastFishActionAt = now
+features.updateFishStatus("Phat hien can bi treo -> Tu khoi phuc tha lai...")
+task.spawn(function() pcall(function() fCtrl:Cleanup() end) end)
+end
+return
 end
 if fState.playing or fState.reelingIn or fState.holding or fState.isThrowing or fState.isBiting then return end
 if fState.bobber and (runtime.fishCastAt or 0) > 0 and (now - runtime.fishCastAt) > 25 then
