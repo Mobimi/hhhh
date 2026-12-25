@@ -637,6 +637,7 @@ autoFishingEnabled = false,
 autoFishMode = "Instant Minigame (Chay -> PERFECT! -> Instant)",
 autoFishGrabTreasure = true,
 autoFishGotoSpot = false,
+autoOpenFishChest = false,
 autoFarmCandyEnabled = false,
 autoCandyHopEnabled = false,
 candyGiftEspEnabled = false,
@@ -840,6 +841,9 @@ fishCastBusy = false,
 fishCastAt = 0,
 fishCaughtCount = 0,
 fishChestCount = 0,
+fishOpenChestBusy = false,
+fishChestsOpened = 0,
+lastFishChestTry = 0,
 fishNoBaitNotified = false,
 fishLastBiteClick = 0,
 fishBiteBusy = false,
@@ -993,7 +997,7 @@ cfgMgr.PREF_KEYS = {
 "selectedFightingStyle", "autoChainGodhumanEnabled",
 "autoBuyLegendSwordEnabled", "autoAssembleTTK", "selectedBossSword",
 "selectedTpIsland", "selectedTpNpc", "smartTpUsePortals",
-"autoBuyHakiColorEnabled", "autoFishMode", "autoFishGrabTreasure", "autoFishGotoSpot",
+"autoBuyHakiColorEnabled", "autoFishMode", "autoFishGrabTreasure", "autoFishGotoSpot", "autoOpenFishChest",
 "autoCandyHopEnabled", "candyGiftEspEnabled",
 "autoRestockGiftsEnabled", "dodgeKrampusSkillsEnabled",
 "statSelect", "statPointsPerTick", "autoSetSpawnEnabled", "removeFogEnabled",
@@ -8258,8 +8262,128 @@ runtime.fishNoBaitNotified = false
 features.updateFishStatus("Dang nghi (Chua bat)")
 end
 end
+local function findUnopenedSunkenChest(c)
+local function isChestTool(t)
+return t and t:IsA("Tool")
+and (t.Name == "Sunken Chest" or t:GetAttribute("TreasureName") ~= nil)
+and t:GetAttribute("IsOpened") ~= true
+and t:FindFirstChild("RemoteEvent") ~= nil
+end
+if c then
+for _, t in ipairs(c:GetChildren()) do
+if isChestTool(t) then return t end
+end
+end
+local bp = player:FindFirstChild("Backpack")
+if bp then
+for _, t in ipairs(bp:GetChildren()) do
+if isChestTool(t) then return t end
+end
+end
+return nil
+end
+function features.openAllSunkenChests(manualNotify)
+if runtime.fishOpenChestBusy then return end
+local c = getChar()
+local hum = getHum(c)
+if not c or not hum or hum.Health <= 0 then return end
+local fState = features.getFishingState()
+local busyFishing = fState and (fState.holding or fState.playing or fState.isThrowing or fState.isBiting or fState.bobber)
+if busyFishing then
+if manualNotify then
+notify("Mo Ruong Cau Ca", "Dang cau ca, doi xong luot nay roi bam lai!", nil, 2.5)
+end
+return
+end
+if not findUnopenedSunkenChest(c) then
+if manualNotify then
+notify("Mo Ruong Cau Ca", "Khong co Sunken Chest nao trong balo.", nil, 2.5)
+end
+return
+end
+runtime.fishOpenChestBusy = true
+features.updateFishStatus("Dang mo Sunken Chest...")
+task.spawn(function()
+local opened = 0
+local wasHoldingRod = false
+for _, t in ipairs(c:GetChildren()) do
+if t:IsA("Tool") and t:FindFirstChild("FishingRodData") then
+wasHoldingRod = true
+break
+end
+end
+while state.alive do
+local curC = getChar()
+local curHum = getHum(curC)
+if not curC or not curHum or curHum.Health <= 0 then break end
+local chest = findUnopenedSunkenChest(curC)
+if not chest then break end
+if chest.Parent ~= curC then
+pcall(function() curHum:EquipTool(chest) end)
+local wt = os.clock()
+while state.alive and chest.Parent ~= curC and (os.clock() - wt) < 0.5 do
+task.wait(0.05)
+end
+end
+local re = chest:FindFirstChild("RemoteEvent")
+if state.alive and chest.Parent == curC and re and re:IsA("RemoteEvent") then
+pcall(function() re:FireServer("Visual") end)
+task.wait(0.38)
+if state.alive and chest.Parent == curC then
+pcall(function() chest:SetAttribute("IsOpened", true) end)
+pcall(function() re:FireServer("Open") end)
+local wt = os.clock()
+while state.alive and chest.Parent ~= nil and (os.clock() - wt) < 1.2 do
+task.wait(0.08)
+end
+opened += 1
+runtime.fishChestsOpened = (runtime.fishChestsOpened or 0) + 1
+end
+else
+break
+end
+task.wait(0.15)
+end
+if cfg.autoFishingEnabled or wasHoldingRod then
+local curC = getChar()
+local curHum = getHum(curC)
+local bp = player:FindFirstChild("Backpack")
+if curC and curHum and curHum.Health > 0 and bp then
+for _, t in ipairs(bp:GetChildren()) do
+if t:IsA("Tool") and t:FindFirstChild("FishingRodData") then
+pcall(function() curHum:EquipTool(t) end)
+break
+end
+end
+end
+end
+runtime.fishOpenChestBusy = false
+runtime.lastFishActionAt = os.clock()
+features.updateFishStatus(opened > 0 and ("Da mo " .. opened .. " Sunken Chest! Tiep tuc cau...") or "Khong mo duoc Sunken Chest")
+if manualNotify then
+notify("Mo Ruong Cau Ca", opened > 0 and ("Da mo " .. opened .. " Sunken Chest!") or "Khong co Sunken Chest nao trong balo.", nil, 3)
+end
+end)
+end
+function features.stepAutoOpenFishChest()
+if not cfg.autoOpenFishChest or runtime.fishOpenChestBusy or runtime.fishCastBusy then return end
+local now = os.clock()
+if (now - (runtime.lastFishChestTry or 0)) < 1.5 then return end
+local c = getChar()
+local hum = getHum(c)
+if not c or not hum or hum.Health <= 0 then return end
+local fState = features.getFishingState()
+if fState and (fState.holding or fState.playing or fState.isThrowing or fState.isBiting or fState.bobber or fState.reelingIn) then
+return
+end
+if findUnopenedSunkenChest(c) then
+runtime.lastFishChestTry = now
+features.openAllSunkenChests(false)
+end
+end
 function features.stepFishingPoll()
 if not cfg.autoFishingEnabled then return end
+if runtime.fishOpenChestBusy then return end
 features.syncFishingConn()
 local c = getChar()
 local hum = getHum(c)
@@ -8343,6 +8467,10 @@ pcall(function() rf:InvokeServer("ReeledIn") end)
 end)
 end
 if (now - (runtime.lastFishActionAt or 0)) < 0.75 then return end
+if cfg.autoOpenFishChest and (not fState or (not fState.bobber and not fState.holding and not fState.playing and not fState.isBiting and not fState.isThrowing)) and not runtime.fishWaitingBite and findUnopenedSunkenChest(c) then
+features.openAllSunkenChests(false)
+return
+end
 local waterPos, boatModel, boatLocalPos = features.findFishWaterPos(c, hrp, rodTool)
 if not waterPos then
 features.updateFishStatus("Khong thay mat nuoc quanh day! Hay dung gan nuoc.")
@@ -8419,6 +8547,10 @@ and fCtrl:IsIdle() and not fState.bobber
 and not fState.isThrowing and not fState.isBiting and not fState.holding
 and not fState.playing and not fState.reelingIn and not fCtrl:IsInCombatOrBusy()
 and (now - (runtime.lastFishActionAt or 0)) >= 1.1 then
+if cfg.autoOpenFishChest and findUnopenedSunkenChest(c) then
+features.openAllSunkenChests(false)
+return
+end
 local waterPos = features.findFishWaterPos(c, hrp, rodTool)
 if not waterPos then
 features.updateFishStatus("Khong thay mat nuoc quanh day! Hay dung gan nuoc.")
@@ -10944,6 +11076,14 @@ SecFish:CfgDropdown("autoFishMode", "Che Do Cau Ca", { "Instant Minigame (Chay -
 uiRefs.autoFishingToggle = SecFish:CfgToggle("autoFishingEnabled", "Auto Cau Ca (Tha Chay -> PERFECT! -> ! -> Instant)", "Tu cam can, tha moi chay dung PERFECT!, doi dau ! do vao minigame roi instant ngay (hoac Remote)", features.syncFishingConn)
 SecFish:CfgToggle("autoFishGrabTreasure", "Luon Lay Ruong Kho Bau Khi Co (Treasure Chest)", "Khi ca co TreasureData/Ruong se tu dong dat tien do ruong 100%")
 SecFish:CfgToggle("autoFishGotoSpot", "Tu Bay Toi Diem Cau Ca Gan Nhat (ActiveFishingSpots)")
+SecFish:CfgToggle("autoOpenFishChest", "Auto Mo Ruong Cau Ca (Sunken Chest)", "Tu dong cam & mo toan bo Sunken Chest trong balo giua cac luot cau (khong lam gian doan cau)")
+SecFish:Button({
+Title = "Mo Tat Ca Ruong Cau Ca Ngay (1 Click)",
+Desc = "Mo het toan bo Sunken Chest dang co trong balo ngay lap tuc",
+Callback = function()
+if features.openAllSunkenChests then features.openAllSunkenChests(true) end
+end,
+})
 SecFish:Button({
 Title = "Mo Bang Fish Index (1 Click)",
 Callback = function()
@@ -12216,6 +12356,7 @@ end
 end
 end
 if cfg.autoStatEnabled and features.stepAutoStat then features.stepAutoStat() end
+if cfg.autoOpenFishChest and features.stepAutoOpenFishChest then features.stepAutoOpenFishChest() end
 if cfg.autoSetSpawnEnabled and (now - (runtime.lastSetSpawnAt or 0) >= 15) then
 runtime.lastSetSpawnAt = now
 task.spawn(function()
