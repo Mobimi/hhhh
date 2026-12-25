@@ -12,7 +12,11 @@ pcall(function() _G.J4F_WINDOW:Destroy() end)
 _G.J4F_WINDOW = nil
 end
 pcall(function()
-local g1 = (type(gethui) == "function" and pcall(gethui) and gethui()) or nil
+local roots = {}
+local okH, g1 = pcall(function() return type(gethui) == "function" and gethui() or nil end)
+if okH and g1 then table.insert(roots, g1) end
+local okC, cg = pcall(function() return game:GetService("CoreGui") end)
+if okC and cg and cg ~= g1 then table.insert(roots, cg) end
 local killNames = {
 J4F_FovOverlay = true,
 J4F_NotifyGui = true,
@@ -21,9 +25,11 @@ J4F_AfkOverlay = true,
 Fluent = true,
 FluentNotifications = true,
 }
-for _, root in ipairs({ g1, game:GetService("CoreGui") }) do
-if root then
-for _, ch in ipairs(root:GetChildren()) do
+for _, root in ipairs(roots) do
+local okCh, children = pcall(function() return root:GetChildren() end)
+if okCh and children then
+for _, ch in ipairs(children) do
+pcall(function()
 local shouldKill = killNames[ch.Name] == true or ch:GetAttribute("J4F_HubGui") == true
 if not shouldKill and ch.Name == "ScreenGui" and ch:IsA("ScreenGui") then
 if ch:FindFirstChild("J4F_DropdownPopup", true) then
@@ -38,8 +44,9 @@ end
 end
 end
 if shouldKill then
-pcall(function() ch:Destroy() end)
+ch:Destroy()
 end
+end)
 end
 end
 end
@@ -1250,8 +1257,8 @@ do
 local Fluent
 do
 local urls = {
-"https://github.com/Mobimi/Fluent-quality-and-optimized/releases/latest/download/main.lua",
 "https://cdn.jsdelivr.net/gh/Mobimi/Fluent-quality-and-optimized@main/dist/main.lua",
+"https://github.com/Mobimi/Fluent-quality-and-optimized/releases/latest/download/main.lua",
 "https://raw.githubusercontent.com/Mobimi/Fluent-quality-and-optimized/main/dist/main.lua",
 "https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua",
 }
@@ -1289,8 +1296,18 @@ local hubNotifGui = (Fluent.NotificationGUI and Fluent.NotificationGUI:IsA("Scre
 Hub.fluentGui = hubGui
 Hub.fluentNotifGui = hubNotifGui
 if hubGui then
+pcall(function()
+if hubGui.Parent == nil then
+local okH, g1 = pcall(function() return type(gethui) == "function" and gethui() or nil end)
+local safeParent = (okH and g1) or game:GetService("CoreGui") or player:FindFirstChildOfClass("PlayerGui")
+if safeParent then hubGui.Parent = safeParent end
+end
+end)
 pcall(function() hubGui:SetAttribute("J4F_HubGui", true) end)
 pcall(function() hubGui.Enabled = true end)
+end
+if Window.Root and Window.Root.Parent == nil and hubGui then
+pcall(function() Window.Root.Parent = hubGui end)
 end
 if hubNotifGui then
 pcall(function() hubNotifGui:SetAttribute("J4F_HubGui", true) end)
@@ -1674,13 +1691,34 @@ or Hub.fluentGui
 or (self.Root and self.Root:FindFirstAncestorOfClass("ScreenGui"))
 if not self.Minimized then
 if gui and gui.Parent == nil then
-local safeParent = (type(gethui) == "function" and pcall(gethui) and gethui())
+local okH, g1 = pcall(function() return type(gethui) == "function" and gethui() or nil end)
+local safeParent = (okH and g1)
 or game:GetService("CoreGui")
 or player:FindFirstChildOfClass("PlayerGui")
 if safeParent then pcall(function() gui.Parent = safeParent end) end
 end
 if self.Root and self.Root.Parent == nil and gui then
 pcall(function() self.Root.Parent = gui end)
+end
+if self.Root then
+pcall(function()
+local cam = workspace.CurrentCamera
+local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+local absPos = self.Root.AbsolutePosition
+local absSize = self.Root.AbsoluteSize
+if absSize.X > 0 and absSize.Y > 0 and (
+absPos.X + absSize.X < 40
+or absPos.X > vp.X - 40
+or absPos.Y + absSize.Y < 40
+or absPos.Y > vp.Y - 40
+) then
+local ap = self.Root.AnchorPoint
+self.Root.Position = UDim2.fromOffset(
+math.floor((vp.X - absSize.X) * 0.5 + absSize.X * ap.X),
+math.floor((vp.Y - absSize.Y) * 0.5 + absSize.Y * ap.Y)
+)
+end
+end)
 end
 end
 if gui and gui:IsA("ScreenGui") then
