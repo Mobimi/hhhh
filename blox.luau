@@ -8770,7 +8770,7 @@ if forceNotify then notify("Bring Fruit", "Khong tim thay nhan vat de gom trai."
 return 0
 end
 Hub.refreshSimRadius(1e9, true)
-local destCF = myHRP.CFrame * CFrame.new(0, 1, -2.5)
+local destCF = myHRP.CFrame
 local pulled = 0
 local farObj, farPart = nil, nil
 for _, obj in ipairs(workspace:GetChildren()) do
@@ -8792,12 +8792,20 @@ else
 part.CFrame = destCF
 end
 end)
+local handle = obj:FindFirstChild("Handle")
+if handle and handle:IsA("BasePart") and handle ~= part then
+pcall(function()
+handle.CanCollide = false
+handle.AssemblyLinearVelocity = Vector3.zero
+handle.AssemblyAngularVelocity = Vector3.zero
+handle.CFrame = destCF
+end)
+end
 if type(firetouchinterest) == "function" then
 pcall(function()
 firetouchinterest(myHRP, part, 0)
 firetouchinterest(myHRP, part, 1)
 end)
-local handle = obj:FindFirstChild("Handle")
 if handle and handle:IsA("BasePart") and handle ~= part then
 pcall(function()
 firetouchinterest(myHRP, handle, 0)
@@ -8806,9 +8814,26 @@ end)
 end
 for _, tt in ipairs(obj:GetDescendants()) do
 if tt:IsA("TouchTransmitter") and tt.Parent and tt.Parent:IsA("BasePart") then
+local tp = tt.Parent
 pcall(function()
-firetouchinterest(myHRP, tt.Parent, 0)
-firetouchinterest(myHRP, tt.Parent, 1)
+tp.CanCollide = false
+tp.AssemblyLinearVelocity = Vector3.zero
+tp.AssemblyAngularVelocity = Vector3.zero
+tp.CFrame = destCF
+firetouchinterest(myHRP, tp, 0)
+firetouchinterest(myHRP, tp, 1)
+end)
+end
+end
+else
+for _, tt in ipairs(obj:GetDescendants()) do
+if tt:IsA("TouchTransmitter") and tt.Parent and tt.Parent:IsA("BasePart") then
+local tp = tt.Parent
+pcall(function()
+tp.CanCollide = false
+tp.AssemblyLinearVelocity = Vector3.zero
+tp.AssemblyAngularVelocity = Vector3.zero
+tp.CFrame = destCF
 end)
 end
 end
@@ -8833,7 +8858,7 @@ if not state.alive or not farObj or farObj.Parent ~= workspace or not farPart or
 local curHrp = getHRP()
 if not curHrp then return end
 local returnPos = curHrp.Position
-glideToPosition(farPart.Position + Vector3.new(0, 2, 0), cfg.tweenSpeed, function()
+glideToPosition(farPart.Position, cfg.tweenSpeed, function()
 return not state.alive or not farObj.Parent or farObj.Parent ~= workspace
 end)
 local h2 = getHRP()
@@ -12734,7 +12759,7 @@ end,
 })
 local SecFruitBerry = TabFruit:Section("Trai Ac Quy, Bring Fruit & Berry")
 SecFruitBerry:CfgToggle("fruitEspEnabled", "Fruit ESP (Trai Roi Tren Map)")
-SecFruitBerry:CfgToggle("bringFruitEnabled", "Bring Fruit (Gom Trai Roi - Khong Gioi Han Tam)", "Dung SimulationRadius toi da (1e9) gom moi trai dang roi/spawn tren toan map ve truoc mat")
+SecFruitBerry:CfgToggle("bringFruitEnabled", "Bring Fruit (Gom Trai Roi - Khong Gioi Han Tam)", "Dung SimulationRadius toi da (1e9) gom moi trai dang roi/spawn tren toan map thang vao nguoi de cham & nhat ngay")
 SecFruitBerry:CfgDropdown("bringFruitMode", "Kieu Bring Fruit (Khong Gioi Han Tam)", {
 "Gom Tai Cho (Max Radius - Khong Di Chuyen)",
 "Gom + Bay Nhanh Trai Xa (Quay Ve Cho Cu)",
