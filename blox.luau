@@ -904,6 +904,9 @@ pvpIdleCleaned = false,
 pvpDropdownDirty = false,
 lastBoatStatusDesc = "",
 fruitStoreFailAt = {},
+fruitStoreFull = {},
+giftStoreFailAt = {},
+giftStoreBusy = false,
 lastServerStatusText = "",
 lastFarmStatusText = "",
 configSaveToken = 0,
@@ -7050,17 +7053,28 @@ local remSec = nextAt and (nextAt - serverNow) or nil
 local sinceDrop = (lastDropped > 0) and (serverNow - lastDropped) or math.huge
 return remSec, sinceDrop, lastDropped
 end
+local function isHolidayGiftTool(t)
+if not t or not t:IsA("Tool") then return false end
+local nl = t.Name:lower()
+if nl == "sunken chest" or nl:find("sunken chest", 1, true) then return false end
+if t:GetAttribute("ToolType") == "HolidayGift" then return true end
+if t:FindFirstChild("ConsumeEvent") ~= nil
+and (nl:find("gift", 1, true) or nl:find("present", 1, true) or nl:find("holiday", 1, true)) then
+return true
+end
+return false
+end
+features.isHolidayGiftTool = isHolidayGiftTool
 local function isEventGiftTool(t)
+if isHolidayGiftTool(t) then return true end
 if not t or not t:IsA("Tool") then return false end
 local nameLower = t.Name:lower()
 if nameLower == "sunken chest" or nameLower:find("sunken chest", 1, true) then return false end
-if nameLower:find("gift", 1, true) or nameLower:find("present", 1, true) then return true end
 if t:FindFirstChild("EatRemote") ~= nil then return true end
 if t:GetAttribute("OriginalName") ~= nil
 and t.ToolTip ~= "Melee" and t.ToolTip ~= "Sword" and t.ToolTip ~= "Gun" and t.ToolTip ~= "Blox Fruit" then
 return true
 end
-if t.Name:find("Fruit", 1, true) and t.ToolTip ~= "Blox Fruit" then return true end
 return false
 end
 local function findEventGiftTool()
@@ -7078,35 +7092,117 @@ end
 end
 return nil
 end
-local function storeEventGiftTool(tool)
+local function storeEventGiftTool(tool, ignoreCooldown)
 if not tool or not tool.Parent then return false end
 local now = os.clock()
-if (now - (runtime.presentDropLastStoreAt or 0)) < 0.75 then return false end
+if not ignoreCooldown and (now - (runtime.presentDropLastStoreAt or 0)) < 0.75 then return false end
+if isHolidayGiftTool(tool) then
+local key = tostring(tool:GetAttribute("ItemId") or tool.Name)
+local lastFail = runtime.giftStoreFailAt[key]
+if not ignoreCooldown and lastFail and (now - lastFail) < 60 then return false end
 runtime.presentDropLastStoreAt = now
-local orig = tostring(tool:GetAttribute("OriginalName") or tool.Name)
+local c, hum = getChar(), getHum()
+local bp = player:FindFirstChild("Backpack")
+if not c or not hum or hum.Health <= 0 then return false end
+local prevTool = c:FindFirstChildOfClass("Tool")
+if prevTool == tool then prevTool = nil end
+if tool.Parent ~= c then
+pcall(function() hum:EquipTool(tool) end)
+local t0 = os.clock()
+while tool.Parent ~= c and (os.clock() - t0) < 0.6 do
+task.wait(0.05)
+end
+end
+if tool.Parent ~= c or not c:FindFirstChild("ConsumeEvent", true) then
+return false
+end
 local commF = getCommF()
 local stored = false
 if commF then
-local ok, res = pcall(function() return commF:InvokeServer("StoreFruit", orig, tool) end)
-if ok and res then stored = true end
-end
-if not stored and tool.Parent then
-for _, d in ipairs(tool:GetChildren()) do
-local dl = d.Name:lower()
-if dl:find("store", 1, true) and not dl:find("eat", 1, true) then
-if d:IsA("RemoteFunction") then
-local ok, res = pcall(function() return d:InvokeServer(orig) end)
-if ok and res then stored = true break end
-elseif d:IsA("RemoteEvent") then
-pcall(function() d:FireServer(orig) end)
-task.wait(0.15)
-if not tool.Parent then stored = true break end
-end
-end
+local ok, res = pcall(function() return commF:InvokeServer("StoreHolidayGift") end)
+if ok and (res == true or not tool.Parent) then
+stored = true
 end
 end
 if not tool.Parent then stored = true end
+if stored then
+runtime.giftStoreFailAt[key] = nil
+else
+runtime.giftStoreFailAt[key] = os.clock()
+end
+if prevTool and prevTool.Parent == bp then
+pcall(function() hum:EquipTool(prevTool) end)
+elseif not stored and tool.Parent == c then
+pcall(function() hum:UnequipTools() end)
+end
 return stored
+end
+runtime.presentDropLastStoreAt = now
+if Hub.storeAllFruits then
+local stored = Hub.storeAllFruits(ignoreCooldown)
+return (stored or 0) > 0
+end
+return false
+end
+function features.storeAllHolidayGifts(ignoreCooldown)
+if runtime.giftStoreBusy then
+if ignoreCooldown then notify("Gift Store", "Dang cat hop qua, doi chut nhe...", "gift", 2) end
+return 0
+end
+local now = os.clock()
+local c = getChar()
+local bp = player:FindFirstChild("Backpack")
+local list = {}
+if c then
+for _, t in ipairs(c:GetChildren()) do
+if isHolidayGiftTool(t) then
+local key = tostring(t:GetAttribute("ItemId") or t.Name)
+local lastFail = runtime.giftStoreFailAt[key]
+if ignoreCooldown or not lastFail or (now - lastFail) >= 60 then
+table.insert(list, t)
+end
+end
+end
+end
+if bp then
+for _, t in ipairs(bp:GetChildren()) do
+if isHolidayGiftTool(t) then
+local key = tostring(t:GetAttribute("ItemId") or t.Name)
+local lastFail = runtime.giftStoreFailAt[key]
+if ignoreCooldown or not lastFail or (now - lastFail) >= 60 then
+table.insert(list, t)
+end
+end
+end
+end
+if #list == 0 then
+if ignoreCooldown then notify("Gift Store", "Khong co Holiday Gift nao trong balo de cat.", "gift", 2.5) end
+return 0
+end
+local function runBatch()
+runtime.giftStoreBusy = true
+local stored = 0
+pcall(function()
+for _, t in ipairs(list) do
+if not state.alive then break end
+if t and t.Parent and storeEventGiftTool(t, ignoreCooldown) then
+stored += 1
+end
+end
+end)
+runtime.giftStoreBusy = false
+if ignoreCooldown then
+notify("Gift Store", stored > 0 and ("Da cat " .. tostring(stored) .. " hop qua vao kho!") or "Khong the cat hop qua (kiem tra kho da day chua).", "gift", 3)
+elseif stored > 0 then
+notify("Gift Store", "Tu dong cat " .. tostring(stored) .. " hop qua vao kho!", "gift", 3)
+end
+return stored
+end
+if ignoreCooldown then
+return runBatch()
+end
+task.spawn(runBatch)
+return 0
 end
 local PRESENT_EXCLUDE_ROOTS = {
 Characters = true, Enemies = true, ChristmasGiftBoxes = true, NPCs = true, Boats = true,
@@ -7232,7 +7328,7 @@ if cfg.autoPresentStoreEnabled then
 local giftTool = findEventGiftTool()
 if giftTool then
 local gName = tostring(giftTool.Name)
-if storeEventGiftTool(giftTool) then
+if storeEventGiftTool(giftTool, false) then
 runtime.presentDropPickedAny = true
 notify("Auto Delivery", "Da nhat & cat qua vao kho: " .. gName, "gift", 4)
 if cfg.webhookEnabled and cfg.webhookEvents and cfg.webhookEvents["Qua Su Kien / Auto Delivery"] and features.sendWebhook then
@@ -8435,24 +8531,69 @@ desc = "Chua co thuyen nao trong map"
 end
 setBoatStatus(desc)
 end
+local function isPhysicalFruitTool(v)
+if not v or not v:IsA("Tool") then return false end
+if v:GetAttribute("ToolType") == "HolidayGift" or v:FindFirstChild("ConsumeEvent") then return false end
+if v:FindFirstChild("EatRemote") ~= nil then return true end
+if v:GetAttribute("OriginalName") ~= nil
+and v.ToolTip ~= "Blox Fruit" and v.ToolTip ~= "Melee" and v.ToolTip ~= "Sword" and v.ToolTip ~= "Gun" then
+return true
+end
+return false
+end
+local function getFruitStorageCap()
+local data = player:FindFirstChild("Data")
+local capVal = data and data:FindFirstChild("FruitCap")
+local cap = capVal and tonumber(capVal.Value)
+return (cap and cap >= 1) and cap or 1
+end
+local function getOwnedFruitQty(tool)
+local itemId = tool:GetAttribute("ItemId")
+if type(itemId) ~= "number" then return nil end
+if runtime.cachedIRS == nil then
+local ok1, irs = pcall(function() return require(ReplicatedStorage.ItemReplicationService) end)
+local ok2, keys = pcall(function() return require(ReplicatedStorage.ItemReplicationService.KEYS) end)
+runtime.cachedIRS = (ok1 and irs) or false
+runtime.cachedIRSKeys = (ok2 and keys) or false
+end
+local irs, keys = runtime.cachedIRS, runtime.cachedIRSKeys
+if irs and irs.IsInitialized and keys and keys.QUANTITY then
+local okQ, q = pcall(function() return irs:ReadItem(keys.QUANTITY, itemId) end)
+if okQ then return tonumber(q) or 0 end
+end
+return nil
+end
 local function storeAllFruits(ignoreCooldown)
 local commF = getCommF()
 local c = getChar()
-if not commF or not c then return 0 end
+if not commF or not c then return 0, 0 end
 local now = os.clock()
-local items, stored = {}, 0
+local cap = getFruitStorageCap()
+local items, stored, skippedFull = {}, 0, 0
 local bp = player:FindFirstChild("Backpack")
 if bp then for _, v in ipairs(bp:GetChildren()) do table.insert(items, v) end end
 for _, v in ipairs(c:GetChildren()) do table.insert(items, v) end
 for _, v in ipairs(items) do
-if v:IsA("Tool") and (v.Name:find("Fruit") or v:GetAttribute("OriginalName")) then
+if isPhysicalFruitTool(v) then
 local orig = tostring(v:GetAttribute("OriginalName") or v.Name)
+local owned = getOwnedFruitQty(v)
+local fullCap = runtime.fruitStoreFull[orig]
 local lastFail = runtime.fruitStoreFailAt[orig]
-if ignoreCooldown or not lastFail or (now - lastFail) >= 15 then
+if owned ~= nil and owned >= cap then
+runtime.fruitStoreFull[orig] = cap
+skippedFull += 1
+elseif not ignoreCooldown and fullCap and fullCap >= cap then
+skippedFull += 1
+elseif ignoreCooldown or not lastFail or (now - lastFail) >= 60 then
 local ok, res = pcall(function()
 return commF:InvokeServer("StoreFruit", orig, v)
 end)
-if ok and res then
+if ok and typeof(res) == "number" then
+runtime.fruitStoreFull[orig] = math.max(res, cap)
+runtime.fruitStoreFailAt[orig] = now
+skippedFull += 1
+elseif ok and (res == true or not v.Parent) then
+runtime.fruitStoreFull[orig] = nil
 runtime.fruitStoreFailAt[orig] = nil
 stored += 1
 else
@@ -8461,7 +8602,7 @@ end
 end
 end
 end
-return stored
+return stored, skippedFull
 end
 local cachedBoatDriving, cachedBoatInput, cachedBoatSim
 local origBoatInputSample = nil
@@ -12431,7 +12572,16 @@ if not v and features.resetPresentDropState then features.resetPresentDropState(
 uiRefs.updateFarmStatus()
 end)
 SecXmas:CfgSlider("presentDropLeadMinutes", "Bay Truoc Gio Phat Qua (Phut)", 0.5, 5, 0.5, "Mac dinh 5 phut; keo xuong 1-2 phut de farm keo them truoc khi ve PresentPad", nil, { Float = true })
-SecXmas:CfgToggle("autoPresentStoreEnabled", "Tu Dong Cat Hop Qua Vao Kho (Store)", "Sau khi nhat qua su kien se tu goi StoreFruit cat vao inventory")
+SecXmas:CfgToggle("autoPresentStoreEnabled", "Tu Dong Cat Hop Qua Vao Kho (Store)", "Tu cam Holiday Gift va goi StoreHolidayGift (hoat dong ca khi nhat tu PresentPad lan trong balo)")
+SecXmas:Button({
+Title = "Cat Tat Ca Hop Qua Vao Kho Ngay (1 Click)",
+Desc = "Tu cam tung Holiday Gift trong balo va goi StoreHolidayGift cat vao kho",
+Callback = function()
+if features.storeAllHolidayGifts then
+task.spawn(function() features.storeAllHolidayGifts(true) end)
+end
+end,
+})
 SecXmas:Button({
 Title = "Bay Toi O Tron PresentPad Ngay",
 Callback = function()
@@ -12800,13 +12950,21 @@ uiRefs.updateFarmStatus()
 end)
 SecFruitBerry:CfgToggle("autoStoreGrabbedFruit", "Tu Cat Kho Ngay Khi Nhat Trai Roi")
 SecFruitBerry:CfgToggle("autoHopFindFruit", "Auto Hop Server San Trai Roi", "Khong thay trai roi sau 8 giay se tu doi server")
-SecFruitBerry:CfgToggle("autoStoreFruitEnabled", "Auto Cat Trai Vao Kho (Store)")
+SecFruitBerry:CfgToggle("autoStoreFruitEnabled", "Auto Cat Trai Vao Kho (Store Thong Minh)", "Tu kiem tra kho (FruitCap / ItemReplicationService), trai da co du trong kho se bo qua khong spam")
 SecFruitBerry:CfgToggle("autoRandomFruitEnabled", "Auto Random Fruit (Zioles/Cousin)")
 SecFruitBerry:Button({
 Title = "Cat Tat Ca Trai Ngay (1 Click)",
 Callback = function()
-local count = Hub.storeAllFruits(true)
-notify("Fruit Store", count > 0 and ("Da cat " .. count .. " trai!") or "Khong co trai nao de cat.", "package")
+local count, skipped = Hub.storeAllFruits(true)
+if count > 0 and skipped > 0 then
+notify("Fruit Store", string.format("Da cat %d trai! (Bo qua %d trai da day kho)", count, skipped), "package")
+elseif count > 0 then
+notify("Fruit Store", "Da cat " .. count .. " trai!", "package")
+elseif skipped > 0 then
+notify("Fruit Store", "Bo qua " .. skipped .. " trai da co san trong kho (day FruitCap).", "package")
+else
+notify("Fruit Store", "Khong co trai nao de cat.", "package")
+end
 end,
 })
 SecFruitBerry:Button({
@@ -14026,6 +14184,9 @@ local commE = getCommE()
 if commE then pcall(function() commE:FireServer("ActivateAbility") end) end
 end
 if cfg.autoStoreFruitEnabled then Hub.storeAllFruits() end
+if cfg.autoPresentStoreEnabled and features.storeAllHolidayGifts then
+features.storeAllHolidayGifts(false)
+end
 if cfg.autoUpgradeRaceEnabled then
 local commF = getCommF()
 if commF then pcall(function() commF:InvokeServer("UpgradeRace", "Buy") end) end
