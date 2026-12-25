@@ -634,7 +634,7 @@ selectedTpNpc = "Blox Fruit Dealer",
 smartTpUsePortals = true,
 autoBuyHakiColorEnabled = false,
 autoFishingEnabled = false,
-autoFishMode = "Instant Minigame (Chay -> Instant)",
+autoFishMode = "Instant Minigame (Chay -> PERFECT! -> Instant)",
 autoFishGrabTreasure = true,
 autoFishGotoSpot = false,
 autoFarmCandyEnabled = false,
@@ -825,6 +825,7 @@ fishCaughtCount = 0,
 fishChestCount = 0,
 fishNoBaitNotified = false,
 fishLastBiteClick = 0,
+fishBiteBusy = false,
 fishWasPlaying = false,
 fishPlayingHadChest = false,
 lastSetSpawnAt = 0,
@@ -1005,9 +1006,14 @@ if key == "auraRadius" and type(rawVal) == "number" then
 cfg.auraRadius = math.clamp(rawVal, 15, 500)
 return
 end
-if key == "autoFishMode" and rawVal == "Minigame (Giu Thanh)" then
-cfg.autoFishMode = "Instant Minigame (Chay -> Instant)"
+if key == "autoFishMode" then
+if rawVal == "Minigame (Giu Thanh)" or rawVal == "Instant Minigame (Chay -> Instant)" then
+cfg.autoFishMode = "Instant Minigame (Chay -> PERFECT! -> Instant)"
 return
+elseif rawVal == "Minigame (Giu Thanh Thuong)" then
+cfg.autoFishMode = "Minigame (Chay -> PERFECT! -> Giu Thanh)"
+return
+end
 end
 if key == "selectedBosses" or key == "pvpWhitelist" or key == "pvpBlacklist"
 or key == "seaEventTargets" or key == "berryCollectFilter" or key == "webhookEvents" then
@@ -7749,8 +7755,37 @@ runtime.fishCatchBusy = false
 runtime.lastFishActionAt = os.clock()
 end)
 end
+local function triggerFishingBiteReact(fState)
+if runtime.fishBiteBusy then return end
+runtime.fishBiteBusy = true
+runtime.fishLastBiteClick = os.clock()
+features.updateFishStatus("Phat hien dau ! do -> Giat can vao Minigame...")
+task.spawn(function()
+pcall(function()
+VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.ButtonR2, false, game)
+task.wait(0.03)
+VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.ButtonR2, false, game)
+end)
+task.wait(0.08)
+if state.alive and cfg.autoFishingEnabled and fState and fState.isBiting and not fState.playing then
+local rod = fState.rod or fState.currentFishingRod
+if rod and rod.Parent then
+local prevSkill = rod:GetAttribute("ActiveSkill")
+pcall(function() rod:SetAttribute("ActiveSkill", "Instant Reaction") end)
+local t0 = os.clock()
+while state.alive and cfg.autoFishingEnabled and fState.isBiting and not fState.playing and (os.clock() - t0) < 0.35 do
+RunService.Heartbeat:Wait()
+end
+if rod.Parent and rod:GetAttribute("ActiveSkill") == "Instant Reaction" then
+pcall(function() rod:SetAttribute("ActiveSkill", prevSkill) end)
+end
+end
+end
+runtime.fishBiteBusy = false
+end)
+end
 function features.syncFishingConn()
-local mode = tostring(cfg.autoFishMode or "Instant Minigame (Chay -> Instant)")
+local mode = tostring(cfg.autoFishMode or "Instant Minigame (Chay -> PERFECT! -> Instant)")
 local isRemoteMode = mode:find("Remote", 1, true) ~= nil
 local isInstantMinigame = mode:find("Instant", 1, true) ~= nil
 if cfg.autoFishingEnabled and isRemoteMode then
@@ -7785,9 +7820,9 @@ end
 if not runtime.fishingConn then
 runtime.fishingConn = RunService.Heartbeat:Connect(function()
 if not state.alive or not cfg.autoFishingEnabled then return end
-local curMode = tostring(cfg.autoFishMode or "Instant Minigame (Chay -> Instant)")
+local curMode = tostring(cfg.autoFishMode or "Instant Minigame (Chay -> PERFECT! -> Instant)")
 local curInstant = curMode:find("Instant", 1, true) ~= nil
-local fState, fCtrl = features.getFishingState()
+local fState = features.getFishingState()
 if not fState then return end
 if fState.playing then
 runtime.fishWasPlaying = true
@@ -7798,11 +7833,14 @@ end
 fState.velocity = 0
 if curInstant then
 fState.playerPos = fState.fishPos or 0.5
+if (tonumber(fState.elapsed) or 0) > 0.02 then
 if cfg.autoFishGrabTreasure and hasChest then
 fState.treasureProgress = 1
 end
-fState.progress = 1
+local maxProg = (type(fState.currentFish) == "table" and tonumber(fState.currentFish.MaxProgress)) or 1
+fState.progress = math.max(maxProg, 1)
 features.updateFishStatus(hasChest and "Minigame Instant (Co Ruong)!" or "Minigame Instant!")
+end
 else
 local goal = fState.fishPos or 0.5
 if cfg.autoFishGrabTreasure and fState.treasurePos and (fState.treasureProgress or 0) < 1 then
@@ -7822,22 +7860,11 @@ end
 runtime.fishPlayingHadChest = false
 runtime.fishCastAt = 0
 runtime.lastFishActionAt = os.clock()
-features.updateFishStatus("Da cau xong! Chuan bi tha moi tiep...")
+features.updateFishStatus("Da cau xong! Dang thu can de tha tiep...")
 return
 end
-if fState.isBiting then
-local now = os.clock()
-if fCtrl and (now - (runtime.fishLastBiteClick or 0)) >= 0.35 then
-runtime.fishLastBiteClick = now
-features.updateFishStatus("Phat hien dau ! -> Giat can vao Minigame...")
-task.spawn(function()
-pcall(function()
-fCtrl:Activated()
-task.wait(0.05)
-fCtrl:Deactivated()
-end)
-end)
-end
+if fState.isBiting and not runtime.fishBiteBusy and (os.clock() - (runtime.fishLastBiteClick or 0)) >= 0.4 then
+triggerFishingBiteReact(fState)
 end
 end)
 end
@@ -7853,6 +7880,7 @@ runtime.fishingRemoteConn = nil
 end
 runtime.fishWasPlaying = false
 runtime.fishPlayingHadChest = false
+runtime.fishBiteBusy = false
 runtime.fishWaitingBite = false
 runtime.fishCatchBusy = false
 runtime.fishCastBusy = false
@@ -7980,50 +8008,81 @@ runtime.fishCastBusy = false
 end)
 return
 end
-if not fState or not fCtrl or fState.playing then return end
-if (fState.bobber or fState.isBobbing) and not fState.isBiting and (runtime.fishCastAt or 0) > 0 and (now - runtime.fishCastAt) > 22 then
+if not fState or not fCtrl or fState.playing or fState.reelingIn or fState.holding or fState.isThrowing or fState.isBiting then return end
+if (fState.bobber or fState.isBobbing) and (runtime.fishCastAt or 0) > 0 and (now - runtime.fishCastAt) > 25 then
 runtime.fishCastAt = 0
 runtime.lastFishActionAt = now
-features.updateFishStatus("Qua 22s chua can -> thu can tha lai...")
+features.updateFishStatus("Qua 25s chua thay dau ! -> thu can tha lai...")
 task.spawn(function()
-pcall(function()
-fCtrl:Activated()
-task.wait(0.05)
-fCtrl:Deactivated()
-end)
+pcall(function() fCtrl:Cleanup() end)
 end)
 return
 end
-if rodTool and not runtime.fishCastBusy and fCtrl:IsIdle() and not fState.bobber and not fState.isBobbing and not fState.isThrowing and not fState.isBiting and not fCtrl:IsInCombatOrBusy() and (now - (runtime.lastFishActionAt or 0) >= 0.9) then
+if rodTool and not runtime.fishCastBusy and fState.currentFishingRod == rodTool
+and fCtrl:IsIdle() and not fState.bobber and not fState.isBobbing
+and not fState.isThrowing and not fState.isBiting and not fState.holding
+and not fState.playing and not fState.reelingIn and not fCtrl:IsInCombatOrBusy()
+and (now - (runtime.lastFishActionAt or 0)) >= 1.1 then
+local waterPos = features.findFishWaterPos(c, hrp, rodTool)
+if not waterPos then
+features.updateFishStatus("Khong thay mat nuoc quanh day! Hay dung gan nuoc.")
+return
+end
+if not Hub.isCharacterSeated(c, hum) then
+local flat = Vector3.new(waterPos.X - hrp.Position.X, 0, waterPos.Z - hrp.Position.Z)
+if flat.Magnitude > 0.5 then
+hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + flat)
+end
+end
 runtime.fishCastBusy = true
 runtime.lastFishActionAt = now
-runtime.fishCastAt = now
-features.updateFishStatus("Dang keo luc tha can (cho PERFECT! >= 98)...")
+features.updateFishStatus("Dang keo thanh luc cho PERFECT! (>= 98)...")
 task.spawn(function()
+task.spawn(function()
+pcall(function() fCtrl:Activated() end)
+end)
+local waitHoldStart = os.clock()
+while state.alive and cfg.autoFishingEnabled and not fState.holding and (os.clock() - waitHoldStart) < 1.5 do
+RunService.Heartbeat:Wait()
+end
+if not state.alive or not cfg.autoFishingEnabled or not fState.holding then
+runtime.fishCastBusy = false
+runtime.lastFishActionAt = os.clock()
+return
+end
 local lcb = nil
 pcall(function()
 if fState.Components and type(fState.Components.Get) == "function" then
 lcb = fState.Components:Get("LineCastBar")
 end
 end)
-pcall(function() fCtrl:Activated() end)
-local t0 = os.clock()
+local holdStart = os.clock()
 local hitPerfect = false
-while state.alive and cfg.autoFishingEnabled and (os.clock() - t0) < 2.5 do
+while state.alive and cfg.autoFishingEnabled and fState.holding and (os.clock() - holdStart) < 2.8 do
 RunService.Heartbeat:Wait()
-if lcb and (tonumber(lcb.CastStrength) or 0) >= 98 then
-hitPerfect = true
+local elapsedCast = tick() - (fState.StartedCastingAt or 0)
+if elapsedCast >= 0.22 and ((lcb and (tonumber(lcb.CastStrength) or 0) >= 98) or (not lcb and elapsedCast >= 0.6)) then
+hitPerfect = (lcb ~= nil) and ((tonumber(lcb.CastStrength) or 0) >= 98)
+if not (fState.surfaceData and fState.surfaceData.Valid) then
+local curC = getChar()
+local curHrp = getHRP(curC)
+local freshWater = (curC and curHrp and features.findFishWaterPos(curC, curHrp, rodTool)) or waterPos
+fState.surfaceData = { Position = freshWater, Valid = true }
+end
 break
 end
-if not lcb and (os.clock() - t0) >= 0.45 then
-break
 end
+if state.alive and cfg.autoFishingEnabled and fState.holding then
+if not (fState.surfaceData and fState.surfaceData.Valid) then
+fState.surfaceData = { Position = waterPos, Valid = true }
 end
 pcall(function() fCtrl:Deactivated() end)
+end
+task.wait(0.35)
 runtime.fishCastAt = os.clock()
 runtime.lastFishActionAt = os.clock()
 runtime.fishCastBusy = false
-features.updateFishStatus(hitPerfect and "Da tha can PERFECT! | Dang cho dau ! ..." or "Da tha can (Chay) | Dang cho dau ! ...")
+features.updateFishStatus(hitPerfect and "Da tha can PERFECT! | Dang cho dau ! do..." or "Da tha can | Dang cho dau ! do...")
 end)
 end
 end
@@ -10439,8 +10498,8 @@ end)
 uiRefs.registerTab(6, "Bien, Cau Ca & Thuyen", "anchor", function(TabFruit)
 local SecFish = TabFruit:Section("Auto Cau Ca (Instant Minigame & Remote)")
 uiRefs.fishStatusPara = SecFish:Paragraph({ Title = "Trang Thai Cau Ca", Desc = "Dang nghi (Chua bat) | Da cau: 0 | Ruong: 0" })
-SecFish:CfgDropdown("autoFishMode", "Che Do Cau Ca", { "Instant Minigame (Chay -> Instant)", "Minigame (Giu Thanh Thuong)", "Remote (Nhanh + Tu Nhat Ruong)" }, "Mac dinh: tha moi chay -> hien dau ! giat can -> instant xong minigame", features.syncFishingConn)
-uiRefs.autoFishingToggle = SecFish:CfgToggle("autoFishingEnabled", "Auto Cau Ca (Tha Chay -> ! -> Instant)", "Tu cam can, tha moi chay, phat hien dau ! la vao minigame roi instant ngay (hoac Remote)", features.syncFishingConn)
+SecFish:CfgDropdown("autoFishMode", "Che Do Cau Ca", { "Instant Minigame (Chay -> PERFECT! -> Instant)", "Minigame (Chay -> PERFECT! -> Giu Thanh)", "Remote (Nhanh + Tu Nhat Ruong)" }, "Tu tha can chay dung muc xanh PERFECT! (>=98), cho dau ! do giat can vao minigame roi instant ngay", features.syncFishingConn)
+uiRefs.autoFishingToggle = SecFish:CfgToggle("autoFishingEnabled", "Auto Cau Ca (Tha Chay -> PERFECT! -> ! -> Instant)", "Tu cam can, tha moi chay dung PERFECT!, doi dau ! do vao minigame roi instant ngay (hoac Remote)", features.syncFishingConn)
 SecFish:CfgToggle("autoFishGrabTreasure", "Luon Lay Ruong Kho Bau Khi Co (Treasure Chest)", "Khi ca co TreasureData/Ruong se tu dong dat tien do ruong 100%")
 SecFish:CfgToggle("autoFishGotoSpot", "Tu Bay Toi Diem Cau Ca Gan Nhat (ActiveFishingSpots)")
 SecFish:Button({
