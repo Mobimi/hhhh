@@ -8054,9 +8054,7 @@ return true
 end
 local function stepOceanGlide(c, hrp, hum, dt)
 if not c or not hrp or not hum or hum.Health <= 0 then return false end
-if Hub.isCharacterSeated and Hub.isCharacterSeated(c, hum) then
-standFromBoat(hum)
-end
+local seated = Hub.isCharacterSeated and Hub.isCharacterSeated(c, hum) or false
 local cam = workspace.CurrentCamera
 local look = Vector3.new(0, 0, -1)
 local right = Vector3.new(1, 0, 0)
@@ -8076,20 +8074,23 @@ end
 if moveDir.Magnitude < 0.01 and hum.MoveDirection.Magnitude > 0.05 then
 moveDir = Vector3.new(hum.MoveDirection.X, 0, hum.MoveDirection.Z)
 end
-local targetY = math.clamp(tonumber(cfg.oceanGlideHeight) or 24, 10, 150)
+if not seated then
 setNoClip(true)
 ensureAntiGravity(hrp, true)
 hrp.AssemblyLinearVelocity = Vector3.zero
 hrp.AssemblyAngularVelocity = Vector3.zero
+end
 if moveDir.Magnitude > 0.01 then
 local u = moveDir.Unit
 local stepDt = math.min(dt, 0.05)
 local speed = math.clamp(tonumber(cfg.tpBoatSpeed) or 280, 50, 400)
 local nx = hrp.Position.X + u.X * speed * stepDt
 local nz = hrp.Position.Z + u.Z * speed * stepDt
-hrp.CFrame = CFrame.new(nx, targetY, nz) * CFrame.Angles(0, math.atan2(-u.X, -u.Z), 0)
+if seated then
+hrp.CFrame = CFrame.new(nx, hrp.Position.Y, nz) * hrp.CFrame.Rotation
 else
-hrp.CFrame = CFrame.new(hrp.Position.X, targetY, hrp.Position.Z) * hrp.CFrame.Rotation
+hrp.CFrame = CFrame.new(nx, hrp.Position.Y, nz) * CFrame.Angles(0, math.atan2(-u.X, -u.Z), 0)
+end
 end
 runtime.oceanGlideActive = true
 return true
@@ -12034,11 +12035,11 @@ SecBoat:CfgDropdown("boatSpeedStyle", "Kieu Tang Toc Thuyen / Di Bien", {
 "ServerSim Turbo Assist (Auto Boost + Boiler + Khong Da)",
 "Ocean Glide (Luot Bien Sieu Toc W/A/S/D)",
 "Legacy Boat TP (Thuyen Cu)",
-}, "Thuyen moi (ServerSim) bi khoa toc do phia Server -> dung Turbo Assist hoac Ocean Glide de luot bien sieu nhanh", function()
+}, "Ocean Glide luot ngang X/Z (khong khoa truc Y, khong tu roi ghe thuyen)", function()
 if Hub.releaseServerBoatTurboAssist then Hub.releaseServerBoatTurboAssist() end
 runtime.oceanGlideActive = false
 end)
-SecBoat:CfgToggle("tpBoatEnabled", "Bat Tang Toc Thuyen / Ocean Glide", "Chay theo kieu da chon o tren (ServerSim Turbo / Ocean Glide / Legacy Boat TP)", function(v)
+SecBoat:CfgToggle("tpBoatEnabled", "Bat Tang Toc Thuyen / Ocean Glide", "Chay theo kieu da chon (Ocean Glide giu nguyen do cao Y & khong ep thoat thuyen)", function(v)
 if not v then
 if Hub.releaseServerBoatTurboAssist then Hub.releaseServerBoatTurboAssist() end
 runtime.oceanGlideActive = false
@@ -12047,7 +12048,6 @@ setNoClip(false)
 end
 end)
 SecBoat:CfgSlider("tpBoatSpeed", "Toc Do Ocean Glide / Legacy TP (Studs/s)", 50, 400, 10)
-SecBoat:CfgSlider("oceanGlideHeight", "Do Cao Luot Bien (Ocean Glide Y)", 10, 120, 2)
 local flyBoatToggle = SecBoat:CfgToggle("flyBoatEnabled", "Fly Boat (Bay Thuyen Pro)", "Chi hoat dong voi thuyen cu (thuyen ServerSim update moi bi game khoa phia Server)", function(v)
 if not v then Hub.releaseBoat() end
 end)
