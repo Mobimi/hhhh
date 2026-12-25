@@ -7994,16 +7994,36 @@ end)
 end)
 return
 end
-if rodTool and fCtrl:IsIdle() and not fState.bobber and not fState.isBobbing and not fState.isThrowing and not fState.isBiting and not fCtrl:IsInCombatOrBusy() and (now - (runtime.lastFishActionAt or 0) >= 0.9) then
+if rodTool and not runtime.fishCastBusy and fCtrl:IsIdle() and not fState.bobber and not fState.isBobbing and not fState.isThrowing and not fState.isBiting and not fCtrl:IsInCombatOrBusy() and (now - (runtime.lastFishActionAt or 0) >= 0.9) then
+runtime.fishCastBusy = true
 runtime.lastFishActionAt = now
 runtime.fishCastAt = now
-features.updateFishStatus("Da tha moi (Chay) | Dang cho dau ! ...")
+features.updateFishStatus("Dang keo luc tha can (cho PERFECT! >= 98)...")
 task.spawn(function()
+local lcb = nil
 pcall(function()
-fCtrl:Activated()
-task.wait(0.45)
-fCtrl:Deactivated()
+if fState.Components and type(fState.Components.Get) == "function" then
+lcb = fState.Components:Get("LineCastBar")
+end
 end)
+pcall(function() fCtrl:Activated() end)
+local t0 = os.clock()
+local hitPerfect = false
+while state.alive and cfg.autoFishingEnabled and (os.clock() - t0) < 2.5 do
+RunService.Heartbeat:Wait()
+if lcb and (tonumber(lcb.CastStrength) or 0) >= 98 then
+hitPerfect = true
+break
+end
+if not lcb and (os.clock() - t0) >= 0.45 then
+break
+end
+end
+pcall(function() fCtrl:Deactivated() end)
+runtime.fishCastAt = os.clock()
+runtime.lastFishActionAt = os.clock()
+runtime.fishCastBusy = false
+features.updateFishStatus(hitPerfect and "Da tha can PERFECT! | Dang cho dau ! ..." or "Da tha can (Chay) | Dang cho dau ! ...")
 end)
 end
 end
