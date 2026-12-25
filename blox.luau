@@ -685,6 +685,8 @@ autoFishMode = "Instant Minigame (Chay -> PERFECT! -> Instant)",
 autoFishGrabTreasure = true,
 autoFishGotoSpot = false,
 autoOpenFishChest = false,
+autoWinterGachaEnabled = false,
+winterGachaAutoCloseSpinner = true,
 autoFarmCandyEnabled = false,
 autoCandyHopEnabled = false,
 candyGiftEspEnabled = false,
@@ -843,6 +845,22 @@ presentDropLastStoreAt = 0,
 presentDropLastPortalAt = 0,
 presentDropPickedAny = false,
 lastPresentStatusText = "",
+winterGachaOverrideActive = false,
+winterGachaOneShot = false,
+winterGachaMovePos = nil,
+winterGachaStatus = nil,
+winterGachaCooldownEnds = 0,
+winterGachaRollCost = 250,
+winterGachaBusy = false,
+winterGachaLastPortalAt = 0,
+winterGachaBackoffUntil = 0,
+winterGachaStartedAt = 0,
+winterGachaRollsDone = 0,
+winterGachaLastResult = "",
+lastWinterGachaStatusText = "",
+cachedIRS = nil,
+cachedIRSKeys = nil,
+cachedCandyItemId = nil,
 masterBossList = {},
 lastBossDeadTime = 0,
 hoppedServers = {},
@@ -1066,7 +1084,7 @@ cfgMgr.PREF_KEYS = {
 "autoBuyLegendSwordEnabled", "autoAssembleTTK", "selectedBossSword",
 "selectedTpIsland", "selectedTpNpc", "smartTpUsePortals",
 "autoBuyHakiColorEnabled", "autoFishMode", "autoFishGrabTreasure", "autoFishGotoSpot", "autoOpenFishChest",
-"autoCandyHopEnabled", "candyGiftEspEnabled", "autoPresentStoreEnabled", "presentDropLeadMinutes",
+"autoCandyHopEnabled", "candyGiftEspEnabled", "autoPresentStoreEnabled", "presentDropLeadMinutes", "winterGachaAutoCloseSpinner",
 "autoRestockGiftsEnabled", "dodgeKrampusSkillsEnabled",
 "statSelect", "statPointsPerTick", "autoSetSpawnEnabled", "removeFogEnabled",
 "infiniteZoomEnabled", "disableDamageCounter", "removeKenEffectEnabled",
@@ -1084,7 +1102,7 @@ cfgMgr.FARM_TOGGLE_KEYS = {
 "autoPirateRaidEnabled", "autoFactoryEnabled", "autoTrialV4Enabled",
 "autoBlazeEmberEnabled", "autoDojoTrainerEnabled", "autoDragonTalonV2Enabled", "autoDracoUpgradeEnabled",
 "autoGrabFruitEnabled", "bringFruitEnabled", "autoBossSwordEnabled", "autoFishingEnabled",
-"autoFarmCandyEnabled", "autoPresentDropEnabled", "autoDeliverGiftsEnabled", "autoSummonKrampusEnabled", "autoKillKrampusEnabled", "autoStatEnabled",
+"autoFarmCandyEnabled", "autoPresentDropEnabled", "autoWinterGachaEnabled", "autoDeliverGiftsEnabled", "autoSummonKrampusEnabled", "autoKillKrampusEnabled", "autoStatEnabled",
 "islandTweenEnabled", "autoChestMirage",
 "flyBoatEnabled", "tpBoatEnabled", "hitboxEnabled", "pvpAimEnabled", "pvpSkyEvadeEnabled", "pvpSpectateEnabled",
 "tpEnabled", "infinityJumpEnabled", "jumpHeightEnabled",
@@ -5468,7 +5486,9 @@ local activeIsland = (cfg.islandTweenEnabled["Mirage Island"] and "Mirage Island
 or (cfg.islandTweenEnabled["Kitsune Island"] and "Kitsune Island")
 or (cfg.islandTweenEnabled["Prehistoric Island"] and "Prehistoric Island")
 or nil
-if runtime.presentDropOverrideActive and runtime.presentDropStatus then
+if runtime.winterGachaOverrideActive and runtime.winterGachaStatus then
+text = runtime.winterGachaStatus
+elseif runtime.presentDropOverrideActive and runtime.presentDropStatus then
 text = runtime.presentDropStatus
 elseif activeIsland then
 local obj = (activeIsland == "Mirage Island" and runtime.mirage)
@@ -5590,7 +5610,7 @@ local offKeys = {
 "autoPirateRaidEnabled", "autoFactoryEnabled", "autoTrialV4Enabled",
 "autoBlazeEmberEnabled", "autoDojoTrainerEnabled", "autoDragonTalonV2Enabled", "autoDracoUpgradeEnabled",
 "autoGrabFruitEnabled", "autoBossSwordEnabled", "autoFishingEnabled",
-"autoFarmCandyEnabled", "autoPresentDropEnabled", "autoDeliverGiftsEnabled", "autoSummonKrampusEnabled", "autoKillKrampusEnabled",
+"autoFarmCandyEnabled", "autoPresentDropEnabled", "autoWinterGachaEnabled", "autoDeliverGiftsEnabled", "autoSummonKrampusEnabled", "autoKillKrampusEnabled",
 }
 for i = 1, #offKeys do cfg[offKeys[i]] = false end
 for k in pairs(cfg.islandTweenEnabled) do cfg.islandTweenEnabled[k] = false end
@@ -5619,6 +5639,7 @@ runtime.autoRaidTarget = nil
 runtime.autoDungeonTarget = nil
 if features.resetCandyState then features.resetCandyState() end
 if features.resetPresentDropState then features.resetPresentDropState() end
+if features.resetWinterGachaState then features.resetWinterGachaState() end
 runtime.autoChimneyTarget = nil
 runtime.autoChimneyArrivedAt = 0
 runtime.chestTarget = nil
@@ -5641,7 +5662,7 @@ local stopToggleKeys = {
 "autoPirateRaidToggle", "autoFactoryToggle", "autoTrialV4Toggle",
 "autoBlazeEmberToggle", "autoDojoTrainerToggle", "autoDragonTalonV2Toggle", "autoDracoUpgradeToggle",
 "autoGrabFruitToggle", "autoBossSwordToggle", "autoFishingToggle",
-"autoFarmCandyToggle", "autoPresentDropToggle", "autoDeliverGiftsToggle", "autoSummonKrampusToggle", "autoKillKrampusToggle",
+"autoFarmCandyToggle", "autoPresentDropToggle", "autoWinterGachaToggle", "autoDeliverGiftsToggle", "autoSummonKrampusToggle", "autoKillKrampusToggle",
 }
 for _, key in ipairs(stopToggleKeys) do
 local tog = uiRefs[key]
@@ -7254,8 +7275,289 @@ local clamped = math.max(remSec or 0, 0)
 runtime.presentDropStatus = string.format("Auto Delivery | Cho tai PresentPad (%02d:%02d)", math.floor(clamped / 60), math.floor(clamped) % 60)
 return true
 end
+function features.getCandyCount()
+if runtime.cachedIRS == nil then
+local ok1, irs = pcall(function() return require(ReplicatedStorage.ItemReplicationService) end)
+local ok2, keys = pcall(function() return require(ReplicatedStorage.ItemReplicationService.KEYS) end)
+local ok3, iid = pcall(function() return require(ReplicatedStorage.Economy.ItemId) end)
+runtime.cachedIRS = (ok1 and irs) or false
+runtime.cachedIRSKeys = (ok2 and keys) or false
+local cid = 591
+if ok3 and iid and iid.getId then
+local okId, resId = pcall(function() return iid.getId("Candy", "Material"):asNullable() end)
+if okId and tonumber(resId) then cid = tonumber(resId) end
+end
+runtime.cachedCandyItemId = cid
+end
+local irs, keys = runtime.cachedIRS, runtime.cachedIRSKeys
+if irs and irs.IsInitialized and keys and keys.QUANTITY then
+local okQ, q = pcall(function() return irs:ReadItem(keys.QUANTITY, runtime.cachedCandyItemId or 591) end)
+if okQ and tonumber(q) and tonumber(q) >= 0 then
+return tonumber(q)
+end
+end
+local fallback = 0
+pcall(function()
+local data = player:FindFirstChild("Data")
+local cVal = data and data:FindFirstChild("Candies")
+if cVal and tonumber(cVal.Value) then
+fallback = tonumber(cVal.Value)
+else
+fallback = tonumber(player:GetAttribute("Candies")) or tonumber(player:GetAttribute("Candy")) or 0
+end
+end)
+return fallback
+end
+local function getWinterGachaNpcPos()
+local wsNpcs = workspace:FindFirstChild("NPCs")
+local npc = wsNpcs and wsNpcs:FindFirstChild("Blox Fruit Gacha")
+if not npc then
+local rsNpcs = ReplicatedStorage:FindFirstChild("NPCs")
+npc = rsNpcs and rsNpcs:FindFirstChild("Blox Fruit Gacha")
+end
+if npc then
+local okP, cf = pcall(function() return npc:GetPivot() end)
+if okP and typeof(cf) == "CFrame" then
+return cf.Position + Vector3.new(0, 3, 4), true
+end
+end
+local sea = (features.getCurrentSeaName and features.getCurrentSeaName()) or "Sea 3"
+if sea == "Sea 1" then
+return Vector3.new(-1314, 15, 344), false
+elseif sea == "Sea 2" then
+return Vector3.new(-380, 77, 298), false
+end
+return Vector3.new(-12488.67, 338, -7445.76), false
+end
+function features.resetWinterGachaState()
+runtime.winterGachaOverrideActive = false
+runtime.winterGachaOneShot = false
+runtime.winterGachaMovePos = nil
+runtime.winterGachaStatus = nil
+runtime.winterGachaStartedAt = 0
+end
+local function closeSpinnerSafe()
+if cfg.winterGachaAutoCloseSpinner == false then return end
+task.spawn(function()
+local okM, sp = pcall(function() return require(ReplicatedStorage.Controllers.UI.Spinner) end)
+if not okM or type(sp) ~= "table" or not sp.Close then return end
+local t0 = os.clock()
+while os.clock() - t0 < 3.0 do
+local okO, isOpen = pcall(function() return sp.IsOpen and sp:IsOpen() end)
+if okO and isOpen then
+task.wait(0.25)
+pcall(function() sp:Close() end)
+task.wait(0.3)
+local okO2, stillOpen = pcall(function() return sp.IsOpen and sp:IsOpen() end)
+if okO2 and stillOpen then
+pcall(function() sp:Close() end)
+end
+break
+end
+task.wait(0.2)
+end
+end)
+end
+function features.scanWinterGacha(myHRP)
+if not cfg.autoWinterGachaEnabled and not runtime.winterGachaOneShot then
+if runtime.winterGachaOverrideActive then features.resetWinterGachaState() end
+return false
+end
+local now = os.clock()
+local serverNow = workspace:GetServerTimeNow()
+if runtime.winterGachaBusy then
+runtime.winterGachaOverrideActive = true
+return true
+end
+if now < (runtime.winterGachaBackoffUntil or 0) then
+if runtime.winterGachaOverrideActive then
+runtime.winterGachaOverrideActive = false
+runtime.winterGachaMovePos = nil
+end
+return false
+end
+local cost = tonumber(runtime.winterGachaRollCost) or 250
+local candy = features.getCandyCount()
+local cdEnds = tonumber(runtime.winterGachaCooldownEnds) or 0
+local cdRem = cdEnds - serverNow
+if candy < cost then
+if runtime.winterGachaOneShot then
+notify("Winter Gacha", "Thieu Candy (" .. tostring(candy) .. "/" .. tostring(cost) .. ") - hay farm them keo!", nil, 3.5)
+runtime.winterGachaOneShot = false
+end
+runtime.winterGachaOverrideActive = false
+runtime.winterGachaMovePos = nil
+runtime.winterGachaStatus = nil
+runtime.winterGachaStartedAt = 0
+return false
+end
+if cdRem > 1 then
+if runtime.winterGachaOneShot then
+local rem = math.ceil(cdRem)
+notify("Winter Gacha", string.format("Dang hoi chieu: %02d:%02d", math.floor(rem / 60), rem % 60), nil, 3.5)
+runtime.winterGachaOneShot = false
+end
+runtime.winterGachaOverrideActive = false
+runtime.winterGachaMovePos = nil
+runtime.winterGachaStatus = nil
+runtime.winterGachaStartedAt = 0
+return false
+end
+runtime.winterGachaOverrideActive = true
+if (runtime.winterGachaStartedAt or 0) == 0 then runtime.winterGachaStartedAt = now end
+if now - runtime.winterGachaStartedAt > 45 then
+runtime.winterGachaBackoffUntil = now + 20
+runtime.winterGachaOneShot = false
+runtime.winterGachaOverrideActive = false
+runtime.winterGachaMovePos = nil
+runtime.winterGachaStatus = nil
+runtime.winterGachaStartedAt = 0
+notify("Winter Gacha", "Qua gio bay toi NPC Gacha (tam nghi 20s roi thu lai).", nil, 3.5)
+return false
+end
+if runtime.presentDropOverrideActive and features.resetPresentDropState then
+features.resetPresentDropState()
+end
+local c, hum = getChar(), getHum()
+if c and hum and Hub.isCharacterSeated and Hub.isCharacterSeated(c, hum) and Hub.standFromBoat then
+Hub.standFromBoat(hum)
+end
+local npcPos, isLiveNpc = getWinterGachaNpcPos()
+local dist = (myHRP.Position - npcPos).Magnitude
+if dist > 2500 and ((features.getCurrentSeaName and features.getCurrentSeaName()) == "Sea 3") and (now - (runtime.winterGachaLastPortalAt or 0)) >= 4.0 then
+local commF = getCommF()
+if commF then
+runtime.winterGachaLastPortalAt = now
+task.spawn(function()
+pcall(function() commF:InvokeServer("requestEntrance", Vector3.new(-12465, 375, -7552)) end)
+end)
+end
+end
+runtime.winterGachaMovePos = npcPos
+if (isLiveNpc and dist > 18) or (not isLiveNpc and dist > 12) then
+runtime.winterGachaStatus = string.format("Winter Gacha (Uu Tien) | Bay toi NPC (%dm) | Candy: %d/%d", math.floor(dist), candy, cost)
+return true
+end
+runtime.winterGachaBusy = true
+runtime.winterGachaStatus = "Winter Gacha | Dang kiem tra & quay..."
+task.spawn(function()
+local okRun = pcall(function()
+local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
+local rf = net and net:FindFirstChild("RF/GachaNetworkRF")
+if not rf then
+runtime.winterGachaBackoffUntil = os.clock() + 30
+runtime.winterGachaLastResult = "Khong tim thay RF/GachaNetworkRF"
+return
+end
+local okC, chk = pcall(function()
+return rf:InvokeServer({ Context = "Check", BoxName = "Winter26Gacha" })
+end)
+if not okC or type(chk) ~= "table" then
+runtime.winterGachaBackoffUntil = os.clock() + 15
+return
+end
+if type(chk.Price) == "table" and tonumber(chk.Price.Value) then
+runtime.winterGachaRollCost = tonumber(chk.Price.Value)
+end
+if type(chk.Cooldown) == "table" and tonumber(chk.Cooldown.TimeEnds) then
+runtime.winterGachaCooldownEnds = tonumber(chk.Cooldown.TimeEnds)
+end
+if chk.PaidRandomItemsRestricted and chk.PaidRandomItemsRestricted.Value == true then
+runtime.winterGachaLastResult = "Bi han che theo khu vuc (Region)"
+runtime.winterGachaBackoffUntil = os.clock() + 300
+notify("Winter Gacha", "Gacha bi khoa tai khu vuc cua ban!", nil, 4)
+return
+end
+if chk.Level and chk.Level.RequirementMet == false then
+runtime.winterGachaLastResult = tostring(chk.Level.ErrorMessage or "Chua du Level 50")
+runtime.winterGachaBackoffUntil = os.clock() + 120
+return
+end
+if chk.Cooldown and chk.Cooldown.RequirementMet == false then
+if (runtime.winterGachaCooldownEnds or 0) <= workspace:GetServerTimeNow() + 1 then
+runtime.winterGachaCooldownEnds = workspace:GetServerTimeNow() + 60
+end
+runtime.winterGachaLastResult = tostring(chk.Cooldown.ErrorMessage or "Dang hoi chieu")
+return
+end
+if chk.Price and chk.Price.RequirementMet == false then
+runtime.winterGachaLastResult = tostring(chk.Price.ErrorMessage or "Khong du Candy")
+runtime.winterGachaBackoffUntil = os.clock() + 5
+return
+end
+if chk.RequirementsMet == false and type(chk.ErrorMessage) == "string" then
+runtime.winterGachaLastResult = chk.ErrorMessage
+runtime.winterGachaBackoffUntil = os.clock() + 5
+return
+end
+local okP, p1, p2 = pcall(function()
+return rf:InvokeServer({ Context = "Purchase", BoxName = "Winter26Gacha" })
+end)
+if okP and p1 then
+runtime.winterGachaRollsDone = (runtime.winterGachaRollsDone or 0) + 1
+runtime.winterGachaLastResult = "Quay thanh cong! (Tong: " .. tostring(runtime.winterGachaRollsDone) .. ")"
+notify("Winter Gacha", "Da quay Winter26Gacha thanh cong! (Luot #" .. tostring(runtime.winterGachaRollsDone) .. ")", "gift", 4)
+closeSpinnerSafe()
+task.wait(0.8)
+local okC2, chk2 = pcall(function()
+return rf:InvokeServer({ Context = "Check", BoxName = "Winter26Gacha" })
+end)
+if okC2 and type(chk2) == "table" and type(chk2.Cooldown) == "table" then
+if tonumber(chk2.Cooldown.TimeEnds) then
+runtime.winterGachaCooldownEnds = tonumber(chk2.Cooldown.TimeEnds)
+end
+if chk2.Cooldown.RequirementMet == false and (runtime.winterGachaCooldownEnds or 0) <= workspace:GetServerTimeNow() + 1 then
+runtime.winterGachaCooldownEnds = workspace:GetServerTimeNow() + 60
+end
+else
+runtime.winterGachaBackoffUntil = os.clock() + 10
+end
+else
+local errMsg = (type(p2) == "table" and p2.ErrorMessage) or (type(p1) == "table" and p1.ErrorMessage) or tostring(p2 or p1 or "Loi quay")
+runtime.winterGachaLastResult = tostring(errMsg)
+runtime.winterGachaBackoffUntil = os.clock() + 10
+notify("Winter Gacha", "Khong quay duoc: " .. tostring(errMsg), nil, 3.5)
+end
+end)
+if not okRun then
+runtime.winterGachaBackoffUntil = os.clock() + 10
+end
+runtime.winterGachaOneShot = false
+runtime.winterGachaStartedAt = 0
+runtime.winterGachaBusy = false
+runtime.winterGachaOverrideActive = false
+runtime.winterGachaMovePos = nil
+runtime.winterGachaStatus = nil
+if features.renderChristmasStatuses then features.renderChristmasStatuses() end
+end)
+return true
+end
 function features.renderChristmasStatuses()
 if not uiRefs or (Hub.Window and Hub.Window.Minimized) or uiRefs.activeTabIndex ~= 5 then return end
+if uiRefs.winterGachaStatusPara then
+local candy = features.getCandyCount and features.getCandyCount() or 0
+local cost = tonumber(runtime.winterGachaRollCost) or 250
+local cdRem = math.max(0, math.floor((tonumber(runtime.winterGachaCooldownEnds) or 0) - workspace:GetServerTimeNow()))
+local cdStr
+if cdRem <= 0 then
+cdStr = "San sang"
+elseif cdRem >= 3600 then
+cdStr = string.format("Cho %02d:%02d:%02d", math.floor(cdRem / 3600), math.floor((cdRem % 3600) / 60), cdRem % 60)
+else
+cdStr = string.format("Cho %02d:%02d", math.floor(cdRem / 60), cdRem % 60)
+end
+local wText
+if runtime.winterGachaOverrideActive and runtime.winterGachaStatus then
+wText = runtime.winterGachaStatus
+else
+local tail = (runtime.winterGachaLastResult and runtime.winterGachaLastResult ~= "") and (" | " .. runtime.winterGachaLastResult) or ""
+wText = string.format("Candy: %d/%d | Cooldown: %s | Da quay: %d%s", candy, cost, cdStr, runtime.winterGachaRollsDone or 0, tail)
+end
+if wText ~= runtime.lastWinterGachaStatusText then
+runtime.lastWinterGachaStatusText = wText
+pcall(function() uiRefs.winterGachaStatusPara:SetDesc(wText) end)
+end
+end
 if uiRefs.presentDropStatusPara then
 local remSec = getPresentCountdownInfo()
 local pText
@@ -8923,7 +9225,7 @@ local fCtrl = fState and fState.Controller
 return fState, fCtrl
 end
 function features.handleRemoteFishBite(fishData)
-if not cfg.autoFishingEnabled or runtime.fishCatchBusy or runtime.presentDropOverrideActive then return end
+if not cfg.autoFishingEnabled or runtime.fishCatchBusy or runtime.presentDropOverrideActive or runtime.winterGachaOverrideActive then return end
 local mode = tostring(cfg.autoFishMode or "Remote (Nhanh + Tu Nhat Ruong)")
 if not mode:find("Remote", 1, true) then return end
 local rf = features.getFishingRemotes()
@@ -9078,7 +9380,7 @@ runtime.fishingRemoteConn = nil
 end
 if not runtime.fishingConn then
 runtime.fishingConn = RunService.Heartbeat:Connect(function()
-if not state.alive or not cfg.autoFishingEnabled or runtime.presentDropOverrideActive then return end
+if not state.alive or not cfg.autoFishingEnabled or runtime.presentDropOverrideActive or runtime.winterGachaOverrideActive then return end
 local curMode = tostring(cfg.autoFishMode or "Instant Minigame (Chay -> PERFECT! -> Instant)")
 local curInstant = curMode:find("Instant", 1, true) ~= nil
 local fState = features.getFishingState()
@@ -9269,7 +9571,7 @@ features.openAllSunkenChests(false)
 end
 end
 function features.stepFishingPoll()
-if not cfg.autoFishingEnabled or runtime.presentDropOverrideActive then return end
+if not cfg.autoFishingEnabled or runtime.presentDropOverrideActive or runtime.winterGachaOverrideActive then return end
 if runtime.fishOpenChestBusy then return end
 features.syncFishingConn()
 local c = getChar()
@@ -11504,16 +11806,7 @@ pcall(function() commF:InvokeServer("AddPoint", cfg.statSelect or "Melee", amt) 
 end
 function features.updateCandyStatus()
 if not uiRefs or not uiRefs.candyStatusPara or (Window and Window.Minimized) or uiRefs.activeTabIndex ~= 5 then return end
-local candies = 0
-pcall(function()
-local data = player:FindFirstChild("Data")
-local cVal = data and data:FindFirstChild("Candies")
-if cVal and tonumber(cVal.Value) then
-candies = tonumber(cVal.Value)
-else
-candies = tonumber(player:GetAttribute("Candies")) or tonumber(player:GetAttribute("Candy")) or 0
-end
-end)
+local candies = (features.getCandyCount and features.getCandyCount()) or 0
 local desc = string.format("Candies: %d | Hop qua da pha: %d", candies, runtime.autoCandyBoxesBroken or 0)
 if desc ~= runtime.lastCandyStatusText then
 runtime.lastCandyStatusText = desc
@@ -12049,7 +12342,22 @@ uiRefs.updateFarmStatus()
 end)
 end)
 uiRefs.registerTab(5, "Event Farm", "flame", function(TabEvent)
-local SecXmas = TabEvent:Section("Su Kien Giang Sinh (Delivery / Candy / Santa / Krampus)")
+local SecXmas = TabEvent:Section("Su Kien Giang Sinh (Winter Gacha / Delivery / Candy / Santa / Krampus)")
+uiRefs.winterGachaStatusPara = SecXmas:Paragraph({ Title = "Winter Gacha (Random Trai Su Kien)", Desc = "Candy: .../250 | Cooldown: San sang" })
+uiRefs.autoWinterGachaToggle = SecXmas:CfgToggle("autoWinterGachaEnabled", "Auto Random Trai Su Kien (Uu Tien #1)", "Du 250 Candy + het cooldown se tam dung MOI farm (ke ca Auto Delivery), bay ve Blox Fruit Gacha quay roi tu chay lai farm; thieu Candy se tiep tuc farm", function(v)
+if not v and features.resetWinterGachaState then features.resetWinterGachaState() end
+uiRefs.updateFarmStatus()
+end)
+SecXmas:CfgToggle("winterGachaAutoCloseSpinner", "Tu Dong Dong Spinner Sau Khi Quay", "Tu dong dong man hinh quay & xoa blur de khong bi ket khi dang treo farm")
+SecXmas:Button({
+Title = "Random Winter Gacha Ngay (1 Click)",
+Desc = "Bay toi Blox Fruit Gacha quay 1 luot neu du 250 Candy",
+Callback = function()
+runtime.winterGachaBackoffUntil = 0
+runtime.winterGachaOneShot = true
+notify("Winter Gacha", "Da xep lich bay toi Blox Fruit Gacha de quay 1 luot...", nil, 2.5)
+end,
+})
 uiRefs.presentDropStatusPara = SecXmas:Paragraph({ Title = "Dong Ho Phat Qua (PresentPad)", Desc = "Dang doc dong ho ChristmasPresentsAt..." })
 uiRefs.autoPresentDropToggle = SecXmas:CfgToggle("autoPresentDropEnabled", "Auto Delivery (Tam Dung Moi Farm Khi Toi Gio)", "Con <= so phut cai dat se tam dung moi farm, bay toi PresentPad doi qua vien mau, nhat & store vao kho; xong tu quay lai farm", function(v)
 if not v and features.resetPresentDropState then features.resetPresentDropState() end
@@ -12769,7 +13077,7 @@ or (runtime.extMovePos ~= nil)
 or (runtime.farmPatrolPos ~= nil)
 local hasIslandMove = cfg.islandTweenEnabled["Mirage Island"] or cfg.islandTweenEnabled["Kitsune Island"] or cfg.islandTweenEnabled["Prehistoric Island"]
 local needWork = cfg.tpEnabled or cfg.tpBoatEnabled or cfg.bringFruitEnabled or cfg.pvpSkyEvadeEnabled or runtime.pvpEvading
-or hasIslandMove or cfg.autoChestMirage or cfg.flyBoatEnabled or cfg.autoFarmCandyEnabled or runtime.presentDropOverrideActive
+or hasIslandMove or cfg.autoChestMirage or cfg.flyBoatEnabled or cfg.autoFarmCandyEnabled or runtime.winterGachaOverrideActive or runtime.presentDropOverrideActive
 or hasFarmTarget or runtime.manualTrialGlide or runtime.boatReturnActive or state.gliding
 or state.noclipActive or state.tweenVelocity ~= nil or runtime.bringAnchorPos ~= nil
 if not needWork then
@@ -12790,7 +13098,7 @@ local c = getChar()
 local hrp = getHRP(c)
 local hum = getHum(c)
 if not c or not hrp or not hum then return end
-if cfg.autoFarmCandyEnabled and not runtime.presentDropOverrideActive and features.stepCandyFast then
+if cfg.autoFarmCandyEnabled and not runtime.winterGachaOverrideActive and not runtime.presentDropOverrideActive and features.stepCandyFast then
 features.stepCandyFast(hrp)
 end
 if cfg.bringFruitEnabled and features.bringDroppedFruits and (os.clock() - (runtime.lastBringFruitAt or 0)) >= 0.25 then
@@ -12827,6 +13135,13 @@ end
 elseif runtime.pvpEvading then
 runtime.pvpEvading = false
 runtime.pvpEvadeReturnPos = nil
+end
+if not movedByHub and runtime.winterGachaOverrideActive and runtime.winterGachaMovePos then
+if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
+Hub.releaseAllBroughtMobs()
+end
+stepMoveTowards(hrp, runtime.winterGachaMovePos, cfg.tweenSpeed, dt, false)
+movedByHub = true
 end
 if not movedByHub and runtime.presentDropOverrideActive and runtime.presentDropMovePos then
 if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
@@ -13016,7 +13331,7 @@ end
 end
 end
 end
-if cfg.tpBoatEnabled and not cfg.flyBoatEnabled and not runtime.boatReturnActive and not runtime.presentDropOverrideActive then
+if cfg.tpBoatEnabled and not cfg.flyBoatEnabled and not runtime.boatReturnActive and not runtime.winterGachaOverrideActive and not runtime.presentDropOverrideActive then
 local bStyle = tostring(cfg.boatSpeedStyle or "ServerSim Turbo Assist (Boost + Boiler + Gio + Khong Da)")
 if bStyle:find("Ocean Glide", 1, true) then
 if Hub.releaseServerBoatTurboAssist then Hub.releaseServerBoatTurboAssist() end
@@ -13109,6 +13424,23 @@ local myHRP = getHRP(c)
 if not myHRP then return end
 if features.renderChristmasStatuses then
 features.renderChristmasStatuses()
+end
+if features.scanWinterGacha and features.scanWinterGacha(myHRP) then
+runtime.autoEliteTarget = nil
+runtime.extMoveModel = nil
+runtime.extMovePos = nil
+runtime.extStatusLabel = runtime.winterGachaStatus
+runtime.autoBossTarget = nil
+runtime.autoBoneTarget = nil
+runtime.autoEctoplasmTarget = nil
+runtime.autoKatakuriTarget = nil
+runtime.autoRaidTarget = nil
+runtime.autoDungeonTarget = nil
+runtime.farmPatrolPos = nil
+runtime.farmPatrolLabel = nil
+runtime.chestTarget = nil
+runtime.allChestTarget = nil
+return
 end
 if features.scanPresentDrop and features.scanPresentDrop(myHRP) then
 runtime.autoEliteTarget = nil
