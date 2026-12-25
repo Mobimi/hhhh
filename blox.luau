@@ -96,6 +96,9 @@ origWater = nil,
 origFastMode = nil,
 origCloudsEnabled = nil,
 origEffects = setmetatable({}, { __mode = "k" }),
+origTextures = setmetatable({}, { __mode = "k" }),
+origSurfaceApps = {},
+saStorage = nil,
 descConn = nil,
 lightingConn = nil,
 },
@@ -455,6 +458,9 @@ auraRadius = 500,
 auraDelay = 0.01,
 auraSpeedStyle = "Super Fast (3-Phase)",
 auraMode = "Unencode",
+clickFastAttackEnabled = false,
+clickFastAttackRange = 80,
+clickFastAttackBurst = 2,
 auraFruitEnabled = false,
 autoEquipFruit = false,
 auraFruitRadius = 500,
@@ -529,6 +535,7 @@ autoChestStyle = "Tween",
 autoChestType = "All",
 autoUpgradeRaceEnabled = false,
 autoStoreFruitEnabled = false,
+bringFruitEnabled = false,
 autoRandomFruitEnabled = false,
 fruitEspEnabled = false,
 berryEspEnabled = false,
@@ -592,6 +599,8 @@ autoSaveConfig = true,
 autoLoadConfig = true,
 autoLoadFarmToggles = false,
 fpsBoostEnabled = false,
+fpsBoostDisableWeather = true,
+fpsBoostStripTextures = false,
 autoSeaEventEnabled = false,
 autoSharkAnchorEnabled = false,
 seaEventTargets = {
@@ -648,6 +657,7 @@ autoCandyHopEnabled = false,
 candyGiftEspEnabled = false,
 autoPresentDropEnabled = false,
 autoPresentStoreEnabled = true,
+presentDropLeadMinutes = 5,
 autoDeliverGiftsEnabled = false,
 autoRestockGiftsEnabled = false,
 autoSummonKrampusEnabled = false,
@@ -671,6 +681,7 @@ webhookEvents = {
 ["Trai Roi / Nhat Trai"] = true,
 ["Mirage / Kitsune / Prehistoric"] = true,
 ["Blue Gear / Dragon Egg"] = true,
+["Qua Su Kien / Auto Delivery"] = true,
 },
 }
 runtime = {
@@ -687,6 +698,9 @@ hitRemoteDirect = nil,
 auraConnection = nil,
 auraRenderConnection = nil,
 auraSteppedConnection = nil,
+clickFastConn = nil,
+lastClickFastAt = 0,
+lastBringFruitAt = 0,
 auraComboIndex = 0,
 auraTargetCache = nil,
 auraTargetCacheAt = 0,
@@ -977,9 +991,10 @@ end
 cfgMgr.defaults = cfgMgr.deepCopy(cfg)
 cfgMgr.PREF_KEYS = {
 "autoSaveConfig", "autoLoadConfig", "autoLoadFarmToggles",
-"uiTheme", "uiTransparency", "uiAcrylic", "uiMinimizeKey", "fpsBoostEnabled",
+"uiTheme", "uiTransparency", "uiAcrylic", "uiMinimizeKey", "fpsBoostEnabled", "fpsBoostDisableWeather", "fpsBoostStripTextures",
 "autoEquipEnabled", "autoEquipType",
 "auraTargetMobs", "auraTargetPlayers", "auraRadius", "auraDelay", "auraSpeedStyle", "auraMode",
+"clickFastAttackRange", "clickFastAttackBurst",
 "autoEquipFruit", "auraFruitRadius", "auraFruitDelay", "fruitAimMode", "fruitSelectedSkill", "fruitSweep360",
 "autoEquipGun", "autoShootGunRange",
 "fastMeleeMultiplier", "fastFruitMultiplier",
@@ -1014,7 +1029,7 @@ cfgMgr.PREF_KEYS = {
 "autoBuyLegendSwordEnabled", "autoAssembleTTK", "selectedBossSword",
 "selectedTpIsland", "selectedTpNpc", "smartTpUsePortals",
 "autoBuyHakiColorEnabled", "autoFishMode", "autoFishGrabTreasure", "autoFishGotoSpot", "autoOpenFishChest",
-"autoCandyHopEnabled", "candyGiftEspEnabled", "autoPresentStoreEnabled",
+"autoCandyHopEnabled", "candyGiftEspEnabled", "autoPresentStoreEnabled", "presentDropLeadMinutes",
 "autoRestockGiftsEnabled", "dodgeKrampusSkillsEnabled",
 "statSelect", "statPointsPerTick", "autoSetSpawnEnabled", "removeFogEnabled",
 "infiniteZoomEnabled", "disableDamageCounter", "removeKenEffectEnabled",
@@ -1022,7 +1037,7 @@ cfgMgr.PREF_KEYS = {
 "webhookEnabled", "webhookUrl", "webhookEvents",
 }
 cfgMgr.FARM_TOGGLE_KEYS = {
-"auraEnabled", "auraFruitEnabled", "autoShootGunEnabled", "fastM1Enabled", "autoSkillEnabled", "smartMasteryEnabled",
+"auraEnabled", "clickFastAttackEnabled", "auraFruitEnabled", "autoShootGunEnabled", "fastM1Enabled", "autoSkillEnabled", "smartMasteryEnabled",
 "autoEliteBossEnabled", "autoKatakuriEnabled", "autoFarmBonesEnabled", "autoEctoplasmEnabled", "autoBossEnabled", "autoRaidEnabled", "autoDungeonEnabled",
 "autoMaterialEnabled", "autoChestAllMap", "autoKitsuneEmberEnabled", "autoPrehistoricEnabled",
 "autoIndraEnabled", "autoSoulReaperEnabled", "autoTyrantEnabled", "autoDragonHunterEnabled",
@@ -1031,7 +1046,7 @@ cfgMgr.FARM_TOGGLE_KEYS = {
 "autoSeaEventEnabled", "autoSharkAnchorEnabled", "autoBerryEnabled",
 "autoPirateRaidEnabled", "autoFactoryEnabled", "autoTrialV4Enabled",
 "autoBlazeEmberEnabled", "autoDojoTrainerEnabled", "autoDragonTalonV2Enabled", "autoDracoUpgradeEnabled",
-"autoGrabFruitEnabled", "autoBossSwordEnabled", "autoFishingEnabled",
+"autoGrabFruitEnabled", "bringFruitEnabled", "autoBossSwordEnabled", "autoFishingEnabled",
 "autoFarmCandyEnabled", "autoPresentDropEnabled", "autoDeliverGiftsEnabled", "autoSummonKrampusEnabled", "autoKillKrampusEnabled", "autoStatEnabled",
 "islandTweenEnabled", "autoChestMirage",
 "flyBoatEnabled", "tpBoatEnabled", "hitboxEnabled", "pvpAimEnabled", "pvpSkyEvadeEnabled", "pvpSpectateEnabled",
@@ -2590,7 +2605,7 @@ end
 return table.concat(out)
 end
 local function refreshCombatRemotes(force)
-if not force and not (cfg.auraEnabled or cfg.auraFruitEnabled or cfg.autoShootGunEnabled or cfg.smartMasteryEnabled) then
+if not force and not (cfg.auraEnabled or cfg.clickFastAttackEnabled or cfg.auraFruitEnabled or cfg.autoShootGunEnabled or cfg.smartMasteryEnabled) then
 return
 end
 local needDirect = not (runtime.attackRemoteDirect and runtime.attackRemoteDirect.Parent and runtime.hitRemoteDirect and runtime.hitRemoteDirect.Parent)
@@ -3237,6 +3252,41 @@ runtime.gunGatlingStop = nil
 end
 end
 Hub.performAutoShootGun = performAutoShootGun
+local function isHoldingMeleeOrSword(c)
+if not c then return nil end
+for _, t in ipairs(c:GetChildren()) do
+if t:IsA("Tool") and (t.ToolTip == "Melee" or t.ToolTip == "Sword") then
+return t
+end
+end
+return nil
+end
+local function triggerManualClickFastAttack()
+if not cfg.clickFastAttackEnabled or not state.alive then return end
+if UserInputService:GetFocusedTextBox() ~= nil then return end
+local c = getChar()
+local hum = getHum(c)
+if not c or not hum or hum.Health <= 0 then return end
+if not isHoldingMeleeOrSword(c) then return end
+local now = os.clock()
+if (now - (runtime.lastClickFastAt or 0)) < 0.04 then return end
+runtime.lastClickFastAt = now
+local range = math.min(tonumber(cfg.clickFastAttackRange) or 80, 500)
+local targets = getAuraTargets(range, cfg.auraTargetMobs, cfg.auraTargetPlayers)
+if #targets == 0 then return end
+fireCombatControllerHit(targets, nil)
+local burst = math.clamp(math.floor(tonumber(cfg.clickFastAttackBurst) or 2), 1, 3)
+for i = 1, burst - 1 do
+task.delay(0.045 * i, function()
+if not state.alive or not cfg.clickFastAttackEnabled then return end
+local cc = getChar()
+local ch = getHum(cc)
+if not cc or not ch or ch.Health <= 0 or not isHoldingMeleeOrSword(cc) then return end
+local subTargets = getAuraTargets(range, cfg.auraTargetMobs, cfg.auraTargetPlayers)
+if #subTargets > 0 then fireCombatControllerHit(subTargets, nil) end
+end)
+end
+end
 local function applyFastM1()
 if state.applyingCharAttr then return end
 local c = getChar()
@@ -3253,6 +3303,9 @@ fruitCdVal = 0.95
 else
 atkVal = 1
 fruitCdVal = 0
+end
+if cfg.clickFastAttackEnabled then
+atkVal = math.max(tonumber(atkVal) or 1, 3)
 end
 state.applyingCharAttr = true
 if c:GetAttribute("AttackSpeedMultiplier") ~= atkVal then
@@ -3324,7 +3377,21 @@ _G.J4F_GUN_FARM_SILENT.pos = nil
 end
 end
 end
-if cfg.auraEnabled or cfg.auraFruitEnabled or cfg.autoShootGunEnabled or cfg.smartMasteryEnabled then
+if cfg.clickFastAttackEnabled and not runtime.clickFastConn then
+runtime.clickFastConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+if gameProcessed then return end
+local it = input.UserInputType
+if it == Enum.UserInputType.MouseButton1 or it == Enum.UserInputType.Touch then
+triggerManualClickFastAttack()
+end
+end)
+applyFastM1()
+elseif not cfg.clickFastAttackEnabled and runtime.clickFastConn then
+pcall(function() runtime.clickFastConn:Disconnect() end)
+runtime.clickFastConn = nil
+applyFastM1()
+end
+if cfg.auraEnabled or cfg.clickFastAttackEnabled or cfg.auraFruitEnabled or cfg.autoShootGunEnabled or cfg.smartMasteryEnabled then
 local missingDirect = not (runtime.attackRemoteDirect and runtime.attackRemoteDirect.Parent and runtime.hitRemoteDirect and runtime.hitRemoteDirect.Parent)
 local missingEncode = (cfg.auraMode == "Encode") and (not (runtime.proxyRemote and runtime.proxyRemote.Parent) or not runtime.seedVal)
 if missingDirect or missingEncode then
@@ -4687,7 +4754,7 @@ state.hum = hum
 state.hrp = hrp
 Hub.refreshCharParts(c)
 local function onFastM1Attr()
-if not state.applyingCharAttr and (cfg.fastM1Enabled or cfg.auraFruitEnabled) then
+if not state.applyingCharAttr and (cfg.fastM1Enabled or cfg.auraFruitEnabled or cfg.clickFastAttackEnabled) then
 Hub.applyFastM1()
 end
 end
@@ -6933,7 +7000,8 @@ return false
 end
 local now = os.clock()
 local remSec, sinceDrop, lastDropped = getPresentCountdownInfo()
-local inPreWindow = (remSec ~= nil and remSec <= 300 and remSec > -10)
+local leadSec = math.clamp(tonumber(cfg.presentDropLeadMinutes) or 5, 0.5, 10) * 60
+local inPreWindow = (remSec ~= nil and remSec <= leadSec and remSec > -10)
 local inDropWindow = (lastDropped > 0 and sinceDrop >= -2 and sinceDrop <= 95 and runtime.lastPresentRoundDone ~= lastDropped)
 if not inPreWindow and not inDropWindow then
 if runtime.presentDropOverrideActive then features.resetPresentDropState() end
@@ -6974,6 +7042,23 @@ local gName = tostring(giftTool.Name)
 if storeEventGiftTool(giftTool) then
 runtime.presentDropPickedAny = true
 notify("Auto Delivery", "Da nhat & cat qua vao kho: " .. gName, "gift", 4)
+if cfg.webhookEnabled and cfg.webhookEvents and cfg.webhookEvents["Qua Su Kien / Auto Delivery"] and features.sendWebhook then
+features.sendWebhook(
+"Auto Delivery: Da Nhat & Cat Qua!",
+"Vat pham: **" .. gName .. "**\nTrang thai: Da store vao kho thanh cong.",
+5763719,
+"present_store_" .. tostring(lastDropped) .. "_" .. gName,
+120
+)
+end
+elseif sinceDrop >= 12 and giftTool.Parent and cfg.webhookEnabled and cfg.webhookEvents and cfg.webhookEvents["Qua Su Kien / Auto Delivery"] and features.sendWebhook then
+features.sendWebhook(
+"Auto Delivery: Da Nhat Qua!",
+"Vat pham: **" .. gName .. "**\nTrang thai: Dang giu trong balo (chua tu store duoc).",
+16766720,
+"present_bag_" .. tostring(lastDropped) .. "_" .. gName,
+120
+)
 end
 end
 end
@@ -7030,7 +7115,11 @@ local clamped = math.max(math.floor(remSec), 0)
 local hh = math.floor(clamped / 3600)
 local mm = math.floor((clamped % 3600) / 60)
 local ss = clamped % 60
-pText = string.format("Phat qua tiep: %02d:%02d:%02d | Trang thai: %s", hh, mm, ss, cfg.autoPresentDropEnabled and "Dang canh (<= 05:00 se bay)" or "Dang tat")
+local leadSec = math.floor(math.clamp(tonumber(cfg.presentDropLeadMinutes) or 5, 0.5, 10) * 60)
+local lmm = math.floor(leadSec / 60)
+local lss = leadSec % 60
+local st = cfg.autoPresentDropEnabled and string.format("Dang canh (<= %02d:%02d se bay)", lmm, lss) or "Dang tat"
+pText = string.format("Phat qua tiep: %02d:%02d:%02d | Trang thai: %s", hh, mm, ss, st)
 else
 pText = "Chua doc duoc dong ho ChristmasPresentsAt"
 end
@@ -7986,6 +8075,53 @@ else
 runtime.fruitMissingSince = 0
 end
 return nil, nil, nil
+end
+function features.bringDroppedFruits(myHRP, forceNotify)
+local c = getChar()
+local hum = getHum(c)
+if not c or not myHRP or not hum or hum.Health <= 0 then
+if forceNotify then notify("Bring Fruit", "Khong tim thay nhan vat de gom trai.", "alert-circle", 2.5) end
+return 0
+end
+Hub.refreshSimRadius(550)
+local destCF = myHRP.CFrame * CFrame.new(0, 1, -2.5)
+local pulled = 0
+for _, obj in ipairs(workspace:GetChildren()) do
+if (obj:IsA("Tool") or obj:IsA("Model")) and (obj.Name:find("Fruit") or obj:GetAttribute("OriginalName")) then
+local part = resolvePart(obj)
+if part and part.Parent then
+pulled += 1
+pcall(function()
+part.CanCollide = false
+part.AssemblyLinearVelocity = Vector3.zero
+part.AssemblyAngularVelocity = Vector3.zero
+if obj:IsA("Model") then
+obj:PivotTo(destCF)
+else
+part.CFrame = destCF
+end
+end)
+if type(firetouchinterest) == "function" then
+pcall(function()
+firetouchinterest(myHRP, part, 0)
+firetouchinterest(myHRP, part, 1)
+end)
+end
+if obj:IsA("Tool") then
+pcall(function() hum:EquipTool(obj) end)
+end
+end
+end
+end
+if pulled > 0 and (cfg.autoStoreFruitEnabled or cfg.autoStoreGrabbedFruit) then
+task.delay(0.35, function()
+if state.alive then storeAllFruits(true) end
+end)
+end
+if forceNotify then
+notify("Bring Fruit", pulled > 0 and ("Da gom " .. tostring(pulled) .. " trai roi ve vi tri cua ban!") or "Khong co trai nao dang roi tren map.", "apple", 3)
+end
+return pulled
 end
 features.BERRY_FILTER_VALUES = {
 "Tat Ca (All)",
@@ -10407,6 +10543,16 @@ Characters = true, Enemies = true, _WorldOrigin = true,
 ChristmasGiftBoxes = true, ChristmasRoomFx = true,
 Terrain = true, FogBanks = true, Effects = true,
 }
+local FPS_WEATHER_FOLDERS = {
+SnowPrecipitation = true, RainPrecipitation = true, AshPrecipitation = true,
+Fireflies = true, LightningCache = true,
+}
+function uiRefs.refreshFpsBoost()
+if cfg.fpsBoostEnabled then
+uiRefs.setFpsBoost(false)
+uiRefs.setFpsBoost(true)
+end
+end
 function uiRefs.setFpsBoost(enabled)
 local fb = state.fpsBoost
 fb.token = (fb.token or 0) + 1
@@ -10414,6 +10560,8 @@ local myToken = fb.token
 if enabled then
 if fb.active then return end
 fb.active = true
+local disableWeather = (cfg.fpsBoostDisableWeather ~= false)
+local stripTextures = (cfg.fpsBoostStripTextures == true)
 if fb.origGlobalShadows == nil then fb.origGlobalShadows = Lighting.GlobalShadows end
 Lighting.GlobalShadows = false
 pcall(function()
@@ -10451,11 +10599,18 @@ terrain.WaterWaveSize = 0
 terrain.WaterWaveSpeed = 0
 terrain.WaterReflectance = 0
 end
+if disableWeather then
 local clouds = terrain:FindFirstChildOfClass("Clouds")
 if clouds then
 if fb.origCloudsEnabled == nil then fb.origCloudsEnabled = clouds.Enabled end
 if clouds.Enabled then clouds.Enabled = false end
 end
+end
+end
+if stripTextures and not fb.saStorage then
+local storage = Instance.new("Folder")
+storage.Name = "J4F_SurfaceAppCache"
+fb.saStorage = storage
 end
 local function isTransientDesc(inst)
 local cur = inst
@@ -10464,14 +10619,57 @@ cur = cur.Parent
 end
 return cur ~= nil and FPS_TRANSIENT_FOLDERS[cur.Name] == true
 end
-local function disableEffect(inst, trackOrig)
+local function isUnderMap(inst)
+local map = workspace:FindFirstChild("Map")
+return map ~= nil and inst:IsDescendantOf(map)
+end
+local function isWeatherInst(inst)
+local wo = workspace:FindFirstChild("_WorldOrigin")
+if wo and inst:IsDescendantOf(wo) then
+local cur = inst
+while cur and cur.Parent ~= wo do
+cur = cur.Parent
+end
+if cur and FPS_WEATHER_FOLDERS[cur.Name] then return true end
+end
+if workspace.Terrain and inst:IsDescendantOf(workspace.Terrain) then
+if inst.ClassName == "Clouds" then return true end
+local cur = inst
+while cur and cur.Parent ~= workspace.Terrain do
+cur = cur.Parent
+end
+local n = cur and cur.Name:lower() or ""
+if n:find("rain", 1, true) or n:find("snow", 1, true) or n:find("wind", 1, true) or n:find("splash", 1, true) then
+return true
+end
+end
+return false
+end
+local function disableEffect(inst, trackOrig, inMap)
 if not inst then return end
-if inst.ClassName == "Clouds" then
+local cn = inst.ClassName
+if cn == "Clouds" then
+if disableWeather then
 if fb.origCloudsEnabled == nil then fb.origCloudsEnabled = inst.Enabled end
 if inst.Enabled then inst.Enabled = false end
+end
 return
 end
-if not FPS_BOOST_CLASSES[inst.ClassName] then return end
+if stripTextures and inMap then
+if cn == "Decal" or cn == "Texture" then
+if fb.origTextures[inst] == nil then fb.origTextures[inst] = inst.Transparency end
+if inst.Transparency ~= 1 then inst.Transparency = 1 end
+return
+elseif cn == "SurfaceAppearance" and fb.saStorage then
+if fb.origSurfaceApps[inst] == nil and inst.Parent then
+fb.origSurfaceApps[inst] = inst.Parent
+pcall(function() inst.Parent = fb.saStorage end)
+end
+return
+end
+end
+if not FPS_BOOST_CLASSES[cn] then return end
+if not disableWeather and isWeatherInst(inst) then return end
 if trackOrig and fb.origEffects[inst] == nil then
 fb.origEffects[inst] = inst.Enabled
 end
@@ -10480,12 +10678,20 @@ end
 if not fb.descConn then
 fb.descConn = workspace.DescendantAdded:Connect(function(inst)
 if not fb.active or not state.alive then return end
-if inst.ClassName == "Clouds" then
+local cn = inst.ClassName
+if cn == "Clouds" then
+if disableWeather then
 if fb.origCloudsEnabled == nil then fb.origCloudsEnabled = inst.Enabled end
 if inst.Enabled then inst.Enabled = false end
+end
 return
 end
-if not FPS_BOOST_CLASSES[inst.ClassName] then return end
+if stripTextures and (cn == "Decal" or cn == "Texture" or cn == "SurfaceAppearance") and isUnderMap(inst) then
+disableEffect(inst, true, true)
+return
+end
+if not FPS_BOOST_CLASSES[cn] then return end
+if not disableWeather and isWeatherInst(inst) then return end
 if inst.Enabled then
 if not isTransientDesc(inst) and fb.origEffects[inst] == nil then
 fb.origEffects[inst] = true
@@ -10496,14 +10702,16 @@ end)
 end
 task.spawn(function()
 local scanned = 0
+local mapFolder = workspace:FindFirstChild("Map")
 for _, top in ipairs(workspace:GetChildren()) do
 if not fb.active or not state.alive or fb.token ~= myToken then return end
 local trackOrig = not FPS_TRANSIENT_FOLDERS[top.Name]
-disableEffect(top, trackOrig)
+local inMap = (mapFolder ~= nil and top == mapFolder)
+disableEffect(top, trackOrig, inMap)
 local sub = top:GetDescendants()
 for i = 1, #sub do
 if not fb.active or not state.alive or fb.token ~= myToken then return end
-disableEffect(sub[i], trackOrig)
+disableEffect(sub[i], trackOrig, inMap)
 scanned += 1
 if scanned % 800 == 0 then task.wait() end
 end
@@ -10513,7 +10721,9 @@ end)
 else
 if fb.descConn then pcall(function() fb.descConn:Disconnect() end); fb.descConn = nil end
 if fb.lightingConn then pcall(function() fb.lightingConn:Disconnect() end); fb.lightingConn = nil end
-if not fb.active and fb.origGlobalShadows == nil and not fb.origWater and fb.origFastMode == nil and fb.origCloudsEnabled == nil and next(fb.origEffects) == nil then
+if not fb.active and fb.origGlobalShadows == nil and not fb.origWater and fb.origFastMode == nil
+and fb.origCloudsEnabled == nil and next(fb.origEffects) == nil
+and next(fb.origTextures) == nil and next(fb.origSurfaceApps) == nil then
 return
 end
 fb.active = false
@@ -10549,6 +10759,20 @@ end
 for inst, origEnabled in pairs(fb.origEffects) do
 if inst and inst.Parent then pcall(function() inst.Enabled = origEnabled end) end
 fb.origEffects[inst] = nil
+end
+for inst, origTrans in pairs(fb.origTextures) do
+if inst and inst.Parent then pcall(function() inst.Transparency = origTrans end) end
+fb.origTextures[inst] = nil
+end
+for sa, origParent in pairs(fb.origSurfaceApps) do
+if sa and origParent and origParent.Parent then
+pcall(function() sa.Parent = origParent end)
+end
+fb.origSurfaceApps[sa] = nil
+end
+if fb.saStorage then
+pcall(function() fb.saStorage:Destroy() end)
+fb.saStorage = nil
 end
 end
 end
@@ -11066,6 +11290,10 @@ if cfg.auraMode == "Encode" and cfg.auraEnabled then task.spawn(Hub.refreshComba
 end
 end,
 }), function() return (cfg.auraMode == "Encode") and "Encode (Net Proxy XOR)" or "Unencode (CombatUtil)" end)
+local SecClickAtk = TabCombat:Section("Fast Attack Tu Click (Melee / Sword)")
+SecClickAtk:CfgToggle("clickFastAttackEnabled", "Bat Click Fast Attack (Tu Bam Nhanh + Tang Tam)", "Khi cam Melee/Sword va bam chuot/cham man hinh se danh nhanh & xa hon ma van an sat thuong", Hub.syncCombatConnections)
+SecClickAtk:CfgSlider("clickFastAttackRange", "Tam Danh Click Fast Attack", 25, 500, 5)
+SecClickAtk:CfgSlider("clickFastAttackBurst", "So Don Moi Lan Click (Burst)", 1, 3, 1)
 local SecFruit = TabCombat:Section("Aura Fruit (M1 Trai)")
 SecFruit:CfgToggle("auraFruitEnabled", "Aura Fruit (M1 Trai Ac Quy)", "Ho tro LeftClickRemote + MovesetV2 (Light/Dark) + CombatController, map FruitTAPCooldown = 0.95", Hub.syncCombatConnections)
 SecFruit:CfgToggle("autoEquipFruit", "Tu Cam Trai Truoc Khi Danh")
@@ -11395,14 +11623,15 @@ uiRefs.updateFarmStatus()
 end)
 end)
 uiRefs.registerTab(5, "Event Farm", "flame", function(TabEvent)
-local SecPresent = TabEvent:Section("Su Kien Giang Sinh: Auto Delivery (Phat Qua PresentPad)")
-uiRefs.presentDropStatusPara = SecPresent:Paragraph({ Title = "Dong Ho Phat Qua (PresentPad)", Desc = "Dang doc dong ho ChristmasPresentsAt..." })
-uiRefs.autoPresentDropToggle = SecPresent:CfgToggle("autoPresentDropEnabled", "Auto Delivery (00:05:00 -> Tam Dung Farm)", "Con <= 5 phut se tam dung moi farm, bay toi PresentPad doi qua vien mau, nhat va store vao kho; xong tu quay lai farm", function(v)
+local SecXmas = TabEvent:Section("Su Kien Giang Sinh (Delivery / Candy / Santa / Krampus)")
+uiRefs.presentDropStatusPara = SecXmas:Paragraph({ Title = "Dong Ho Phat Qua (PresentPad)", Desc = "Dang doc dong ho ChristmasPresentsAt..." })
+uiRefs.autoPresentDropToggle = SecXmas:CfgToggle("autoPresentDropEnabled", "Auto Delivery (Tam Dung Moi Farm Khi Toi Gio)", "Con <= so phut cai dat se tam dung moi farm, bay toi PresentPad doi qua vien mau, nhat & store vao kho; xong tu quay lai farm", function(v)
 if not v and features.resetPresentDropState then features.resetPresentDropState() end
 uiRefs.updateFarmStatus()
 end)
-SecPresent:CfgToggle("autoPresentStoreEnabled", "Tu Dong Cat Hop Qua Vao Kho (Store)", "Sau khi nhat qua su kien se tu goi StoreFruit cat vao inventory")
-SecPresent:Button({
+SecXmas:CfgSlider("presentDropLeadMinutes", "Bay Truoc Gio Phat Qua (Phut)", 0.5, 5, 0.5, "Mac dinh 5 phut; keo xuong 1-2 phut de farm keo them truoc khi ve PresentPad", nil, { Float = true })
+SecXmas:CfgToggle("autoPresentStoreEnabled", "Tu Dong Cat Hop Qua Vao Kho (Store)", "Sau khi nhat qua su kien se tu goi StoreFruit cat vao inventory")
+SecXmas:Button({
 Title = "Bay Toi O Tron PresentPad Ngay",
 Callback = function()
 if features.smartTeleportTo then
@@ -11410,28 +11639,26 @@ features.smartTeleportTo(Vector3.new(-1095, 36, -14528), "PresentPad (North Pole
 end
 end,
 })
-local SecCandy = TabEvent:Section("Su Kien Giang Sinh: Auto Farm Candy (Hop Qua)")
-uiRefs.candyStatusPara = SecCandy:Paragraph({ Title = "Trang Thai Candy & Hop Qua", Desc = "Candies: ... | Hop qua da pha: 0" })
-uiRefs.autoFarmCandyToggle = SecCandy:CfgToggle("autoFarmCandyEnabled", "Auto Farm Candy (Hop Qua + Quai + Keo Roi)", "Tu bay pha hop qua (ChristmasGiftBoxes), doi & diet quai neu hop ra quai va nhat keo roi", function(v)
+uiRefs.candyStatusPara = SecXmas:Paragraph({ Title = "Trang Thai Candy & Hop Qua", Desc = "Candies: ... | Hop qua da pha: 0" })
+uiRefs.autoFarmCandyToggle = SecXmas:CfgToggle("autoFarmCandyEnabled", "Auto Farm Candy (Hop Qua + Quai + Keo Roi)", "Tu bay pha hop qua (ChristmasGiftBoxes), doi & diet quai neu hop ra quai va nhat keo roi", function(v)
 if not v then
 if features.resetCandyState then features.resetCandyState() end
 end
 uiRefs.updateFarmStatus()
 end)
-SecCandy:CfgToggle("candyGiftEspEnabled", "ESP Hop Qua (Christmas Gift Box)", "Hien vi tri & khoang cach 20 hop qua gan nhat tren map", function(v)
+SecXmas:CfgToggle("candyGiftEspEnabled", "ESP Hop Qua (Christmas Gift Box)", "Hien vi tri & khoang cach 20 hop qua gan nhat tren map", function(v)
 if not v then Hub.clearBillboardMap(state.candyEspBillboards) end
 end)
-SecCandy:CfgToggle("autoCandyHopEnabled", "Auto Hop Server Khi Het Hop Qua", "Tu hop server sau 5s neu map khong con hop qua nao", function(v)
+SecXmas:CfgToggle("autoCandyHopEnabled", "Auto Hop Server Khi Het Hop Qua", "Tu hop server sau 5s neu map khong con hop qua nao", function(v)
 if not v then runtime.autoCandyEmptySince = 0 end
 end)
-local SecSanta = TabEvent:Section("Su Kien Giang Sinh: Giao Qua Ong Khoi (Santa)")
-uiRefs.santaStatusPara = SecSanta:Paragraph({ Title = "Trang Thai Santa & Luot Giao", Desc = "Chua doc duoc trang thai Santa (doi cap nhat...)" })
-uiRefs.autoDeliverGiftsToggle = SecSanta:CfgToggle("autoDeliverGiftsEnabled", "Auto Giao Qua Ong Khoi", "Tu bay toi ong khoi mo & giao qua trong nha; het luot se nhuong cho Auto Candy / Restock", function(v)
+uiRefs.santaStatusPara = SecXmas:Paragraph({ Title = "Trang Thai Santa & Luot Giao", Desc = "Chua doc duoc trang thai Santa (doi cap nhat...)" })
+uiRefs.autoDeliverGiftsToggle = SecXmas:CfgToggle("autoDeliverGiftsEnabled", "Auto Giao Qua Ong Khoi", "Tu bay toi ong khoi mo & giao qua trong nha; het luot se nhuong cho Auto Candy / Restock", function(v)
 if not v then runtime.autoChimneyTarget = nil; runtime.autoChimneyArrivedAt = 0 end
 uiRefs.updateFarmStatus()
 end)
-SecSanta:CfgToggle("autoRestockGiftsEnabled", "Tu Doi 10 Stocking Lay Them 8 Luot (Santa)", "Khi het luot & du 10 Christmas Stocking se tu bay ve Santa restock")
-SecSanta:Button({
+SecXmas:CfgToggle("autoRestockGiftsEnabled", "Tu Doi 10 Stocking Lay Them 8 Luot (Santa)", "Khi het luot & du 10 Christmas Stocking se tu bay ve Santa restock")
+SecXmas:Button({
 Title = "Bay Toi North Pole (Santa & Tree Elf)",
 Callback = function()
 if features.smartTeleportTo then
@@ -11439,78 +11666,99 @@ features.smartTeleportTo(Vector3.new(-1132, 65, -14500), "North Pole")
 end
 end,
 })
-local SecKrampus = TabEvent:Section("Su Kien Giang Sinh: Boss Krampus (Tree Elf)")
-uiRefs.krampusStatusPara = SecKrampus:Paragraph({ Title = "Trang Thai Krampus & Nguyen Lieu", Desc = "Cong/Tran: ... | Stocking: .../10 | Ornament: .../30" })
-uiRefs.autoSummonKrampusToggle = SecKrampus:CfgToggle("autoSummonKrampusEnabled", "Auto Summon Krampus (10 Stocking + 30 Ornament)", "Du nguyen lieu se tu bay ve Tree Elf trieu hoi & vao cong; thieu se nhuong Auto Candy farm tiep", uiRefs.updateFarmStatus)
-uiRefs.autoKillKrampusToggle = SecKrampus:CfgToggle("autoKillKrampusEnabled", "Auto Vao Cong & Diet Boss Krampus", "Tu vao cong Krampus khi mo va bay danh boss Krampus", uiRefs.updateFarmStatus)
-SecKrampus:CfgToggle("dodgeKrampusSkillsEnabled", "Tu Ne Bao Tuyet (Blizzard) Khi Danh Krampus", "Tu nup canh pha le BlizzardCrystal hoac bay cao khi Arena vao pha Blizzard")
-SecKrampus:Button({
+uiRefs.krampusStatusPara = SecXmas:Paragraph({ Title = "Trang Thai Krampus & Nguyen Lieu", Desc = "Cong/Tran: ... | Stocking: .../10 | Ornament: .../30" })
+uiRefs.autoSummonKrampusToggle = SecXmas:CfgToggle("autoSummonKrampusEnabled", "Auto Summon Krampus (10 Stocking + 30 Ornament)", "Du nguyen lieu se tu bay ve Tree Elf trieu hoi & vao cong; thieu se nhuong Auto Candy farm tiep", uiRefs.updateFarmStatus)
+uiRefs.autoKillKrampusToggle = SecXmas:CfgToggle("autoKillKrampusEnabled", "Auto Vao Cong & Diet Boss Krampus", "Tu vao cong Krampus khi mo va bay danh boss Krampus", uiRefs.updateFarmStatus)
+SecXmas:CfgToggle("dodgeKrampusSkillsEnabled", "Tu Ne Bao Tuyet (Blizzard) Khi Danh Krampus", "Tu nup canh pha le BlizzardCrystal hoac bay cao khi Arena vao pha Blizzard")
+SecXmas:Button({
 Title = "Trieu Hoi Krampus Ngay (Gan Tree Elf)",
 Desc = "Goi remote ChristmasTreeElf:InvokeServer('Summon') khi dang dung gan Tree Elf",
 Callback = function()
 if features.summonKrampusNow then features.summonKrampusNow() end
 end,
 })
-local SecServerEv = TabEvent:Section("Su Kien Server: Pirate Raid & Factory (F3)")
+local SecServerEv = TabEvent:Section("Su Kien Server & Boss Trieu Hoi (Raid / Factory / Indra / Reaper / Tyrant)")
 uiRefs.autoPirateRaidToggle = SecServerEv:CfgToggle("autoPirateRaidEnabled", "Auto Pirate Raid (Castle on the Sea - Sea 3)", "Co hai tac cong Castle tu uu tien bay ve don sach lay Trai Ac Quy free roi farm tiep", function(v)
 if not v then runtime.pirateRaidLastSeen = 0 end
 uiRefs.updateFarmStatus()
 end)
 uiRefs.autoFactoryToggle = SecServerEv:CfgToggle("autoFactoryEnabled", "Auto Factory / Core (Sea 2)", "Nha May mo cua tu uu tien bay ve pha Core lay Trai Ac Quy free", uiRefs.updateFarmStatus)
-local SecEvBoss = TabEvent:Section("Boss Su Kien & Dragon Hunter (Bo Belt)")
-uiRefs.autoIndraToggle = SecEvBoss:CfgToggle("autoIndraEnabled", "Auto Rip_Indra (Tu Dat God's Chalice & Danh)", "Co Chalice tu bay dat len be Castle; khi rip_indra spawn tu bay den danh", uiRefs.updateFarmStatus)
-uiRefs.autoSoulReaperToggle = SecEvBoss:CfgToggle("autoSoulReaperEnabled", "Auto Soul Reaper (Tu Dat Hallow Essence & Danh)", "Co Hallow Essence tu dat tai Haunted Castle; khi Soul Reaper spawn tu bay den danh", uiRefs.updateFarmStatus)
-uiRefs.autoTyrantToggle = SecEvBoss:CfgToggle("autoTyrantEnabled", "Auto Tyrant of the Skies (Tiki Outpost)", "Tu farm quai Tiki nap 4 Eyes va bay danh Tyrant of the Skies khi spawn", uiRefs.updateFarmStatus)
-uiRefs.autoDragonHunterToggle = SecEvBoss:CfgToggle("autoDragonHunterEnabled", "Auto Dragon Hunter Quest (Hydra - Bo Belt)", "Tu nhan quest Dragon Hunter (RF/DragonHunter), danh quai Hydra & nhat Blaze Ember (khong lam Dojo Belt)", uiRefs.updateFarmStatus)
-local SecEvents = TabEvent:Section("Su Kien Dao Hiem: Kitsune Shrine & Prehistoric Volcano (B5 / B6)")
-uiRefs.autoKitsuneToggle = SecEvents:CfgToggle("autoKitsuneEmberEnabled", "Auto Kitsune Azure Ember", "Tu bay nhat Azure Ember khi Kitsune Island spawn", uiRefs.updateFarmStatus)
-SecEvents:CfgToggle("autoKitsuneTradeEnabled", "Auto Trade Tai Kitsune Shrine", "Du so Ember toi thieu se tu bay ve Shrine doi qua")
-SecEvents:CfgSlider("kitsuneTradeMin", "So Azure Ember Toi Thieu De Trade", 10, 25, 1)
-uiRefs.autoPrehistoricToggle = SecEvents:CfgToggle("autoPrehistoricEnabled", "Auto Prehistoric Volcano (Va Nut + Lava Golem)", "Tu va vet nut nui lua (Volcano Pressure), danh Lava Golem bao ve di tich", uiRefs.updateFarmStatus)
-SecEvents:CfgToggle("autoCollectDragonEgg", "Tu Nhat Dragon Egg & Dinosaur Bones")
+uiRefs.autoIndraToggle = SecServerEv:CfgToggle("autoIndraEnabled", "Auto Rip_Indra (Tu Dat God's Chalice & Danh)", "Co Chalice tu bay dat len be Castle; khi rip_indra spawn tu bay den danh", uiRefs.updateFarmStatus)
+uiRefs.autoSoulReaperToggle = SecServerEv:CfgToggle("autoSoulReaperEnabled", "Auto Soul Reaper (Tu Dat Hallow Essence & Danh)", "Co Hallow Essence tu dat tai Haunted Castle; khi Soul Reaper spawn tu bay den danh", uiRefs.updateFarmStatus)
+uiRefs.autoTyrantToggle = SecServerEv:CfgToggle("autoTyrantEnabled", "Auto Tyrant of the Skies (Tiki Outpost)", "Tu farm quai Tiki nap 4 Eyes va bay danh Tyrant of the Skies khi spawn", uiRefs.updateFarmStatus)
 end)
 uiRefs.registerTab(6, "Dao, Toc & Vu Khi", "compass", function(TabIslands)
-local SecSecret = TabIslands:Section("Secret Islands (ESP & Tween)")
-uiRefs.islandTweenSlider = bindSync(SecSecret:Slider({
+local SecMirage = TabIslands:Section("Dao Mirage (ESP / Tween / Chest / Blue Gear)")
+uiRefs.islandTweenSlider = bindSync(SecMirage:Slider({
 Title = "Toc Do Tween (Dung Chung Toan Hub)",
 Value = { Min = 100, Max = 600, Default = cfg.tweenSpeed },
 Step = 10,
 Callback = function(v) uiRefs.setUnifiedTweenSpeed(v, uiRefs.islandTweenSlider) end,
 }), function() return cfg.tweenSpeed end)
-for _, iName in ipairs({ "Mirage Island", "Kitsune Island", "Prehistoric Island" }) do
-bindSync(SecSecret:Toggle({
-Title = iName .. " ESP",
-Value = cfg.islandEspList[iName],
-Callback = function(v) cfg.islandEspList[iName] = v end,
-}), function() return cfg.islandEspList[iName] end)
-end
-for _, iName in ipairs({ "Mirage Island", "Kitsune Island", "Prehistoric Island" }) do
-uiRefs.islandTweenToggles[iName] = bindSync(SecSecret:Toggle({
-Title = "Tween " .. iName,
-Value = cfg.islandTweenEnabled[iName],
-Callback = function(v) cfg.islandTweenEnabled[iName] = v; uiRefs.updateFarmStatus() end,
-}), function() return cfg.islandTweenEnabled[iName] end)
-end
-local SecChest = TabIslands:Section("Mirage Chest")
-uiRefs.autoChestMirageToggle = SecChest:CfgToggle("autoChestMirage", "Auto Chest Mirage (Fix do cao)", nil, function(v)
+bindSync(SecMirage:Toggle({
+Title = "Mirage Island ESP",
+Value = cfg.islandEspList["Mirage Island"],
+Callback = function(v) cfg.islandEspList["Mirage Island"] = v end,
+}), function() return cfg.islandEspList["Mirage Island"] end)
+uiRefs.islandTweenToggles["Mirage Island"] = bindSync(SecMirage:Toggle({
+Title = "Tween Mirage Island",
+Value = cfg.islandTweenEnabled["Mirage Island"],
+Callback = function(v) cfg.islandTweenEnabled["Mirage Island"] = v; uiRefs.updateFarmStatus() end,
+}), function() return cfg.islandTweenEnabled["Mirage Island"] end)
+uiRefs.autoChestMirageToggle = SecMirage:CfgToggle("autoChestMirage", "Auto Chest Mirage (Fix do cao)", nil, function(v)
 if not v then runtime.chestTarget = nil; runtime.chestTargetSince = 0 end
 uiRefs.updateFarmStatus()
 end)
-SecChest:CfgDropdown("autoChestStyle", "Chest Style", { "Tween", "TP" })
-SecChest:CfgDropdown("autoChestType", "Loai Ruong Mirage", { "All", "Fragment", "Mirage" })
-local SecRace = TabIslands:Section("Race V2 / V3 & Mirage Blue Gear (C6)")
-uiRefs.moonStatusPara = SecRace:Paragraph({ Title = "Trang Thai Mat Trang (Full Moon)", Desc = "Dang kiem tra pha mat trang..." })
-SecRace:CfgToggle("mirageGearEspEnabled", "Mirage Blue Gear ESP", "Hien vi tri Blue Gear tren dao Mirage", features.updateMirageGearESP)
-uiRefs.autoMirageGearToggle = SecRace:CfgToggle("autoMirageGearEnabled", "Auto Mirage Blue Gear (Nhin Trang + V3 + Nhat)", "Bay len dinh Mirage, quay camera nhin len trang, bat V3 va bay nhat Blue Gear", uiRefs.updateFarmStatus)
+SecMirage:CfgDropdown("autoChestStyle", "Chest Style", { "Tween", "TP" })
+SecMirage:CfgDropdown("autoChestType", "Loai Ruong Mirage", { "All", "Fragment", "Mirage" })
+uiRefs.moonStatusPara = SecMirage:Paragraph({ Title = "Trang Thai Mat Trang (Full Moon)", Desc = "Dang kiem tra pha mat trang..." })
+SecMirage:CfgToggle("mirageGearEspEnabled", "Mirage Blue Gear ESP", "Hien vi tri Blue Gear tren dao Mirage", features.updateMirageGearESP)
+uiRefs.autoMirageGearToggle = SecMirage:CfgToggle("autoMirageGearEnabled", "Auto Mirage Blue Gear (Nhin Trang + V3 + Nhat)", "Bay len dinh Mirage, quay camera nhin len trang, bat V3 va bay nhat Blue Gear", uiRefs.updateFarmStatus)
+local SecKitsune = TabIslands:Section("Dao Kitsune (ESP / Tween / Azure Ember / Shrine)")
+bindSync(SecKitsune:Toggle({
+Title = "Kitsune Island ESP",
+Value = cfg.islandEspList["Kitsune Island"],
+Callback = function(v) cfg.islandEspList["Kitsune Island"] = v end,
+}), function() return cfg.islandEspList["Kitsune Island"] end)
+uiRefs.islandTweenToggles["Kitsune Island"] = bindSync(SecKitsune:Toggle({
+Title = "Tween Kitsune Island",
+Value = cfg.islandTweenEnabled["Kitsune Island"],
+Callback = function(v) cfg.islandTweenEnabled["Kitsune Island"] = v; uiRefs.updateFarmStatus() end,
+}), function() return cfg.islandTweenEnabled["Kitsune Island"] end)
+uiRefs.autoKitsuneToggle = SecKitsune:CfgToggle("autoKitsuneEmberEnabled", "Auto Kitsune Azure Ember", "Tu bay nhat Azure Ember khi Kitsune Island spawn", uiRefs.updateFarmStatus)
+SecKitsune:CfgToggle("autoKitsuneTradeEnabled", "Auto Trade Tai Kitsune Shrine", "Du so Ember toi thieu se tu bay ve Shrine doi qua")
+SecKitsune:CfgSlider("kitsuneTradeMin", "So Azure Ember Toi Thieu De Trade", 10, 25, 1)
+local SecDragon = TabIslands:Section("Toc Rong, Prehistoric & Dragon Dojo (Draco / Hydra)")
+bindSync(SecDragon:Toggle({
+Title = "Prehistoric Island ESP",
+Value = cfg.islandEspList["Prehistoric Island"],
+Callback = function(v) cfg.islandEspList["Prehistoric Island"] = v end,
+}), function() return cfg.islandEspList["Prehistoric Island"] end)
+uiRefs.islandTweenToggles["Prehistoric Island"] = bindSync(SecDragon:Toggle({
+Title = "Tween Prehistoric Island",
+Value = cfg.islandTweenEnabled["Prehistoric Island"],
+Callback = function(v) cfg.islandTweenEnabled["Prehistoric Island"] = v; uiRefs.updateFarmStatus() end,
+}), function() return cfg.islandTweenEnabled["Prehistoric Island"] end)
+uiRefs.autoPrehistoricToggle = SecDragon:CfgToggle("autoPrehistoricEnabled", "Auto Prehistoric Volcano (Va Nut + Lava Golem)", "Tu va vet nut nui lua (Volcano Pressure), danh Lava Golem bao ve di tich", uiRefs.updateFarmStatus)
+SecDragon:CfgToggle("autoCollectDragonEgg", "Tu Nhat Dragon Egg & Dinosaur Bones")
+uiRefs.autoDragonHunterToggle = SecDragon:CfgToggle("autoDragonHunterEnabled", "Auto Dragon Hunter Quest (Hydra - Bo Belt)", "Tu nhan quest Dragon Hunter (RF/DragonHunter), danh quai Hydra & nhat Blaze Ember (khong lam Dojo Belt)", uiRefs.updateFarmStatus)
+uiRefs.autoBlazeEmberToggle = SecDragon:CfgToggle("autoBlazeEmberEnabled", "Auto Lum Cuc Lua (Blaze Ember - Doc Lap)", "Bat su kien DragonDojoEmber + quet cuc lua roi o Hydra va tu lum ngay lap tuc", function()
+features.syncBlazeEmberConn(); uiRefs.updateFarmStatus()
+end)
+SecDragon:CfgDropdown("blazeEmberStyle", "Kieu Lum Blaze Ember", { "Tween", "TP" })
+uiRefs.autoDojoTrainerToggle = SecDragon:CfgToggle("autoDojoTrainerEnabled", "Auto Nhan & Tra Quest Dojo Trainer", "Tu bay toi Dojo Trainer (Hydra) nhan va tra nhiem vu Belt/Dojo", uiRefs.updateFarmStatus)
+uiRefs.autoDragonTalonV2Toggle = SecDragon:CfgToggle("autoDragonTalonV2Enabled", "Auto Nang Cap Dragon Talon V2", "Tu giao tiep voi Dragon Talon Sage (Uzoth) khi du dieu kien", uiRefs.updateFarmStatus)
+SecDragon:CfgDropdown("dracoGearBranch", "Nhanh Gear Toc Draco", { "Alpha", "Omega" })
+uiRefs.autoDracoUpgradeToggle = SecDragon:CfgToggle("autoDracoUpgradeEnabled", "Auto Nang Gear Toc Draco (TempleClock)", "Tu gan diem Gear (Alpha Thorn Mail / Omega Cometic Field) cho toc Draco", uiRefs.updateFarmStatus)
+local SecRace = TabIslands:Section("Toc V2 / V3 / V4 & Trial")
 SecRace:CfgToggle("flowerEspEnabled", "Flower ESP (Hoa Do / Xanh / Vang V2)", nil, features.updateFlowerESP)
 uiRefs.autoRaceV2Toggle = SecRace:CfgToggle("autoRaceV2Enabled", "Auto Race V2 (Alchemist + Nhat Hoa)", "Tu nhan quest Alchemist, nhat Hoa Xanh/Do va farm Swan Pirate lay Hoa Vang", uiRefs.updateFarmStatus)
 uiRefs.autoRaceV3Toggle = SecRace:CfgToggle("autoRaceV3QuestEnabled", "Auto Race V3 Quest (Arowe)", "Tu nhan & hoan thanh quest Arowe (ho tro san Diamond/Jeremy/Fajita cho Human V3)", uiRefs.updateFarmStatus)
-local SecTrial = TabIslands:Section("Race V4 & Trial (R1)")
-SecTrial:CfgDropdown("trialV4RaceMode", "Chon Toc Cho Auto Trial V4",
+SecRace:CfgDropdown("trialV4RaceMode", "Chon Toc Cho Auto Trial V4",
 { "Auto Theo Toc Hien Tai", "Human", "Mink", "Shark", "Angel", "Ghoul", "Cyborg", "Draco" },
 "Mac dinh tu nhan dien toc hien tai cua ban, hoac chon tay trong 7 toc")
-uiRefs.autoTrialV4Toggle = SecTrial:CfgToggle("autoTrialV4Enabled", "Auto Hoan Thanh Ai Trial V4 (7 Toc)", "Chi kich hoat khi ban da vao ben trong phong Trial (Human/Mink/Shark/Angel/Ghoul/Cyborg/Draco)", uiRefs.updateFarmStatus)
-SecTrial:CfgToggle("autoUpgradeRaceEnabled", "Auto Upgrade Race (V4 Gear)")
+uiRefs.autoTrialV4Toggle = SecRace:CfgToggle("autoTrialV4Enabled", "Auto Hoan Thanh Ai Trial V4 (7 Toc)", "Chi kich hoat khi ban da vao ben trong phong Trial (Human/Mink/Shark/Angel/Ghoul/Cyborg/Draco)", uiRefs.updateFarmStatus)
+SecRace:CfgToggle("autoUpgradeRaceEnabled", "Auto Upgrade Race (V4 Gear)")
 local function startTrialGlide(targetPos, portalPos)
 runtime.trialGlideToken = (runtime.trialGlideToken or 0) + 1
 local myToken = runtime.trialGlideToken
@@ -11530,10 +11778,10 @@ end)
 if runtime.trialGlideToken == myToken then runtime.manualTrialGlide = false end
 end)
 end
-SecTrial:Button({ Title = "Bay Len Dinh Great Tree", Callback = function() startTrialGlide(Vector3.new(3035, 2281, -7328), Vector3.new(-5075.5, 314.5, -3150.0)) end })
-SecTrial:Button({ Title = "Bay Toi Ancient One", Callback = function() startTrialGlide(Vector3.new(28974.22, 14878.98, -119.07)) end })
-SecTrial:Button({ Title = "Bay Toi Clocks", Callback = function() startTrialGlide(Vector3.new(29560.44, 15090.96, -86.41)) end })
-SecTrial:Button({
+SecRace:Button({ Title = "Bay Len Dinh Great Tree", Callback = function() startTrialGlide(Vector3.new(3035, 2281, -7328), Vector3.new(-5075.5, 314.5, -3150.0)) end })
+SecRace:Button({ Title = "Bay Toi Ancient One", Callback = function() startTrialGlide(Vector3.new(28974.22, 14878.98, -119.07)) end })
+SecRace:Button({ Title = "Bay Toi Clocks", Callback = function() startTrialGlide(Vector3.new(29560.44, 15090.96, -86.41)) end })
+SecRace:Button({
 Title = "Dung Bay Thu Cong (Stop Glide)",
 Callback = function()
 runtime.trialGlideToken = (runtime.trialGlideToken or 0) + 1
@@ -11542,16 +11790,7 @@ ensureAntiGravity(getHRP(), false)
 setNoClip(false)
 end,
 })
-local SecDojo = TabIslands:Section("Blaze Ember, Dragon Dojo & Toc Draco (R3)")
-uiRefs.autoBlazeEmberToggle = SecDojo:CfgToggle("autoBlazeEmberEnabled", "Auto Lum Cuc Lua (Blaze Ember - Doc Lap)", "Bat su kien DragonDojoEmber + quet cuc lua roi o Hydra va tu lum ngay lap tuc", function()
-features.syncBlazeEmberConn(); uiRefs.updateFarmStatus()
-end)
-SecDojo:CfgDropdown("blazeEmberStyle", "Kieu Lum Blaze Ember", { "Tween", "TP" })
-uiRefs.autoDojoTrainerToggle = SecDojo:CfgToggle("autoDojoTrainerEnabled", "Auto Nhan & Tra Quest Dojo Trainer", "Tu bay toi Dojo Trainer (Hydra) nhan va tra nhiem vu Belt/Dojo", uiRefs.updateFarmStatus)
-uiRefs.autoDragonTalonV2Toggle = SecDojo:CfgToggle("autoDragonTalonV2Enabled", "Auto Nang Cap Dragon Talon V2", "Tu giao tiep voi Dragon Talon Sage (Uzoth) khi du dieu kien", uiRefs.updateFarmStatus)
-SecDojo:CfgDropdown("dracoGearBranch", "Nhanh Gear Toc Draco", { "Alpha", "Omega" })
-uiRefs.autoDracoUpgradeToggle = SecDojo:CfgToggle("autoDracoUpgradeEnabled", "Auto Nang Gear Toc Draco (TempleClock)", "Tu gan diem Gear (Alpha Thorn Mail / Omega Cometic Field) cho toc Draco", uiRefs.updateFarmStatus)
-local SecWeap = TabIslands:Section("Vu Khi Hiem: CDK / Yama / Tushita / Soul Guitar (C4)")
+local SecWeap = TabIslands:Section("Vu Khi Hiem (CDK / Yama / Tushita / Soul Guitar)")
 uiRefs.autoYamaToggle = SecWeap:CfgToggle("autoYamaPullEnabled", "Auto Pull Yama (Du 30 Elite)", "Kiem tra du 30 Elite roi tu bay xuong phong bi mat Hydra rut Yama", uiRefs.updateFarmStatus)
 uiRefs.autoTushitaToggle = SecWeap:CfgToggle("autoTushitaEnabled", "Auto Tushita (5 Duoc + Longma Boss)", "Dang cam Holy Torch se tu bay dot 5 duoc Floating Turtle; co Longma tu bay danh", uiRefs.updateFarmStatus)
 uiRefs.autoCdkToggle = SecWeap:CfgToggle("autoCdkHelperEnabled", "Auto CDK Helper (Trial & Cursed Skeleton)", "Theo doi tien do Yama/Tushita CDK, tu danh quai Trial & Cursed Skeleton Boss", uiRefs.updateFarmStatus)
@@ -11598,7 +11837,7 @@ if not v and runtime.seaEventBoatDriving then Hub.releaseBoat(); runtime.seaEven
 end)
 uiRefs.autoSharkAnchorToggle = SecSea:CfgToggle("autoSharkAnchorEnabled", "Auto San Shark Anchor (S3 - Magnet + Anchored TS)", "Tu kiem tra/craft Monster Magnet va uu tien san Anchored Terror Shark", onSeaToggleOff)
 SecSea:Button({ Title = "Craft Monster Magnet Ngay (1 Click)", Callback = function() task.spawn(features.craftRecipeKey, "SharkAnchor", 1, false) end })
-local SecBoat = TabFruit:Section("Thuyen & Fly Boat Pro")
+local SecBoat = TabFruit:Section("Thuyen, TP Boat, Fly Boat & Mua Thuyen")
 uiRefs.boatStatusPara = SecBoat:Paragraph({ Title = "Trang Thai Thuyen", Desc = "Dang quet thuyen..." })
 SecBoat:CfgSlider("boatSpeed", "Toc Do Thuyen (Boat MaxSpeed)", 150, 700, 10, "Chi ap dung thuyen cu (thuyen ServerSim update moi bi game khoa phia Server)", function() Hub.updateBoatSpeeds(true) end)
 SecBoat:CfgToggle("tpBoatEnabled", "TP Boat Speed (Tang Toc Thuyen Dang TP)", "Ap dung TP Walk cho thuyen khi ngoi lai (W/A/S/D). Muot tren thuyen cu; thuyen ServerSim moi se thu dich chuyen nhung Server van dong bo lai vi tri")
@@ -11658,14 +11897,13 @@ end
 notify("Xoa Da Bien", "Da xoa sach " .. tostring(removed) .. " tang da tren bien & chan sinh da moi!", "trash-2", 3)
 end,
 })
-local SecBuy = TabFruit:Section("Mua & Trieu Hoi Thuyen")
-SecBuy:CfgDropdown("selectedBoatName", "Chon Thuyen De Mua Lai", { "Guardian", "MarineGrandBrigade", "GrandBrigade", "Miracle", "The Sentinel", "Lantern", "Beast Hunter", "Sleigh" })
-SecBuy:Button({
+SecBoat:CfgDropdown("selectedBoatName", "Chon Thuyen De Mua Lai", { "Guardian", "MarineGrandBrigade", "GrandBrigade", "Miracle", "The Sentinel", "Lantern", "Beast Hunter", "Sleigh" })
+SecBoat:Button({
 Title = "Reset -> Mua Thuyen (Tiki) -> Bay Ve Cho Cu",
 Desc = "Luu toa do hien tai, reset ve Tiki mua thuyen va bay nguoc ra dung Speed & Do Cao Fly Boat",
 Callback = function() Hub.resummonBoatAndReturn(flyBoatToggle) end,
 })
-SecBuy:Button({
+SecBoat:Button({
 Title = "TP Mua Thuyen Da Chon (Tiki)",
 Desc = "TP giu cung tai Boat Dealer Tiki (-16930, 9, 439) va goi mua ngay lap tuc",
 Callback = function()
@@ -11704,7 +11942,7 @@ end
 end)
 end,
 })
-SecBuy:Button({
+SecBoat:Button({
 Title = "Keo Thuyen Cua Minh Ve Day",
 Callback = function()
 local hrp = getHRP()
@@ -11726,38 +11964,45 @@ end
 end
 end,
 })
-local SecMain = TabFruit:Section("Trai Ac Quy & Berry")
-SecMain:CfgToggle("fruitEspEnabled", "Fruit ESP (Trai Roi Tren Map)")
-SecMain:CfgToggle("berryEspEnabled", "Berry ESP (White Cloud, Pink Pig...)", "Quet toan map qua BerryBush (hien ten + mau rieng tung loai Berry)", Hub.updateBerryESP)
-SecMain:CfgToggle("autoStoreFruitEnabled", "Auto Cat Trai Vao Kho (Store)")
-SecMain:CfgToggle("autoRandomFruitEnabled", "Auto Random Fruit (Zioles/Cousin)")
-SecMain:Button({
+local SecFruitBerry = TabFruit:Section("Trai Ac Quy, Bring Fruit & Berry")
+SecFruitBerry:CfgToggle("fruitEspEnabled", "Fruit ESP (Trai Roi Tren Map)")
+SecFruitBerry:CfgToggle("bringFruitEnabled", "Bring Fruit (Gom Trai Roi Ve Cho Minh)", "Lien tuc keo trai dang roi/spawn ve truoc mat de nhat (hieu qua nhat trong tam ~550 studs; trai qua xa nen bat kem Auto Nhat Trai Roi)")
+SecFruitBerry:Button({
+Title = "Gom Tat Ca Trai Roi Ngay (1 Click)",
+Callback = function()
+local h = getHRP()
+if h and features.bringDroppedFruits then features.bringDroppedFruits(h, true) end
+end,
+})
+uiRefs.autoGrabFruitToggle = SecFruitBerry:CfgToggle("autoGrabFruitEnabled", "Auto Nhat Trai Ac Quy Roi Tren Map (W2)", "Phat hien trai roi tren map se tu bay toi nhat ngay lap tuc", function(v)
+if not v then runtime.fruitMissingSince = 0 end
+uiRefs.updateFarmStatus()
+end)
+SecFruitBerry:CfgToggle("autoStoreGrabbedFruit", "Tu Cat Kho Ngay Khi Nhat Trai Roi")
+SecFruitBerry:CfgToggle("autoHopFindFruit", "Auto Hop Server San Trai Roi", "Khong thay trai roi sau 8 giay se tu doi server")
+SecFruitBerry:CfgToggle("autoStoreFruitEnabled", "Auto Cat Trai Vao Kho (Store)")
+SecFruitBerry:CfgToggle("autoRandomFruitEnabled", "Auto Random Fruit (Zioles/Cousin)")
+SecFruitBerry:Button({
 Title = "Cat Tat Ca Trai Ngay (1 Click)",
 Callback = function()
 local count = Hub.storeAllFruits(true)
 notify("Fruit Store", count > 0 and ("Da cat " .. count .. " trai!") or "Khong co trai nao de cat.", "package")
 end,
 })
-SecMain:Button({
+SecFruitBerry:Button({
 Title = "Random Fruit Ngay (1 Click)",
 Callback = function() local c = getCommF(); if c then pcall(function() c:InvokeServer("Cousin", "Buy", "DLCBoxData") end) end end,
 })
-local SecGrab = TabFruit:Section("Auto Nhat Trai Roi & Hai Berry (W2 / F2)")
-uiRefs.autoGrabFruitToggle = SecGrab:CfgToggle("autoGrabFruitEnabled", "Auto Nhat Trai Ac Quy Roi Tren Map (W2)", "Phat hien trai roi tren map se tu bay toi nhat ngay lap tuc", function(v)
-if not v then runtime.fruitMissingSince = 0 end
-uiRefs.updateFarmStatus()
-end)
-SecGrab:CfgToggle("autoStoreGrabbedFruit", "Tu Cat Kho Ngay Khi Nhat Trai Roi")
-SecGrab:CfgToggle("autoHopFindFruit", "Auto Hop Server San Trai Roi", "Khong thay trai roi sau 8 giay se tu doi server")
-SecGrab:CfgMultiDropdown("berryCollectFilter", "Loc Loai Berry Can Hai (F2)", features.BERRY_FILTER_VALUES, nil, "Chon Tat Ca hoac tich rieng mau Berry muon hai", function(map)
+SecFruitBerry:CfgToggle("berryEspEnabled", "Berry ESP (White Cloud, Pink Pig...)", "Quet toan map qua BerryBush (hien ten + mau rieng tung loai Berry)", Hub.updateBerryESP)
+SecFruitBerry:CfgMultiDropdown("berryCollectFilter", "Loc Loai Berry Can Hai (F2)", features.BERRY_FILTER_VALUES, nil, "Chon Tat Ca hoac tich rieng mau Berry muon hai", function(map)
 if next(map) == nil then map["Tat Ca (All)"] = true end
 end, { AllowNone = false })
-SecGrab:CfgDropdown("berryCollectStyle", "Kieu Hai Berry", { "Tween", "TP" })
-uiRefs.autoBerryToggle = SecGrab:CfgToggle("autoBerryEnabled", "Auto Hai Berry Toan Map (RF/ClaimBerry)", "Quet sach bui BerryBush tren map va hai tu dong", function(v)
+SecFruitBerry:CfgDropdown("berryCollectStyle", "Kieu Hai Berry", { "Tween", "TP" })
+uiRefs.autoBerryToggle = SecFruitBerry:CfgToggle("autoBerryEnabled", "Auto Hai Berry Toan Map (RF/ClaimBerry)", "Quet sach bui BerryBush tren map va hai tu dong", function(v)
 if not v then runtime.berryEmptySince = 0 end
 uiRefs.updateFarmStatus()
 end)
-SecGrab:CfgToggle("autoBerryHop", "Auto Hop Khi Hai Sach Berry")
+SecFruitBerry:CfgToggle("autoBerryHop", "Auto Hop Khi Hai Sach Berry")
 end)
 uiRefs.registerTab(8, "Che Tao & Shop", "hammer", function(TabWorkshop)
 local SecCraft = TabWorkshop:Section("Che Tao Tu Xa - Remote Craft (W3)")
@@ -11999,7 +12244,9 @@ pcall(function() Fluent.MinimizeKey = kc; Window.MinimizeKey = kc end)
 end
 end,
 }), function() return cfg.uiMinimizeKey end)
-SecUi:CfgToggle("fpsBoostEnabled", "FPS Boost Pro (Update Moi)", "Bat FastMode, tat bong/nuoc dong/may/den/Particle/Trail/Beam/PostFX (giu nguyen Highlight & ESP)", uiRefs.setFpsBoost)
+SecUi:CfgToggle("fpsBoostEnabled", "FPS Boost Pro (Update Moi)", "Bat FastMode, tat bong/nuoc dong/den/Particle/Trail/Beam/PostFX (giu nguyen Highlight & ESP)", uiRefs.setFpsBoost)
+SecUi:CfgToggle("fpsBoostDisableWeather", "FPS Boost: Tat Tuyet / Mua / Gio / May (Update Moi)", "Tat SnowPrecipitation, RainPrecipitation, Clouds & hieu ung thoi tiet", uiRefs.refreshFpsBoost)
+SecUi:CfgToggle("fpsBoostStripTextures", "FPS Boost: An SurfaceAppearance & Texture Map (Sieu Nhe)", "An 226+ SurfaceAppearance & Decal/Texture tren map de giam tai GPU toi da (co the bat lai)", uiRefs.refreshFpsBoost)
 SecUi:CfgToggle("removeFogEnabled", "Remove Fog (Ca Sea 6 / Leviathan)", "Xoa Fog, Atmosphere, FakeFog & FogBanks trong Sea Danger 1-6 (tat di se khoi phuc)", uiRefs.setRemoveFog)
 SecUi:CfgToggle("disableDamageCounter", "Tat So Sat Thuong (Damage Counter)", "An so dame bay len de do lag khi danh quai dong", uiRefs.setDisableDamageCounter)
 SecUi:CfgDropdown("afkRenderMode", "Man Hinh AFK (Tiet Kiem GPU)", { "Tat (Binh Thuong)", "Man Hinh Den (Tiet Kiem GPU)", "Man Hinh Trang" }, "Tat 3D render de treo may sieu nhe (khong tu luu khi rejoin)", uiRefs.setAfkRenderMode, { NoAutoSave = true })
@@ -12038,7 +12285,7 @@ local SecHook = TabSettings:Section("Discord Webhook Bao Do Hiem (U4)")
 SecHook:CfgInput("webhookUrl", "Discord Webhook URL", "Dan link Discord Webhook vao day...")
 SecHook:CfgMultiDropdown("webhookEvents", "Chon Su Kien Bao Discord", {
 "God's Chalice / Fist of Darkness", "Trai Roi / Nhat Trai", "Mirage / Kitsune / Prehistoric",
-"Blue Gear / Dragon Egg", "Full Moon", "Legendary Sword / Haki Dealer",
+"Blue Gear / Dragon Egg", "Qua Su Kien / Auto Delivery", "Full Moon", "Legendary Sword / Haki Dealer",
 })
 SecHook:CfgToggle("webhookEnabled", "Bat Thong Bao Discord Webhook")
 SecHook:Button({
@@ -12076,7 +12323,7 @@ or (cfg.autoDungeonEnabled and runtime.autoDungeonTarget ~= nil)
 or (runtime.extMovePos ~= nil)
 or (runtime.farmPatrolPos ~= nil)
 local hasIslandMove = cfg.islandTweenEnabled["Mirage Island"] or cfg.islandTweenEnabled["Kitsune Island"] or cfg.islandTweenEnabled["Prehistoric Island"]
-local needWork = cfg.tpEnabled or cfg.tpBoatEnabled or cfg.pvpSkyEvadeEnabled or runtime.pvpEvading
+local needWork = cfg.tpEnabled or cfg.tpBoatEnabled or cfg.bringFruitEnabled or cfg.pvpSkyEvadeEnabled or runtime.pvpEvading
 or hasIslandMove or cfg.autoChestMirage or cfg.flyBoatEnabled or cfg.autoFarmCandyEnabled or runtime.presentDropOverrideActive
 or hasFarmTarget or runtime.manualTrialGlide or runtime.boatReturnActive or state.gliding
 or state.noclipActive or state.tweenVelocity ~= nil or runtime.bringAnchorPos ~= nil
@@ -12100,6 +12347,10 @@ local hum = getHum(c)
 if not c or not hrp or not hum then return end
 if cfg.autoFarmCandyEnabled and not runtime.presentDropOverrideActive and features.stepCandyFast then
 features.stepCandyFast(hrp)
+end
+if cfg.bringFruitEnabled and features.bringDroppedFruits and (os.clock() - (runtime.lastBringFruitAt or 0)) >= 0.25 then
+runtime.lastBringFruitAt = os.clock()
+features.bringDroppedFruits(hrp, false)
 end
 if cfg.tpEnabled and not Hub.isCharacterSeated(c, hum) and hum.MoveDirection.Magnitude > 0 then
 local extra = (cfg.tpSpeed - 1) * hum.WalkSpeed
@@ -13121,6 +13372,7 @@ clearCharConns()
 if runtime.auraConnection then pcall(function() runtime.auraConnection:Disconnect() end); runtime.auraConnection = nil end
 if runtime.auraRenderConnection then pcall(function() runtime.auraRenderConnection:Disconnect() end); runtime.auraRenderConnection = nil end
 if runtime.auraSteppedConnection then pcall(function() runtime.auraSteppedConnection:Disconnect() end); runtime.auraSteppedConnection = nil end
+if runtime.clickFastConn then pcall(function() runtime.clickFastConn:Disconnect() end); runtime.clickFastConn = nil end
 if runtime.fruitConnection then pcall(function() runtime.fruitConnection:Disconnect() end); runtime.fruitConnection = nil end
 if runtime.gunShootConnection then pcall(function() runtime.gunShootConnection:Disconnect() end); runtime.gunShootConnection = nil end
 if runtime.masteryConnection then pcall(function() runtime.masteryConnection:Disconnect() end); runtime.masteryConnection = nil end
