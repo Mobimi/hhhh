@@ -107,6 +107,7 @@ origFog = nil,
 origMaxZoom = nil,
 afkOverlayGui = nil,
 rejoinConn = nil,
+rejoinErrConn = nil,
 adminHopConn = nil,
 gliding = false,
 noclipActive = false,
@@ -630,7 +631,8 @@ uiAcrylic = false,
 uiMinimizeKey = "RightControl",
 autoSaveConfig = true,
 autoLoadConfig = true,
-autoLoadFarmToggles = false,
+autoLoadFarmToggles = true,
+savedTeam = "Pirates",
 fpsBoostEnabled = false,
 fpsBoostDisableWeather = true,
 fpsBoostStripTextures = false,
@@ -911,6 +913,8 @@ lastServerStatusText = "",
 lastFarmStatusText = "",
 configSaveToken = 0,
 configSavePending = false,
+autoRejoinBusy = false,
+savedFarmSnapshot = nil,
 lastConfigSaveTime = nil,
 lastConfigStatusText = "",
 blazeEmberConn = nil,
@@ -1050,7 +1054,7 @@ return out
 end
 cfgMgr.defaults = cfgMgr.deepCopy(cfg)
 cfgMgr.PREF_KEYS = {
-"autoSaveConfig", "autoLoadConfig", "autoLoadFarmToggles",
+"autoSaveConfig", "autoLoadConfig", "autoLoadFarmToggles", "savedTeam",
 "uiTheme", "uiTransparency", "uiAcrylic", "uiMinimizeKey", "fpsBoostEnabled", "fpsBoostDisableWeather", "fpsBoostStripTextures",
 "autoEquipEnabled", "autoEquipType",
 "auraTargetMobs", "auraTargetPlayers", "auraRadius", "auraDelay", "auraSpeedStyle", "auraMode",
@@ -1186,7 +1190,23 @@ for _, key in ipairs(cfgMgr.PREF_KEYS) do
 payload[key] = cfgMgr.deepCopy(cfg[key])
 end
 for _, key in ipairs(cfgMgr.FARM_TOGGLE_KEYS) do
-payload[key] = cfgMgr.deepCopy(cfg[key])
+local cur = cfg[key]
+if not cfg.autoLoadFarmToggles and runtime.savedFarmSnapshot and runtime.savedFarmSnapshot[key] ~= nil then
+local allOff = (cur == false)
+if type(cur) == "table" then
+allOff = true
+for _, v in pairs(cur) do
+if v == true then allOff = false break end
+end
+end
+if allOff then
+payload[key] = cfgMgr.deepCopy(runtime.savedFarmSnapshot[key])
+else
+payload[key] = cfgMgr.deepCopy(cur)
+end
+else
+payload[key] = cfgMgr.deepCopy(cur)
+end
 end
 local okE, encoded = pcall(function() return HttpService:JSONEncode(payload) end)
 if not okE or type(encoded) ~= "string" then
@@ -1252,10 +1272,17 @@ end
 for _, key in ipairs(cfgMgr.PREF_KEYS) do
 applyConfigKey(key, data[key])
 end
+runtime.savedFarmSnapshot = {}
+for _, key in ipairs(cfgMgr.FARM_TOGGLE_KEYS) do
+if data[key] ~= nil then
+runtime.savedFarmSnapshot[key] = cfgMgr.deepCopy(data[key])
+end
+end
 if cfg.autoLoadFarmToggles then
 for _, key in ipairs(cfgMgr.FARM_TOGGLE_KEYS) do
 applyConfigKey(key, data[key])
 end
+runtime.savedFarmSnapshot = nil
 end
 cfg.pvpShowFov = false
 cfg.auraRadius = math.clamp(tonumber(cfg.auraRadius) or 500, 15, 500)
@@ -4998,6 +5025,21 @@ end
 end)
 task.defer(function()
 if not state.alive or player.Character ~= c then return end
+if player.Team and (player.Team.Name == "Pirates" or player.Team.Name == "Marines") and cfg.savedTeam ~= player.Team.Name then
+cfg.savedTeam = player.Team.Name
+if cfgMgr and cfgMgr.scheduleSave then cfgMgr.scheduleSave() end
+end
+if cfg.auraEnabled or cfg.clickFastAttackEnabled or cfg.auraFruitEnabled or cfg.autoShootGunEnabled or cfg.smartMasteryEnabled then
+local needSync = (cfg.auraEnabled and not runtime.auraConnection)
+or (cfg.auraFruitEnabled and not runtime.fruitConnection)
+or (cfg.autoShootGunEnabled and not runtime.gunShootConnection)
+or (cfg.smartMasteryEnabled and not runtime.masteryConnection)
+or (cfg.clickFastAttackEnabled and not runtime.clickFastConn)
+or not (runtime.attackRemoteDirect and runtime.attackRemoteDirect.Parent)
+if needSync and Hub.syncCombatConnections then
+Hub.syncCombatConnections()
+end
+end
 Hub.applyFastM1()
 Hub.applyCharMovementAttrs(c)
 Hub.syncWaterWalkFoam()
@@ -10028,8 +10070,8 @@ local isEliteBossName = Hub.isEliteBossName
 local HOP_HISTORY_FILE = "j4f_bf_hop_history.json"
 local HOP_HISTORY_TTL = 1200 -- 20 phut
 local HUB_LOADSTRING_URLS = {
-"https://mobimi.github.io/hhhh/blox.luau",
 "https://cdn.jsdelivr.net/gh/Mobimi/hhhh@main/blox.luau",
+"https://mobimi.github.io/hhhh/blox.luau",
 "https://raw.githubusercontent.com/Mobimi/hhhh/main/blox.luau",
 }
 local function setHopStatus(msg)
@@ -10084,9 +10126,9 @@ pcall(writefile, HOP_HISTORY_FILE, encoded)
 end
 end
 loadHopHistory()
-local function queueHubOnTeleport()
-if not cfg.hopAutoReexec or runtime.hopReexecQueued then return end
-local qFn = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+local function queueHubOnTeleport(forceQueue)
+if not (cfg.hopAutoReexec or forceQueue) or runtime.hopReexecQueued then return end
+local qFn = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
 if type(qFn) ~= "function" then return end
 runtime.hopReexecQueued = true
 local loader = 'if not game:IsLoaded() then game.Loaded:Wait() end; task.wait(1.5); local u={"'
@@ -10094,6 +10136,7 @@ local loader = 'if not game:IsLoaded() then game.Loaded:Wait() end; task.wait(1.
 .. '"}; for i=1,#u do local ok,b=pcall(game.HttpGet,game,u[i]); if ok and type(b)=="string" and #b>1000 then local f=loadstring(b); if type(f)=="function" then f(); break end end end'
 pcall(qFn, loader)
 end
+features.queueHubOnTeleport = queueHubOnTeleport
 local asiaRegionPriority = {
 ["Singapore"] = 1,
 ["Vietnam"] = 2,
@@ -11965,20 +12008,92 @@ if state.rejoinConn then
 pcall(function() state.rejoinConn:Disconnect() end)
 state.rejoinConn = nil
 end
-if not cfg.autoRejoinEnabled then return end
+if state.rejoinErrConn then
+pcall(function() state.rejoinErrConn:Disconnect() end)
+state.rejoinErrConn = nil
+end
+if not cfg.autoRejoinEnabled then
+runtime.autoRejoinBusy = false
+return
+end
+local function triggerAutoRejoin()
+if not state.alive or not cfg.autoRejoinEnabled or runtime.autoRejoinBusy then return end
+runtime.autoRejoinBusy = true
+pcall(function() cfgMgr.flushSave() end)
+runtime.hopReexecQueued = false
+queueHubOnTeleport(true)
+task.spawn(function()
+local delays = { 1.5, 3, 5, 7, 10, 10, 12, 15, 15, 20 }
+for attempt = 1, #delays do
+if not state.alive or not cfg.autoRejoinEnabled then break end
+task.wait(delays[attempt])
+if not state.alive or not cfg.autoRejoinEnabled then break end
+pcall(function()
+TeleportService:Teleport(game.PlaceId, player)
+end)
+end
+runtime.autoRejoinBusy = false
+end)
+end
 pcall(function()
 local cg = game:GetService("CoreGui")
 local promptGui = cg:FindFirstChild("RobloxPromptGui")
 local overlay = promptGui and promptGui:FindFirstChild("promptOverlay")
 if overlay then
+if overlay:FindFirstChild("ErrorPrompt") then
+triggerAutoRejoin()
+end
 state.rejoinConn = overlay.ChildAdded:Connect(function(ch)
 if state.alive and cfg.autoRejoinEnabled and ch.Name == "ErrorPrompt" then
-task.wait(1.5)
-if state.alive and cfg.autoRejoinEnabled then
-pcall(function() TeleportService:Teleport(game.PlaceId, player) end)
-end
+triggerAutoRejoin()
 end
 end)
+end
+end)
+pcall(function()
+local gs = game:GetService("GuiService")
+state.rejoinErrConn = gs.ErrorMessageChanged:Connect(function()
+if not state.alive or not cfg.autoRejoinEnabled then return end
+local okM, msg = pcall(function() return gs:GetErrorMessage() end)
+local okC, code = pcall(function() return gs:GetErrorCode() end)
+if (okM and type(msg) == "string" and msg ~= "")
+or (okC and code ~= nil and code ~= Enum.ConnectionError.OK) then
+triggerAutoRejoin()
+end
+end)
+end)
+end
+function features.autoSelectTeamIfNeeded()
+if not runtime.teamWatcherAttached then
+runtime.teamWatcherAttached = true
+trackConn(player:GetPropertyChangedSignal("Team"):Connect(function()
+if not state.alive then return end
+local t = player.Team
+if t and (t.Name == "Pirates" or t.Name == "Marines") and cfg.savedTeam ~= t.Name then
+cfg.savedTeam = t.Name
+if cfgMgr and cfgMgr.scheduleSave then cfgMgr.scheduleSave() end
+end
+end))
+end
+if not (cfg.autoRejoinEnabled or cfg.autoLoadFarmToggles) then return end
+local needTeam = (player.Team == nil)
+if not needTeam and not player.Character then
+local pg = player:FindFirstChild("PlayerGui")
+local main = pg and pg:FindFirstChild("Main")
+local ct = main and main:FindFirstChild("ChooseTeam")
+if ct and ct.Visible then needTeam = true end
+end
+if not needTeam then return end
+local wantTeam = (cfg.savedTeam == "Marines") and "Marines" or "Pirates"
+task.spawn(function()
+for _ = 1, 6 do
+if not state.alive then break end
+if player.Team ~= nil and player.Character ~= nil then break end
+local commF = getCommF()
+if commF then
+pcall(function() commF:InvokeServer("SetTeam", wantTeam) end)
+end
+task.wait(1.2)
 end
 end)
 end
@@ -13198,7 +13313,7 @@ SecHop:CfgToggle("hopAutoReexec", "Tu Chay Lai Hub Sau Khi Hop", "Dung queue_on_
 SecHop:Button({ Title = "Rejoin Server Hien Tai", Callback = Hub.rejoinCurrentServer })
 local SecAfk = TabUtils:Section("Bao Ve AFK (Auto Rejoin & Anti Admin)")
 SecAfk:CfgToggle("antiAfkEnabled", "Anti AFK")
-SecAfk:CfgToggle("autoRejoinEnabled", "Auto Rejoin Khi Bi Kick / Rot Mang", "Tu ket noi lai khi xuat hien ErrorPrompt", features.syncAutoRejoin)
+SecAfk:CfgToggle("autoRejoinEnabled", "Auto Rejoin Khi Bi Kick / Rot Mang", "Tu luu config, queue chay lai hub (queue_on_teleport), retry rejoin khi bi kick/rot mang va tu chon lai team", features.syncAutoRejoin)
 SecAfk:CfgToggle("autoHopAdminEnabled", "Auto Hop Khi Co Admin Vao Server", "Kiem tra rank group Blox Fruits & attribute Admin", features.syncAdminHop)
 end)
 uiRefs.registerTab(11, "Cai Dat & FPS", "settings", function(TabSettings)
@@ -13232,7 +13347,7 @@ local SecCfg = TabSettings:Section("Config & Auto Save")
 uiRefs.configStatusPara = SecCfg:Paragraph({ Title = "Trang Thai Config", Desc = "Tu dong luu: BAT | File: j4f_bf_config.json" })
 SecCfg:CfgToggle("autoSaveConfig", "Tu Dong Luu Config (Auto Save)", "Moi khi chinh bat ky nut / thanh truot / danh sach nao se tu luu vao j4f_bf_config.json", function() cfgMgr.save(); uiRefs.updateConfigStatus() end, { NoAutoSave = true })
 SecCfg:CfgToggle("autoLoadConfig", "Tu Load Config Khi Vao Game", "Tu dong nap j4f_bf_config.json (Region Hop, Tween, PvP, Whitelist, Theme...) khi mo hub", function() cfgMgr.save() end, { NoAutoSave = true })
-SecCfg:CfgToggle("autoLoadFarmToggles", "Load Ca Trang Thai Bat Farm", "Mac dinh tat de an toan — bat neu muon tu chay lai cac nut Farm/Aura da luu", function() cfgMgr.save() end, { NoAutoSave = true })
+SecCfg:CfgToggle("autoLoadFarmToggles", "Load Ca Trang Thai Bat Farm", "Mac dinh BAT — tu chay lai cac nut Farm/Aura/Su Kien da luu khi vao lai game hoac rejoin", function() cfgMgr.save() end, { NoAutoSave = true })
 SecCfg:Button({
 Title = "Luu Config Ngay",
 Desc = "Luu cau hinh hien tai vao j4f_bf_config.json",
@@ -14377,6 +14492,8 @@ if runtime.fishingConn then pcall(function() runtime.fishingConn:Disconnect() en
 if runtime.fishingRemoteConn then pcall(function() runtime.fishingRemoteConn:Disconnect() end); runtime.fishingRemoteConn = nil end
 if Hub.syncFishingNoDialogueTag then Hub.syncFishingNoDialogueTag(false) end
 if state.rejoinConn then pcall(function() state.rejoinConn:Disconnect() end); state.rejoinConn = nil end
+if state.rejoinErrConn then pcall(function() state.rejoinErrConn:Disconnect() end); state.rejoinErrConn = nil end
+runtime.autoRejoinBusy = false
 if state.adminHopConn then pcall(function() state.adminHopConn:Disconnect() end); state.adminHopConn = nil end
 if uiRefs.stopSliderDrag then uiRefs.stopSliderDrag() end
 if uiRefs.closeDropdownPopup then uiRefs.closeDropdownPopup() end
@@ -14437,22 +14554,8 @@ _G.J4F_DIAG = { cfg = cfg, runtime = runtime, state = state, Hub = Hub, uiRefs =
 else
 _G.J4F_DIAG = nil
 end
-if cfg.fpsBoostEnabled then uiRefs.setFpsBoost(true) end
-if cfg.removeFogEnabled and uiRefs.setRemoveFog then uiRefs.setRemoveFog(true) end
-if cfg.infiniteZoomEnabled and uiRefs.setInfiniteZoom then uiRefs.setInfiniteZoom(true) end
-if cfg.disableDamageCounter and uiRefs.setDisableDamageCounter then uiRefs.setDisableDamageCounter(true) end
-if cfg.removeKenEffectEnabled and uiRefs.setRemoveKenEffect then uiRefs.setRemoveKenEffect(true) end
-if features.syncAutoRejoin then features.syncAutoRejoin() end
-if features.syncAdminHop then features.syncAdminHop() end
-Hub.syncSilentAimHook()
-if cfg.autoShootGunEnabled or cfg.smartMasteryEnabled then Hub.ensureGunTargetHook() end
-Hub.syncCombatConnections()
-Hub.syncDungeonLoop()
-features.syncBlazeEmberConn()
-features.syncFishingConn()
-Hub.applyFastM1()
-Hub.applyCharMovementAttrs()
-Hub.syncWaterWalkFoam()
+if uiRefs.applyLoadedConfigEffects then uiRefs.applyLoadedConfigEffects() end
+if features.autoSelectTeamIfNeeded then features.autoSelectTeamIfNeeded() end
 uiRefs.updateStatusTab(true)
 notify("J4F Blox Fruits", string.format("San sang trong %.2fs! (Lazy 11 Tab + Zero-GC + 0 CanvasGroup)", os.clock() - loadStartedAt), nil, 3.5)
 end
