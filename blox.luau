@@ -542,6 +542,7 @@ fruitEspEnabled = false,
 berryEspEnabled = false,
 boatSpeed = 200,
 boatSpeedStyle = "ServerSim Turbo Assist (Auto Boost + Boiler + Khong Da)",
+boatWindAssistEnabled = false,
 tpBoatEnabled = false,
 tpBoatSpeed = 280,
 oceanGlideHeight = 24,
@@ -707,6 +708,7 @@ lastBringFruitAt = 0,
 bringFruitBlinkBusy = false,
 serverBoatAssistLastStoke = 0,
 serverBoatBoostLatched = false,
+boatWindOrigSample = nil,
 oceanGlideActive = false,
 auraComboIndex = 0,
 auraTargetCache = nil,
@@ -1016,7 +1018,7 @@ cfgMgr.PREF_KEYS = {
 "flowerEspEnabled", "mirageGearEspEnabled",
 "islandEspList", "autoChestStyle", "autoChestType", "autoUpgradeRaceEnabled",
 "autoStoreFruitEnabled", "bringFruitMode", "autoRandomFruitEnabled", "fruitEspEnabled", "berryEspEnabled",
-"boatSpeed", "boatSpeedStyle", "tpBoatSpeed", "oceanGlideHeight", "flyBoatSpeed", "flyBoatHeight", "flyBoatStyle", "flyBoatOffSeatMode", "selectedBoatName",
+"boatSpeed", "boatSpeedStyle", "boatWindAssistEnabled", "tpBoatSpeed", "oceanGlideHeight", "flyBoatSpeed", "flyBoatHeight", "flyBoatStyle", "flyBoatOffSeatMode", "selectedBoatName",
 "hitboxSize", "showHitbox", "selectedBodyParts", "mobPath",
 "pvpAimMode", "pvpTargetPriority", "pvpFovRadius", "pvpFovCenter", "pvpPrediction", "pvpCamSmooth",
 "pvpIgnoreTeamAllies", "pvpIgnoreSafeZone", "pvpTargetMobs",
@@ -8018,23 +8020,79 @@ end
 end
 return stored
 end
-local cachedBoatDriving, cachedBoatInput
+local cachedBoatDriving, cachedBoatInput, cachedSeaWind
 local function getBoatDrivingModules()
 if cachedBoatDriving ~= nil or cachedBoatInput ~= nil then
-return cachedBoatDriving or nil, cachedBoatInput or nil
+return cachedBoatDriving or nil, cachedBoatInput or nil, cachedSeaWind or nil
 end
-local ok, drv, inp = pcall(function()
+local ok, drv, inp, wind = pcall(function()
 local bc = ReplicatedStorage:FindFirstChild("Controllers") and ReplicatedStorage.Controllers:FindFirstChild("BoatController")
-if not bc then return false, false end
+if not bc then return false, false, false end
 local dMod = bc:FindFirstChild("Driving")
 local iMod = bc:FindFirstChild("Input")
-return dMod and require(dMod) or false, iMod and require(iMod) or false
+local sw = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("World") and ReplicatedStorage.Modules.World:FindFirstChild("SeaWaves")
+local wMod = sw and sw:FindFirstChild("Wind")
+return dMod and require(dMod) or false, iMod and require(iMod) or false, wMod and require(wMod) or false
 end)
 cachedBoatDriving = (ok and drv) or false
 cachedBoatInput = (ok and inp) or false
-return cachedBoatDriving or nil, cachedBoatInput or nil
+cachedSeaWind = (ok and wind) or false
+return cachedBoatDriving or nil, cachedBoatInput or nil, cachedSeaWind or nil
+end
+local function unhookBoatWindInput()
+if not runtime.boatWindOrigSample then return end
+local _, Input = getBoatDrivingModules()
+if Input and type(runtime.boatWindOrigSample) == "function" then
+Input.sample = runtime.boatWindOrigSample
+end
+runtime.boatWindOrigSample = nil
+end
+local function syncBoatWindInputHook(enable)
+local Driving, Input, Wind = getBoatDrivingModules()
+if not enable or not Input or type(Input.sample) ~= "function" or not Wind or type(Wind.sample) ~= "function" then
+unhookBoatWindInput()
+return
+end
+if runtime.boatWindOrigSample then return end
+local origSample = Input.sample
+runtime.boatWindOrigSample = origSample
+Input.sample = function(...)
+local pkt = origSample(...)
+if not state.alive or not cfg.tpBoatEnabled or not cfg.boatWindAssistEnabled then
+return pkt
+end
+if type(pkt) ~= "table" or not Driving or type(Driving.get) ~= "function" then
+return pkt
+end
+if math.abs(tonumber(pkt.steer) or 0) > 8 then
+return pkt
+end
+local d = Driving.get()
+local st = d and ((d.predictor and d.predictor.current) or (d.view and d.view.newest))
+if not st or not st.position then
+return pkt
+end
+local okW, wx, wz = pcall(Wind.sample, st.position.X, st.position.Z)
+if not okW or type(wx) ~= "number" or type(wz) ~= "number" then
+return pkt
+end
+if (wx * wx + wz * wz) < 0.01 then
+return pkt
+end
+local targetYaw = math.atan2(-wx, -wz)
+local curYaw = tonumber(st.yaw) or 0
+local err = (targetYaw - curYaw + math.pi) % (2 * math.pi) - math.pi
+if math.abs(err) <= 0.05 then
+pkt.steer = 0
+else
+local steerNorm = math.clamp(-err * 2.2, -1, 1)
+pkt.steer = math.clamp(math.round(steerNorm * 127), -127, 127)
+end
+return pkt
+end
 end
 local function releaseServerBoatTurboAssist()
+unhookBoatWindInput()
 if not runtime.serverBoatBoostLatched then return end
 runtime.serverBoatBoostLatched = false
 local _, Input = getBoatDrivingModules()
@@ -8044,9 +8102,15 @@ end
 end
 local function stepServerBoatTurboAssist(boat, seat, hum, hrp)
 local Driving, Input = getBoatDrivingModules()
+syncBoatWindInputHook(cfg.boatWindAssistEnabled == true)
 local d = (Driving and type(Driving.get) == "function") and Driving.get() or nil
 if not d then
-releaseServerBoatTurboAssist()
+if runtime.serverBoatBoostLatched then
+runtime.serverBoatBoostLatched = false
+if Input and type(Input.setBoostPressed) == "function" then
+pcall(function() Input.setBoostPressed(false) end)
+end
+end
 return false
 end
 local st = (d.predictor and d.predictor.current) or (d.view and d.view.newest)
@@ -8150,6 +8214,7 @@ end
 runtime.oceanGlideActive = true
 return true
 end
+Hub.syncBoatWindInputHook = syncBoatWindInputHook
 Hub.releaseServerBoatTurboAssist = releaseServerBoatTurboAssist
 Hub.stepServerBoatTurboAssist = stepServerBoatTurboAssist
 Hub.stepOceanGlide = stepOceanGlide
@@ -12103,6 +12168,13 @@ setNoClip(false)
 end
 end)
 SecBoat:CfgSlider("tpBoatSpeed", "Toc Do Ocean Glide / Legacy TP (Studs/s)", 50, 400, 10)
+SecBoat:CfgToggle("boatWindAssistEnabled", "Tu Be Huong Thuyen Xuoi Gio (WindBoost)", "Chi chay trong ServerSim Turbo Assist; tu be lai theo gio that cua server khi ban khong nhan A/D (neu ban nhan A/D se uu tien tay lai cua ban)", function(v)
+if not v and Hub.releaseServerBoatTurboAssist then
+if runtime.boatWindOrigSample and Hub.syncBoatWindInputHook then
+Hub.syncBoatWindInputHook(false)
+end
+end
+end)
 local flyBoatToggle = SecBoat:CfgToggle("flyBoatEnabled", "Fly Boat (Bay Thuyen Pro)", "Chi hoat dong voi thuyen cu (thuyen ServerSim update moi bi game khoa phia Server)", function(v)
 if not v then Hub.releaseBoat() end
 end)
@@ -12899,7 +12971,7 @@ end
 end
 end
 else
-if runtime.serverBoatBoostLatched and Hub.releaseServerBoatTurboAssist then
+if (runtime.serverBoatBoostLatched or runtime.boatWindOrigSample) and Hub.releaseServerBoatTurboAssist then
 Hub.releaseServerBoatTurboAssist()
 end
 if runtime.oceanGlideActive then
