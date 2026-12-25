@@ -72,6 +72,12 @@ local Stats = game:GetService("Stats")
 local VirtualUser = game:GetService("VirtualUser")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local TweenService = game:GetService("TweenService")
+local cachedPromptOverlay = nil
+pcall(function()
+local cg = game:GetService("CoreGui")
+local rpg = cg and cg:FindFirstChild("RobloxPromptGui")
+cachedPromptOverlay = rpg and rpg:FindFirstChild("promptOverlay") or nil
+end)
 local player = Players.LocalPlayer
 while not player do
 Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
@@ -108,6 +114,8 @@ origMaxZoom = nil,
 afkOverlayGui = nil,
 rejoinConn = nil,
 rejoinErrConn = nil,
+rejoinPollToken = 0,
+promptOverlay = cachedPromptOverlay,
 adminHopConn = nil,
 gliding = false,
 noclipActive = false,
@@ -12004,6 +12012,7 @@ RunService:Set3dRenderingEnabled(false)
 end)
 end
 function features.syncAutoRejoin()
+state.rejoinPollToken = (state.rejoinPollToken or 0) + 1
 if state.rejoinConn then
 pcall(function() state.rejoinConn:Disconnect() end)
 state.rejoinConn = nil
@@ -12015,6 +12024,10 @@ end
 if not cfg.autoRejoinEnabled then
 runtime.autoRejoinBusy = false
 return
+end
+local setId = setthreadidentity or setidentity
+if type(setId) == "function" then
+pcall(setId, 8)
 end
 local function triggerAutoRejoin()
 if not state.alive or not cfg.autoRejoinEnabled or runtime.autoRejoinBusy then return end
@@ -12035,11 +12048,17 @@ end
 runtime.autoRejoinBusy = false
 end)
 end
+local overlay = state.promptOverlay
+if not (overlay and overlay.Parent) then
 pcall(function()
 local cg = game:GetService("CoreGui")
-local promptGui = cg:FindFirstChild("RobloxPromptGui")
-local overlay = promptGui and promptGui:FindFirstChild("promptOverlay")
+local promptGui = cg and cg:FindFirstChild("RobloxPromptGui")
+overlay = promptGui and promptGui:FindFirstChild("promptOverlay") or nil
+if overlay then state.promptOverlay = overlay end
+end)
+end
 if overlay then
+pcall(function()
 if overlay:FindFirstChild("ErrorPrompt") then
 triggerAutoRejoin()
 end
@@ -12048,8 +12067,8 @@ if state.alive and cfg.autoRejoinEnabled and ch.Name == "ErrorPrompt" then
 triggerAutoRejoin()
 end
 end)
-end
 end)
+end
 pcall(function()
 local gs = game:GetService("GuiService")
 state.rejoinErrConn = gs.ErrorMessageChanged:Connect(function()
@@ -12062,6 +12081,33 @@ triggerAutoRejoin()
 end
 end)
 end)
+if not state.rejoinConn and not state.rejoinErrConn then
+local myTok = state.rejoinPollToken
+task.spawn(function()
+local gs = nil
+pcall(function() gs = game:GetService("GuiService") end)
+while state.alive and cfg.autoRejoinEnabled and state.rejoinPollToken == myTok do
+local hit = false
+if overlay and overlay.Parent then
+local okP, ep = pcall(function() return overlay:FindFirstChild("ErrorPrompt") end)
+if okP and ep then hit = true end
+end
+if not hit and gs then
+local okM, msg = pcall(function() return gs:GetErrorMessage() end)
+local okC, code = pcall(function() return gs:GetErrorCode() end)
+if (okM and type(msg) == "string" and msg ~= "")
+or (okC and code ~= nil and code ~= Enum.ConnectionError.OK) then
+hit = true
+end
+end
+if hit then
+triggerAutoRejoin()
+break
+end
+task.wait(2.0)
+end
+end)
+end
 end
 function features.autoSelectTeamIfNeeded()
 if not runtime.teamWatcherAttached then
