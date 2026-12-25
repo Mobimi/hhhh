@@ -744,11 +744,21 @@ autoDungeonTarget = nil,
 dungeonLoopRunning = false,
 autoCandyTargetBox = nil,
 autoCandyBoxSince = 0,
+autoCandyBoxArrivedAt = 0,
 autoCandyBoxLastHits = -1,
 autoCandyBoxLastPos = nil,
 autoCandySkipBoxes = setmetatable({}, { __mode = "k" }),
 autoCandyLastMobBoxPos = nil,
 autoCandyWaitMobUntil = 0,
+autoCandyPostBreakUntil = 0,
+autoCandyPostBreakPos = nil,
+autoCandyActiveMob = nil,
+autoCandyActiveMobPos = nil,
+autoCandyLastPortalAt = 0,
+autoCandySpillCache = {},
+autoCandySpillFirstNear = {},
+autoCandySpillLastClaim = {},
+autoCandySkipSpills = {},
 autoCandyLastHitAt = 0,
 autoCandyBoxesBroken = 0,
 autoCandyEmptySince = 0,
@@ -2809,6 +2819,49 @@ end)
 end
 return true
 end
+local EMPTY_HIT_LIST = {}
+local function sendSingleHit(hitPart, attackDur)
+if not (hitPart and hitPart.Parent) then return false end
+if not (runtime.attackRemoteDirect and runtime.attackRemoteDirect.Parent and runtime.hitRemoteDirect and runtime.hitRemoteDirect.Parent) then
+refreshCombatRemotes(true)
+end
+local dur = attackDur or 0
+local sendHits = getSendHitsToServer()
+local useEncodeAtk = (cfg.auraMode == "Encode" and runtime.proxyRemote and runtime.seedVal)
+local atkN, arg2 = nil, nil
+if useEncodeAtk then
+local rId = tonumber(runtime.proxyRemote:GetAttribute("Id"))
+if rId then
+atkN = encodeNetName("RE/RegisterAttack")
+arg2 = bit32.bxor(rId + 909090, runtime.seedVal * 2)
+else
+useEncodeAtk = false
+end
+end
+runtime.auraComboIndex = (runtime.auraComboIndex % 4) + 1
+if useEncodeAtk then
+pcall(function()
+runtime.proxyRemote:FireServer(atkN, arg2, dur, runtime.auraComboIndex)
+end)
+elseif runtime.attackRemoteDirect then
+pcall(function()
+runtime.attackRemoteDirect:FireServer(dur, runtime.auraComboIndex)
+end)
+end
+local sent = false
+if sendHits then
+sent = pcall(sendHits, hitPart, EMPTY_HIT_LIST)
+end
+if not sent and runtime.hitRemoteDirect then
+local hitToken = generateHitId()
+pcall(function()
+runtime.hitRemoteDirect:FireServer(hitPart, EMPTY_HIT_LIST, nil, hitToken)
+end)
+sent = true
+end
+return sent
+end
+Hub.sendSingleHit = sendSingleHit
 local function performMeleeAura(forceRun)
 if not forceRun then
 if not cfg.auraEnabled then return end
@@ -5197,11 +5250,6 @@ end
 function Hub.syncDungeonLoop()
 if not cfg.autoDungeonEnabled then
 runtime.autoDungeonTarget = nil
-runtime.autoCandyTargetBox = nil
-runtime.autoCandyBoxSince = 0
-runtime.autoCandyLastMobBoxPos = nil
-runtime.autoCandyWaitMobUntil = 0
-runtime.autoCandyEmptySince = 0
 return
 end
 if runtime.dungeonLoopRunning then return end
@@ -5250,11 +5298,6 @@ end)
 task.wait(0.15)
 end
 runtime.autoDungeonTarget = nil
-runtime.autoCandyTargetBox = nil
-runtime.autoCandyBoxSince = 0
-runtime.autoCandyLastMobBoxPos = nil
-runtime.autoCandyWaitMobUntil = 0
-runtime.autoCandyEmptySince = 0
 runtime.dungeonLoopRunning = false
 end)
 end
@@ -5297,11 +5340,7 @@ runtime.farmPatrolPos = nil
 runtime.farmPatrolLabel = nil
 runtime.autoRaidTarget = nil
 runtime.autoDungeonTarget = nil
-runtime.autoCandyTargetBox = nil
-runtime.autoCandyBoxSince = 0
-runtime.autoCandyLastMobBoxPos = nil
-runtime.autoCandyWaitMobUntil = 0
-runtime.autoCandyEmptySince = 0
+if features.resetCandyState then features.resetCandyState() end
 runtime.chestTarget = nil
 runtime.chestTargetSince = 0
 runtime.lastBossDeadTime = 0
@@ -6135,6 +6174,38 @@ return nil, nil, "Draco Race | Dang kiem tra nang Gear (" .. tostring(cfg.dracoG
 end
 return nil, nil, nil
 end
+local cachedCandyClaimRemote = nil
+local function getCandyClaimRemote()
+if cachedCandyClaimRemote and cachedCandyClaimRemote.Parent then
+return cachedCandyClaimRemote
+end
+local rem = ReplicatedStorage:FindFirstChild("Remotes")
+local ev = rem and rem:FindFirstChild("HalloweenEvent")
+if ev and ev:IsA("RemoteEvent") then
+cachedCandyClaimRemote = ev
+return ev
+end
+cachedCandyClaimRemote = nil
+return nil
+end
+function features.resetCandyState()
+runtime.autoCandyTargetBox = nil
+runtime.autoCandyBoxSince = 0
+runtime.autoCandyBoxArrivedAt = 0
+runtime.autoCandyBoxLastHits = -1
+runtime.autoCandyBoxLastPos = nil
+runtime.autoCandyLastMobBoxPos = nil
+runtime.autoCandyWaitMobUntil = 0
+runtime.autoCandyPostBreakUntil = 0
+runtime.autoCandyPostBreakPos = nil
+runtime.autoCandyActiveMob = nil
+runtime.autoCandyActiveMobPos = nil
+runtime.autoCandyEmptySince = 0
+if runtime.autoCandySpillCache then table.clear(runtime.autoCandySpillCache) end
+if runtime.autoCandySpillFirstNear then table.clear(runtime.autoCandySpillFirstNear) end
+if runtime.autoCandySpillLastClaim then table.clear(runtime.autoCandySpillLastClaim) end
+if runtime.autoCandySkipSpills then table.clear(runtime.autoCandySkipSpills) end
+end
 local function getGiftBoxPartAndPos(box)
 if not box or not box.Parent then return nil, nil end
 local p = box.PrimaryPart or box:FindFirstChild("Core")
@@ -6161,12 +6232,32 @@ end
 end
 return (body and body:IsA("BasePart") and body) or box.PrimaryPart or box:FindFirstChild("Core")
 end
+local function equipCandyHitWeapon()
+local c = getChar()
+if c then
+for _, t in ipairs(c:GetChildren()) do
+if t:IsA("Tool") and (t.ToolTip == "Melee" or t.ToolTip == "Sword") then
+return t
+end
+end
+end
+if Hub.equipToolByType then
+return Hub.equipToolByType("Melee") or Hub.equipToolByType("Sword") or Hub.equipToolByType(cfg.autoEquipType)
+end
+return nil
+end
 function features.hitGiftBox(box)
 local now = os.clock()
-if (now - (runtime.autoCandyLastHitAt or 0)) < 0.14 then return end
+if (now - (runtime.autoCandyLastHitAt or 0)) < 0.12 then return end
 local hitPart = findGiftBoxHitPart(box)
 if not hitPart then return end
-if Hub.equipToolByType then Hub.equipToolByType(cfg.autoEquipType) end
+equipCandyHitWeapon()
+if Hub.sendSingleHit then
+if Hub.sendSingleHit(hitPart, 0) then
+runtime.autoCandyLastHitAt = now
+end
+return
+end
 if not (runtime.attackRemoteDirect and runtime.attackRemoteDirect.Parent and runtime.hitRemoteDirect and runtime.hitRemoteDirect.Parent) then
 if Hub.refreshCombatRemotes then Hub.refreshCombatRemotes(true) end
 end
@@ -6179,37 +6270,98 @@ runtime.autoCandyLastHitAt = now
 end
 end
 function features.hitCandyMobFallback(mob)
-if cfg.auraEnabled then return end
+if cfg.auraEnabled or cfg.auraFruitEnabled then return end
 local now = os.clock()
-if (now - (runtime.autoCandyLastHitAt or 0)) < 0.18 then return end
+if (now - (runtime.autoCandyLastHitAt or 0)) < 0.15 then return end
 local mobPart = mob and (mob:FindFirstChild("Head") or mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChildWhichIsA("BasePart"))
 if not mobPart then return end
-if Hub.equipToolByType then Hub.equipToolByType(cfg.autoEquipType) end
+equipCandyHitWeapon()
+if Hub.sendSingleHit then
+if Hub.sendSingleHit(mobPart, 0.45) then
+runtime.autoCandyLastHitAt = now
+end
+return
+end
 if not (runtime.attackRemoteDirect and runtime.attackRemoteDirect.Parent and runtime.hitRemoteDirect and runtime.hitRemoteDirect.Parent) then
 if Hub.refreshCombatRemotes then Hub.refreshCombatRemotes(true) end
 end
 if runtime.attackRemoteDirect and runtime.hitRemoteDirect then
 pcall(function()
-runtime.attackRemoteDirect:FireServer(0)
+runtime.attackRemoteDirect:FireServer(0.45)
 runtime.hitRemoteDirect:FireServer(mobPart, {})
 end)
 runtime.autoCandyLastHitAt = now
 end
 end
+function features.stepCandyFast(myHRP)
+local now = os.clock()
+local myPos = myHRP.Position
+local spillCache = runtime.autoCandySpillCache
+if spillCache and #spillCache > 0 then
+local claimRemote = getCandyClaimRemote()
+if claimRemote then
+local lastClaimMap = runtime.autoCandySpillLastClaim
+for i = 1, #spillCache do
+local entry = spillCache[i]
+if entry.folder and entry.folder.Parent and (myPos - entry.pos).Magnitude <= 6.8 then
+if (now - (lastClaimMap[entry.key] or 0)) >= 0.12 then
+lastClaimMap[entry.key] = now
+pcall(function()
+claimRemote:FireServer("CandySpillClaim", entry.name, entry.idx)
+end)
+end
+end
+end
+end
+end
+local trackedBox = runtime.autoCandyTargetBox
+if trackedBox and trackedBox.Parent and trackedBox:GetAttribute("GiftBoxState") ~= "Broken" then
+local boxPos = runtime.autoCandyBoxLastPos
+if boxPos and (myPos - boxPos).Magnitude <= 16 then
+features.hitGiftBox(trackedBox)
+end
+end
+local activeMob = runtime.autoCandyActiveMob
+if activeMob and activeMob.Parent then
+local mHRP = activeMob:FindFirstChild("HumanoidRootPart")
+local mHum = activeMob:FindFirstChildOfClass("Humanoid")
+if mHRP and mHum and mHum.Health > 0 and (myPos - mHRP.Position).Magnitude <= 65 then
+features.hitCandyMobFallback(activeMob)
+end
+end
+end
 function features.scanCandyFarm(myHRP)
 local now = os.clock()
+local myPos = myHRP.Position
 local tracked = runtime.autoCandyTargetBox
 if tracked then
 local broken = (not tracked.Parent) or (tracked:GetAttribute("GiftBoxState") == "Broken")
 if broken then
 runtime.autoCandyBoxesBroken = (runtime.autoCandyBoxesBroken or 0) + 1
-if tracked.Parent and tracked:GetAttribute("GiftBoxMob") == true and runtime.autoCandyBoxLastPos then
-runtime.autoCandyLastMobBoxPos = runtime.autoCandyBoxLastPos
-runtime.autoCandyWaitMobUntil = now + 1.15
+local lastPos = runtime.autoCandyBoxLastPos
+if lastPos and (myPos - lastPos).Magnitude <= 40 then
+local isMobBox = tracked.Parent and tracked:GetAttribute("GiftBoxMob") == true
+runtime.autoCandyPostBreakPos = lastPos
+runtime.autoCandyPostBreakUntil = now + (isMobBox and 1.35 or 0.90)
 end
 runtime.autoCandyTargetBox = nil
 runtime.autoCandyBoxSince = 0
+runtime.autoCandyBoxArrivedAt = 0
 runtime.autoCandyBoxLastHits = -1
+end
+end
+local prevMob = runtime.autoCandyActiveMob
+if prevMob then
+local mHum = prevMob.Parent and prevMob:FindFirstChildOfClass("Humanoid")
+local dead = (not prevMob.Parent) or (not mHum) or (mHum.Health <= 0)
+if dead then
+local lastMobPos = runtime.autoCandyActiveMobPos
+if lastMobPos and (myPos - lastMobPos).Magnitude <= 90 then
+runtime.autoCandyPostBreakPos = lastMobPos
+runtime.autoCandyPostBreakUntil = math.max(runtime.autoCandyPostBreakUntil or 0, now + 0.85)
+end
+runtime.autoCandyActiveMob = nil
+runtime.autoCandyActiveMobPos = nil
 end
 end
 local bestMob, bestMobHRP, bestMobDist = nil, nil, math.huge
@@ -6218,60 +6370,78 @@ if inst:IsA("Model") then
 local mHum = inst:FindFirstChildOfClass("Humanoid")
 local mHRP = inst:FindFirstChild("HumanoidRootPart")
 if mHum and mHum.Health > 0 and mHRP then
-local d = (myHRP.Position - mHRP.Position).Magnitude
+local d = (myPos - mHRP.Position).Magnitude
 if d <= 2500 and d < bestMobDist then
 bestMobDist = d; bestMob = inst; bestMobHRP = mHRP
 end
 end
 end
 end
-if not bestMob and runtime.autoCandyLastMobBoxPos and (now - ((runtime.autoCandyWaitMobUntil or 0) - 1.15)) <= 5.0 then
-local enemies = workspace:FindFirstChild("Enemies")
-if enemies then
-for _, e in ipairs(enemies:GetChildren()) do
-if e:IsA("Model") and not e.Name:find("%[Boss%]") then
-local mHum = e:FindFirstChildOfClass("Humanoid")
-local mHRP = e:FindFirstChild("HumanoidRootPart")
-if mHum and mHum.Health > 0 and mHRP then
-local dBox = (mHRP.Position - runtime.autoCandyLastMobBoxPos).Magnitude
-if dBox <= 95 then
-local d = (myHRP.Position - mHRP.Position).Magnitude
-if d < bestMobDist then
-bestMobDist = d; bestMob = e; bestMobHRP = mHRP
-end
-end
-end
-end
-end
-end
-end
 if bestMob and bestMobHRP then
+runtime.autoCandyPostBreakUntil = 0
 runtime.autoCandyWaitMobUntil = 0
+runtime.autoCandyActiveMob = bestMob
+runtime.autoCandyActiveMobPos = bestMobHRP.Position
 if bestMobDist <= 65 then
 features.hitCandyMobFallback(bestMob)
 end
 return bestMob, nil, string.format("Auto Candy | Diet quai hop qua: %s (Da pha: %d)", bestMob.Name, runtime.autoCandyBoxesBroken or 0)
 end
-if now < (runtime.autoCandyWaitMobUntil or 0) and runtime.autoCandyLastMobBoxPos then
-return nil, runtime.autoCandyLastMobBoxPos + Vector3.new(0, 14, 0), "Auto Candy | Cho quai hop qua spawn..."
-end
-local claimRemote = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("HalloweenEvent")
+local claimRemote = getCandyClaimRemote()
+local spillCache = runtime.autoCandySpillCache
+local firstNearMap = runtime.autoCandySpillFirstNear
+local lastClaimMap = runtime.autoCandySpillLastClaim
+local skipSpills = runtime.autoCandySkipSpills
+local cacheCount = 0
 local nearestSpillPos, nearestSpillDist = nil, math.huge
 for _, tagName in ipairs({ "HolidayRewardSpill", "HalloweenCandySpill" }) do
 for _, folder in ipairs(CollectionService:GetTagged(tagName)) do
 local owner = folder:GetAttribute("SpillOwner")
 if owner == nil or owner == player.UserId then
+local fName = folder.Name
 for attrKey, attrVal in pairs(folder:GetAttributes()) do
 if typeof(attrVal) == "Vector3" then
 local idx = tonumber(attrKey:match("^Candy_(%d+)$")) or tonumber(attrKey:match("^Chest_.+_(%d+)$"))
 if idx then
-local d = (myHRP.Position - attrVal).Magnitude
-if d <= 9 and claimRemote and claimRemote:IsA("RemoteEvent") then
+local spillKey = fName .. ":" .. tostring(idx)
+local skipUntil = skipSpills[spillKey]
+if skipUntil and now >= skipUntil then
+skipSpills[spillKey] = nil
+skipUntil = nil
+end
+if not skipUntil then
+cacheCount += 1
+local entry = spillCache[cacheCount]
+if not entry then
+entry = {}
+spillCache[cacheCount] = entry
+end
+entry.folder = folder
+entry.name = fName
+entry.idx = idx
+entry.key = spillKey
+entry.pos = attrVal
+local d = (myPos - attrVal).Magnitude
+if d <= 6.8 then
+if claimRemote and (now - (lastClaimMap[spillKey] or 0)) >= 0.12 then
+lastClaimMap[spillKey] = now
 pcall(function()
-claimRemote:FireServer("CandySpillClaim", folder.Name, idx)
+claimRemote:FireServer("CandySpillClaim", fName, idx)
 end)
 end
-if d <= 350 and d > 8 and d < nearestSpillDist then
+local firstNear = firstNearMap[spillKey]
+if not firstNear then
+firstNearMap[spillKey] = now
+elseif (now - firstNear) >= 2.5 then
+skipSpills[spillKey] = now + 25
+firstNearMap[spillKey] = nil
+cacheCount -= 1
+d = math.huge
+end
+else
+firstNearMap[spillKey] = nil
+end
+if d <= 350 and d < nearestSpillDist then
 nearestSpillDist = d
 nearestSpillPos = attrVal
 end
@@ -6281,10 +6451,36 @@ end
 end
 end
 end
+end
+for i = #spillCache, cacheCount + 1, -1 do
+spillCache[i] = nil
+end
+if cacheCount == 0 then
+table.clear(firstNearMap)
+table.clear(lastClaimMap)
+end
 if nearestSpillPos then
-return nil, nearestSpillPos + Vector3.new(0, 2, 0), string.format("Auto Candy | Nhat keo roi (%dm)", math.floor(nearestSpillDist))
+runtime.autoCandyPostBreakUntil = 0
+return nil, nearestSpillPos + Vector3.new(0, 1.2, 0), string.format("Auto Candy | Nhat keo roi (%dm)", math.floor(nearestSpillDist))
+end
+if now < (runtime.autoCandyPostBreakUntil or 0) and runtime.autoCandyPostBreakPos then
+return nil, runtime.autoCandyPostBreakPos + Vector3.new(0, 8, 0), "Auto Candy | Cho quai / keo roi..."
 end
 local boxFolder = workspace:FindFirstChild("ChristmasGiftBoxes")
+local trackedValid, trackedPos, trackedDist, trackedHits = false, nil, math.huge, 0
+local curTarget = runtime.autoCandyTargetBox
+if curTarget and curTarget.Parent and curTarget:GetAttribute("GiftBoxState") ~= "Broken" then
+local skipUntil = runtime.autoCandySkipBoxes[curTarget]
+if not skipUntil or now >= skipUntil then
+local _, pos = getGiftBoxPartAndPos(curTarget)
+if pos then
+trackedValid = true
+trackedPos = pos
+trackedDist = (myPos - pos).Magnitude
+trackedHits = tonumber(curTarget:GetAttribute("GiftBoxHits")) or 0
+end
+end
+end
 local bestBox, bestPos, bestDist = nil, nil, math.huge
 if boxFolder then
 for _, box in ipairs(boxFolder:GetChildren()) do
@@ -6293,7 +6489,7 @@ local skipUntil = runtime.autoCandySkipBoxes[box]
 if not skipUntil or now >= skipUntil then
 local _, pos = getGiftBoxPartAndPos(box)
 if pos then
-local d = (myHRP.Position - pos).Magnitude
+local d = (myPos - pos).Magnitude
 if d < bestDist then
 bestDist = d; bestBox = box; bestPos = pos
 end
@@ -6302,7 +6498,19 @@ end
 end
 end
 end
-if not bestBox or not bestPos then
+local chosenBox, chosenPos, chosenDist = bestBox, bestPos, bestDist
+if trackedValid then
+local significantlyCloser = bestBox and (bestDist < trackedDist * 0.65 and (trackedDist - bestDist) > 120)
+if trackedHits > 0 or trackedDist <= 80 or not bestBox or not significantlyCloser then
+chosenBox = curTarget
+chosenPos = trackedPos
+chosenDist = trackedDist
+end
+end
+if not chosenBox or not chosenPos then
+runtime.autoCandyTargetBox = nil
+runtime.autoCandyBoxArrivedAt = 0
+runtime.autoCandyBoxLastPos = nil
 if cfg.autoCandyHopEnabled then
 if (runtime.autoCandyEmptySince or 0) == 0 then
 runtime.autoCandyEmptySince = now
@@ -6314,28 +6522,56 @@ end
 return nil, nil, string.format("Auto Candy | Het hop qua, dang cho respawn... (Da pha: %d)", runtime.autoCandyBoxesBroken or 0)
 end
 runtime.autoCandyEmptySince = 0
-local curHits = tonumber(bestBox:GetAttribute("GiftBoxHits")) or 0
-if runtime.autoCandyTargetBox ~= bestBox then
-runtime.autoCandyTargetBox = bestBox
+local curHits = tonumber(chosenBox:GetAttribute("GiftBoxHits")) or 0
+if runtime.autoCandyTargetBox ~= chosenBox then
+runtime.autoCandyTargetBox = chosenBox
 runtime.autoCandyBoxSince = now
+runtime.autoCandyBoxArrivedAt = (chosenDist <= 20) and now or 0
 runtime.autoCandyBoxLastHits = curHits
-runtime.autoCandyBoxLastPos = bestPos
+runtime.autoCandyBoxLastPos = chosenPos
 else
-runtime.autoCandyBoxLastPos = bestPos
+runtime.autoCandyBoxLastPos = chosenPos
 if curHits ~= runtime.autoCandyBoxLastHits then
 runtime.autoCandyBoxLastHits = curHits
-runtime.autoCandyBoxSince = now
-elseif bestDist <= 22 and (now - (runtime.autoCandyBoxSince or now)) > 5.0 then
-runtime.autoCandySkipBoxes[bestBox] = now + 30
+runtime.autoCandyBoxArrivedAt = now
+elseif chosenDist <= 20 then
+if (runtime.autoCandyBoxArrivedAt or 0) == 0 then
+runtime.autoCandyBoxArrivedAt = now
+elseif (now - runtime.autoCandyBoxArrivedAt) > 4.5 then
+runtime.autoCandySkipBoxes[chosenBox] = now + 30
 runtime.autoCandyTargetBox = nil
 runtime.autoCandyBoxSince = 0
-return nil, bestPos + Vector3.new(0, 6, 0), "Auto Candy | Bo qua hop qua bi ket..."
+runtime.autoCandyBoxArrivedAt = 0
+runtime.autoCandyBoxLastPos = nil
+return nil, chosenPos + Vector3.new(0, 6, 0), "Auto Candy | Bo qua hop qua bi ket..."
+end
+elseif chosenDist > 28 then
+runtime.autoCandyBoxArrivedAt = 0
 end
 end
-if bestDist <= 18 then
-features.hitGiftBox(bestBox)
+if chosenDist > 3500 and features.SEA3_PORTALS and (now - (runtime.autoCandyLastPortalAt or 0)) >= 4.0 then
+local bestPortal, bestPortalDist = nil, chosenDist
+for _, pPos in ipairs(features.SEA3_PORTALS) do
+local dFromPortal = (pPos - chosenPos).Magnitude
+if dFromPortal + 2500 < bestPortalDist then
+bestPortalDist = dFromPortal
+bestPortal = pPos
 end
-return nil, bestPos + Vector3.new(0, 4, 0), string.format("Auto Candy | Hop qua (%dm | %d/3 hit | Da pha: %d)", math.floor(bestDist), curHits, runtime.autoCandyBoxesBroken or 0)
+end
+if bestPortal then
+local commF = getCommF()
+if commF then
+runtime.autoCandyLastPortalAt = now
+task.spawn(function()
+pcall(function() commF:InvokeServer("requestEntrance", bestPortal) end)
+end)
+end
+end
+end
+if chosenDist <= 16 then
+features.hitGiftBox(chosenBox)
+end
+return nil, chosenPos + Vector3.new(0, 4, 0), string.format("Auto Candy | Hop qua (%dm | %d/3 hit | Da pha: %d)", math.floor(chosenDist), curHits, runtime.autoCandyBoxesBroken or 0)
 end
 function features.updateCandyBoxESP()
 if not cfg.candyGiftEspEnabled then
@@ -9649,9 +9885,7 @@ SecCore:CfgSlider("bringMobRadius", "Pham Vi Gom Quai", 80, 600, 10)
 local SecCandy = TabFarm:Section("Su Kien Giang Sinh: Auto Farm Candy (Hop Qua)")
 uiRefs.autoFarmCandyToggle = SecCandy:CfgToggle("autoFarmCandyEnabled", "Auto Farm Candy (Hop Qua + Quai + Keo Roi)", "Tu bay pha hop qua (ChristmasGiftBoxes), doi & diet quai neu hop ra quai va nhat keo roi", function(v)
 if not v then
-runtime.autoCandyTargetBox = nil; runtime.autoCandyBoxSince = 0
-runtime.autoCandyLastMobBoxPos = nil; runtime.autoCandyWaitMobUntil = 0
-runtime.autoCandyEmptySince = 0
+if features.resetCandyState then features.resetCandyState() end
 end
 uiRefs.updateFarmStatus()
 end)
@@ -10360,7 +10594,7 @@ or (runtime.extMovePos ~= nil)
 or (runtime.farmPatrolPos ~= nil)
 local hasIslandMove = cfg.islandTweenEnabled["Mirage Island"] or cfg.islandTweenEnabled["Kitsune Island"] or cfg.islandTweenEnabled["Prehistoric Island"]
 local needWork = cfg.tpEnabled or cfg.pvpSkyEvadeEnabled or runtime.pvpEvading
-or hasIslandMove or cfg.autoChestMirage or cfg.flyBoatEnabled
+or hasIslandMove or cfg.autoChestMirage or cfg.flyBoatEnabled or cfg.autoFarmCandyEnabled
 or hasFarmTarget or runtime.manualTrialGlide or runtime.boatReturnActive or state.gliding
 or state.noclipActive or state.tweenVelocity ~= nil or runtime.bringAnchorPos ~= nil
 if not needWork then
@@ -10381,6 +10615,9 @@ local c = getChar()
 local hrp = getHRP(c)
 local hum = getHum(c)
 if not c or not hrp or not hum then return end
+if cfg.autoFarmCandyEnabled and features.stepCandyFast then
+features.stepCandyFast(hrp)
+end
 if cfg.tpEnabled and not Hub.isCharacterSeated(c, hum) and hum.MoveDirection.Magnitude > 0 then
 local extra = (cfg.tpSpeed - 1) * hum.WalkSpeed
 if extra > 0 then
@@ -10623,7 +10860,7 @@ local isRaidIsland = (farmTarget == runtime.autoRaidTarget) and not isMob
 local yOff = isSeaEvt and math.clamp(tonumber(cfg.seaEventSafeHeight) or 72, 40, 150)
 or (isMob and runtime.safeHeight or (isRaidIsland and 65 or 20))
 stepMoveTowards(hrp, tPart.Position + Vector3.new(0, yOff, 0), cfg.tweenSpeed, dt, isMob)
-if isMob and not isSeaEvt and not Hub.isEliteBossName(farmTarget.Name) and not farmTarget.Name:find("%[Boss%]") then
+if isMob and not isSeaEvt and not Hub.isEliteBossName(farmTarget.Name) and not farmTarget.Name:find("%[Boss%]") and not CollectionService:HasTag(farmTarget, "ChristmasGiftMob") then
 Hub.bringNearbyMobs(tPart.Position)
 elseif runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
 Hub.releaseAllBroughtMobs()
