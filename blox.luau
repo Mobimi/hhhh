@@ -3930,7 +3930,7 @@ if not _G.J4F_RS_MOUSE_REAL then
 _G.J4F_RS_MOUSE_ORIG_INDEX = mt.__index
 _G.J4F_RS_MOUSE_ORIG_NEWINDEX = mt.__newindex
 _G.J4F_RS_MOUSE_REAL = {
-hit = rawget(rsMouse, "Hit") or CFrame.new(),
+hit = rawget(rsMouse, "Hit"),
 target = rawget(rsMouse, "Target"),
 }
 else
@@ -3954,13 +3954,18 @@ local cam = workspace.CurrentCamera
 local camPos = cam and cam.CFrame.Position or (st.pos + Vector3.new(0, 5, 10))
 return CFrame.new(st.pos, camPos) * flip180
 end
-return realState.hit
+local origRes
+if type(origIndex) == "function" then origRes = origIndex(self, "Hit")
+elseif type(origIndex) == "table" then origRes = origIndex["Hit"] end
+return realState.hit or origRes or CFrame.new()
 elseif key == "Target" then
 local sk = _G.J4F_SKILL_FARM_SILENT
 local st = (sk and sk.active and sk.part and sk.part.Parent) and sk or _G.J4F_SILENT_STATE
 if st and st.active and st.part and st.part.Parent then
 return st.part
 end
+if type(origIndex) == "function" then origIndex(self, "Target")
+elseif type(origIndex) == "table" then realState.target = origIndex["Target"] end
 return realState.target
 end
 if type(origIndex) == "function" then return origIndex(self, key)
@@ -3986,10 +3991,8 @@ if type(mt) == "table" then
 mt.__index = _G.J4F_RS_MOUSE_ORIG_INDEX
 mt.__newindex = _G.J4F_RS_MOUSE_ORIG_NEWINDEX
 end
-if _G.J4F_RS_MOUSE_REAL then
-rawset(rsMouse, "Hit", _G.J4F_RS_MOUSE_REAL.hit)
-rawset(rsMouse, "Target", _G.J4F_RS_MOUSE_REAL.target)
-end
+rawset(rsMouse, "Hit", nil)
+rawset(rsMouse, "Target", nil)
 _G.J4F_RS_MOUSE_HOOKED = false
 end
 state.silentAimHooked = false
