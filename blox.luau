@@ -640,6 +640,11 @@ autoFishGotoSpot = false,
 autoFarmCandyEnabled = false,
 autoCandyHopEnabled = false,
 candyGiftEspEnabled = false,
+autoDeliverGiftsEnabled = false,
+autoRestockGiftsEnabled = false,
+autoSummonKrampusEnabled = false,
+autoKillKrampusEnabled = false,
+dodgeKrampusSkillsEnabled = true,
 autoStatEnabled = false,
 statSelect = "Melee",
 statPointsPerTick = 5,
@@ -758,6 +763,18 @@ autoCandySkipSpills = {},
 autoCandyLastHitAt = 0,
 autoCandyBoxesBroken = 0,
 autoCandyEmptySince = 0,
+autoChimneyTarget = nil,
+autoChimneyArrivedAt = 0,
+autoChimneySkip = setmetatable({}, { __mode = "k" }),
+autoChimneyLastRingAt = 0,
+autoSantaLastRestockAt = 0,
+autoKrampusLastSummonAt = 0,
+autoKrampusLastGateAt = 0,
+xmasStatusLastPoll = 0,
+santaStatusCache = nil,
+treeElfStatusCache = nil,
+lastSantaStatusText = "",
+lastKrampusStatusText = "",
 masterBossList = {},
 lastBossDeadTime = 0,
 hoppedServers = {},
@@ -978,6 +995,7 @@ cfgMgr.PREF_KEYS = {
 "selectedTpIsland", "selectedTpNpc", "smartTpUsePortals",
 "autoBuyHakiColorEnabled", "autoFishMode", "autoFishGrabTreasure", "autoFishGotoSpot",
 "autoCandyHopEnabled", "candyGiftEspEnabled",
+"autoRestockGiftsEnabled", "dodgeKrampusSkillsEnabled",
 "statSelect", "statPointsPerTick", "autoSetSpawnEnabled", "removeFogEnabled",
 "infiniteZoomEnabled", "disableDamageCounter", "removeKenEffectEnabled",
 "autoRejoinEnabled", "autoHopAdminEnabled",
@@ -994,7 +1012,7 @@ cfgMgr.FARM_TOGGLE_KEYS = {
 "autoPirateRaidEnabled", "autoFactoryEnabled", "autoTrialV4Enabled",
 "autoBlazeEmberEnabled", "autoDojoTrainerEnabled", "autoDragonTalonV2Enabled", "autoDracoUpgradeEnabled",
 "autoGrabFruitEnabled", "autoBossSwordEnabled", "autoFishingEnabled",
-"autoFarmCandyEnabled", "autoStatEnabled",
+"autoFarmCandyEnabled", "autoDeliverGiftsEnabled", "autoSummonKrampusEnabled", "autoKillKrampusEnabled", "autoStatEnabled",
 "islandTweenEnabled", "autoChestMirage",
 "flyBoatEnabled", "hitboxEnabled", "pvpAimEnabled", "pvpSkyEvadeEnabled", "pvpSpectateEnabled",
 "tpEnabled", "infinityJumpEnabled", "jumpHeightEnabled",
@@ -5328,7 +5346,7 @@ local offKeys = {
 "autoPirateRaidEnabled", "autoFactoryEnabled", "autoTrialV4Enabled",
 "autoBlazeEmberEnabled", "autoDojoTrainerEnabled", "autoDragonTalonV2Enabled", "autoDracoUpgradeEnabled",
 "autoGrabFruitEnabled", "autoBossSwordEnabled", "autoFishingEnabled",
-"autoFarmCandyEnabled",
+"autoFarmCandyEnabled", "autoDeliverGiftsEnabled", "autoSummonKrampusEnabled", "autoKillKrampusEnabled",
 }
 for i = 1, #offKeys do cfg[offKeys[i]] = false end
 for k in pairs(cfg.islandTweenEnabled) do cfg.islandTweenEnabled[k] = false end
@@ -5356,6 +5374,8 @@ runtime.farmPatrolLabel = nil
 runtime.autoRaidTarget = nil
 runtime.autoDungeonTarget = nil
 if features.resetCandyState then features.resetCandyState() end
+runtime.autoChimneyTarget = nil
+runtime.autoChimneyArrivedAt = 0
 runtime.chestTarget = nil
 runtime.chestTargetSince = 0
 runtime.lastBossDeadTime = 0
@@ -5376,7 +5396,7 @@ local stopToggleKeys = {
 "autoPirateRaidToggle", "autoFactoryToggle", "autoTrialV4Toggle",
 "autoBlazeEmberToggle", "autoDojoTrainerToggle", "autoDragonTalonV2Toggle", "autoDracoUpgradeToggle",
 "autoGrabFruitToggle", "autoBossSwordToggle", "autoFishingToggle",
-"autoFarmCandyToggle",
+"autoFarmCandyToggle", "autoDeliverGiftsToggle", "autoSummonKrampusToggle", "autoKillKrampusToggle",
 }
 for _, key in ipairs(stopToggleKeys) do
 local tog = uiRefs[key]
@@ -6639,6 +6659,302 @@ if bb then pcall(function() bb:Destroy() end) end
 state.candyEspBillboards[obj] = nil
 end
 end
+end
+local NORTH_POLE_POS = Vector3.new(-1132, 65, -14500)
+local TREE_ELF_POS = Vector3.new(-1311, 32, -14694.5)
+local KRAMPUS_GATE_FALLBACK = Vector3.new(-1284.2, 42, -14689.1)
+local xmasStatusPolling = false
+local function getChristmasNpcPos(npcName, fallbackPos)
+local npcs = workspace:FindFirstChild("NPCs")
+local npc = npcs and npcs:FindFirstChild(npcName)
+if npc and npc:IsA("Model") then
+local ok, p = pcall(function() return npc:GetPivot().Position end)
+if ok and typeof(p) == "Vector3" then return p end
+end
+return fallbackPos
+end
+local function getKrampusGatePos()
+local ok, pos = pcall(function()
+local ps = player:FindFirstChild("PlayerScripts")
+local cl = ps and ps:FindFirstChild("ChristmasLocal")
+local kg = cl and cl:FindFirstChild("KrampusGate")
+local cfgMod = kg and kg:FindFirstChild("Config")
+local kgCfg = cfgMod and require(cfgMod)
+local map = workspace:FindFirstChild("Map")
+local island = (kgCfg and map) and map:FindFirstChild(kgCfg.ISLAND) or nil
+if island and type(kgCfg.frame) == "function" then
+return kgCfg.frame(island).Position
+end
+return nil
+end)
+if ok and typeof(pos) == "Vector3" then return pos end
+return KRAMPUS_GATE_FALLBACK
+end
+local function getTreeElfItemCounts(statusTbl)
+local stockHave, stockNeed = 0, 10
+local ornHave, ornNeed = 0, 30
+if type(statusTbl) == "table" and type(statusTbl.Items) == "table" then
+for _, it in ipairs(statusTbl.Items) do
+if type(it) == "table" then
+if it.Item == "Christmas Stocking" then
+stockHave = tonumber(it.Have) or 0
+stockNeed = tonumber(it.Need) or 10
+elseif it.Item == "Christmas Ornament" then
+ornHave = tonumber(it.Have) or 0
+ornNeed = tonumber(it.Need) or 30
+end
+end
+end
+end
+return stockHave, stockNeed, ornHave, ornNeed
+end
+function features.renderChristmasStatuses()
+if not uiRefs or (Hub.Window and Hub.Window.Minimized) or uiRefs.activeTabIndex ~= 5 then return end
+if uiRefs.santaStatusPara then
+local sc = runtime.santaStatusCache
+local sText
+if type(sc) == "table" then
+local left = tonumber(sc.Left) or 0
+local limit = tonumber(sc.Limit) or 8
+local owned = tonumber(sc.Owned) or 0
+local resetIn = math.max(0, math.floor((tonumber(sc.Reset) or 0) - workspace:GetServerTimeNow()))
+local mm = math.floor(resetIn / 60)
+local ss = resetIn % 60
+sText = string.format("Luot giao: %d/%d | Stocking: %d | Reset: %02dm %02ds", left, limit, owned, mm, ss)
+else
+sText = "Chua doc duoc trang thai Santa (doi cap nhat...)"
+end
+if sText ~= runtime.lastSantaStatusText then
+runtime.lastSantaStatusText = sText
+pcall(function() uiRefs.santaStatusPara:SetDesc(sText) end)
+end
+end
+if uiRefs.krampusStatusPara then
+local fightState = workspace:GetAttribute("ChristmasKrampusFight")
+local stateLabel = (type(fightState) == "string" and fightState ~= "") and fightState or "San sang"
+local te = runtime.treeElfStatusCache
+local sHave, sNeed, oHave, oNeed = getTreeElfItemCounts(te)
+local kText = (type(te) == "table")
+and string.format("Cong/Tran: %s | Stocking: %d/%d | Ornament: %d/%d", stateLabel, sHave, sNeed, oHave, oNeed)
+or string.format("Cong/Tran: %s | Chua doc duoc nguyen lieu Tree Elf", stateLabel)
+if kText ~= runtime.lastKrampusStatusText then
+runtime.lastKrampusStatusText = kText
+pcall(function() uiRefs.krampusStatusPara:SetDesc(kText) end)
+end
+end
+end
+function features.updateChristmasStatuses(force)
+features.renderChristmasStatuses()
+local now = os.clock()
+if xmasStatusPolling or (not force and (now - (runtime.xmasStatusLastPoll or 0)) < 8) then
+return
+end
+runtime.xmasStatusLastPoll = now
+xmasStatusPolling = true
+task.spawn(function()
+local rem = ReplicatedStorage:FindFirstChild("Remotes")
+if rem then
+local rSanta = rem:FindFirstChild("ChristmasSanta")
+if rSanta and rSanta:IsA("RemoteFunction") then
+local ok, res = pcall(function() return rSanta:InvokeServer("Status") end)
+if ok and type(res) == "table" then runtime.santaStatusCache = res end
+end
+local rElf = rem:FindFirstChild("ChristmasTreeElf")
+if rElf and rElf:IsA("RemoteFunction") then
+local ok, res = pcall(function() return rElf:InvokeServer("Status") end)
+if ok and type(res) == "table" then runtime.treeElfStatusCache = res end
+end
+end
+xmasStatusPolling = false
+features.renderChristmasStatuses()
+end)
+end
+function features.scanDeliverGifts(myHRP)
+local now = os.clock()
+local myPos = myHRP.Position
+local c = getChar()
+features.updateChristmasStatuses(false)
+if (c and CollectionService:HasTag(c, "ChristmasIndoors")) or CollectionService:HasTag(player, "ChristmasIndoors") then
+local rings = workspace:FindFirstChild("ChristmasTalkRings")
+if rings then
+local bestRingPos, bestRingDist = nil, math.huge
+for _, ch in ipairs(rings:GetChildren()) do
+local p = getInstancePos(ch)
+if p then
+local d = (myPos - p).Magnitude
+if d < bestRingDist then bestRingDist = d; bestRingPos = p end
+end
+end
+if bestRingPos then
+if bestRingDist <= 12 and (now - (runtime.autoChimneyLastRingAt or 0)) >= 0.65 then
+runtime.autoChimneyLastRingAt = now
+pcall(function()
+VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.ButtonX, false, game)
+task.wait(0.04)
+VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.ButtonX, false, game)
+end)
+end
+return nil, bestRingPos + Vector3.new(0, 2, 0), "Auto Giao Qua | Dang giao qua trong nha..."
+end
+end
+return nil, nil, "Auto Giao Qua | Dang vao ong khoi..."
+end
+local spentUntil = player:GetAttribute("ChristmasDeliveriesSpent")
+local isSpent = (type(spentUntil) == "number" and spentUntil > workspace:GetServerTimeNow())
+local sc = runtime.santaStatusCache
+if type(sc) == "table" and (tonumber(sc.Left) or 0) <= 0 then
+isSpent = true
+end
+if isSpent then
+if cfg.autoRestockGiftsEnabled then
+local owned = (type(sc) == "table" and tonumber(sc.Owned)) or 0
+if owned >= 10 then
+local santaPos = getChristmasNpcPos("Santa Claus", NORTH_POLE_POS)
+local d = (myPos - santaPos).Magnitude
+if d <= 16 and (now - (runtime.autoSantaLastRestockAt or 0)) >= 3.5 then
+runtime.autoSantaLastRestockAt = now
+task.spawn(function()
+local rem = ReplicatedStorage:FindFirstChild("Remotes")
+local rSanta = rem and rem:FindFirstChild("ChristmasSanta")
+if rSanta and rSanta:IsA("RemoteFunction") then
+pcall(function() rSanta:InvokeServer("Restock") end)
+end
+features.updateChristmasStatuses(true)
+end)
+end
+return nil, santaPos + Vector3.new(0, 4, 0), string.format("Auto Giao Qua | Doi 10 Stocking tai Santa (%dm)", math.floor(d))
+end
+end
+return nil, nil, nil
+end
+local bestChimney, bestDist = nil, math.huge
+for _, part in ipairs(CollectionService:GetTagged("ChristmasChimneyMouth")) do
+if part:IsA("BasePart") and part:IsDescendantOf(workspace) and part:GetAttribute("Open") == true then
+local skipUntil = runtime.autoChimneySkip[part]
+if not skipUntil or now >= skipUntil then
+local d = (myPos - part.Position).Magnitude
+if d < bestDist then
+bestDist = d
+bestChimney = part
+end
+end
+end
+end
+if not bestChimney then
+local npDist = (myPos - NORTH_POLE_POS).Magnitude
+if npDist > 150 then
+return nil, NORTH_POLE_POS + Vector3.new(0, 35, 0), string.format("Auto Giao Qua | Bay ve North Pole (%dm)", math.floor(npDist))
+end
+return nil, nil, "Auto Giao Qua | Dang cho ong khoi mo..."
+end
+if runtime.autoChimneyTarget ~= bestChimney then
+runtime.autoChimneyTarget = bestChimney
+runtime.autoChimneyArrivedAt = (bestDist <= 12) and now or 0
+elseif bestDist <= 12 then
+if (runtime.autoChimneyArrivedAt or 0) == 0 then
+runtime.autoChimneyArrivedAt = now
+elseif (now - runtime.autoChimneyArrivedAt) > 6.5 then
+runtime.autoChimneySkip[bestChimney] = now + 30
+runtime.autoChimneyTarget = nil
+runtime.autoChimneyArrivedAt = 0
+return nil, bestChimney.Position + Vector3.new(0, 8, 0), "Auto Giao Qua | Bo qua ong khoi bi ket..."
+end
+elseif bestDist > 20 then
+runtime.autoChimneyArrivedAt = 0
+end
+return nil, bestChimney.Position + Vector3.new(0, 2.2, 0), string.format("Auto Giao Qua | Nhay ong khoi (%dm)", math.floor(bestDist))
+end
+function features.summonKrampusNow()
+task.spawn(function()
+local rem = ReplicatedStorage:FindFirstChild("Remotes")
+local rElf = rem and rem:FindFirstChild("ChristmasTreeElf")
+if not (rElf and rElf:IsA("RemoteFunction")) then
+notify("Krampus", "Khong tim thay remote ChristmasTreeElf!", "alert-circle", 3)
+return
+end
+local ok, res = pcall(function() return rElf:InvokeServer("Summon") end)
+notify("Krampus", ok and ("Ket qua trieu hoi: " .. tostring(res)) or ("Loi: " .. tostring(res)), nil, 3.5)
+features.updateChristmasStatuses(true)
+end)
+end
+function features.scanKrampus(myHRP)
+local now = os.clock()
+local myPos = myHRP.Position
+features.updateChristmasStatuses(false)
+if cfg.autoKillKrampusEnabled then
+local bossModel, bossHRP = nil, nil
+for _, container in ipairs({ workspace:FindFirstChild("Enemies"), ReplicatedStorage }) do
+if container then
+for _, e in ipairs(container:GetChildren()) do
+if e:IsA("Model") and e.Name:find("Krampus", 1, true) then
+local hum = e:FindFirstChildOfClass("Humanoid")
+local eHRP = e:FindFirstChild("HumanoidRootPart")
+if hum and hum.Health > 0 and eHRP then
+bossModel = e
+bossHRP = eHRP
+break
+end
+end
+end
+end
+if bossModel then break end
+end
+if bossModel and bossHRP then
+if cfg.dodgeKrampusSkillsEnabled then
+local map = workspace:FindFirstChild("Map")
+local arena = map and map:FindFirstChild("KrampusArena")
+if arena and arena:GetAttribute("KrampusArenaState") == "Blizzard" then
+local crystals = arena:FindFirstChild("BlizzardCrystals") or workspace:FindFirstChild("BlizzardCrystals", true)
+local bestCPos, bestCDist = nil, math.huge
+if crystals then
+for _, ch in ipairs(crystals:GetChildren()) do
+local cp = getInstancePos(ch)
+if cp then
+local d = (myPos - cp).Magnitude
+if d < bestCDist then bestCDist = d; bestCPos = cp end
+end
+end
+end
+local dodgePos = bestCPos and (bestCPos + Vector3.new(0, 6, 0)) or (bossHRP.Position + Vector3.new(0, 85, 0))
+return nil, dodgePos, "Auto Krampus | Dang ne Bao Tuyet (Blizzard)..."
+end
+end
+return bossModel, nil, string.format("Auto Krampus | Dang danh %s", bossModel.Name)
+end
+end
+local fightState = workspace:GetAttribute("ChristmasKrampusFight")
+if fightState == "Open" then
+local gatePos = getKrampusGatePos()
+local d = (myPos - gatePos).Magnitude
+if d <= 18 and (now - (runtime.autoKrampusLastGateAt or 0)) >= 1.5 then
+runtime.autoKrampusLastGateAt = now
+local rem = ReplicatedStorage:FindFirstChild("Remotes")
+local rGate = rem and rem:FindFirstChild("ChristmasKrampusGate")
+if rGate and rGate:IsA("RemoteEvent") then
+pcall(function() rGate:FireServer("Enter") end)
+end
+end
+return nil, gatePos, string.format("Auto Krampus | Vao cong Krampus (%dm)", math.floor(d))
+elseif fightState == "Summoning" then
+local gatePos = getKrampusGatePos()
+return nil, gatePos + Vector3.new(0, 12, 0), "Auto Krampus | Cho cong Krampus mo..."
+end
+if cfg.autoSummonKrampusEnabled and (fightState == nil or fightState == "Cleared") then
+local te = runtime.treeElfStatusCache
+if type(te) == "table" and te.Open ~= false then
+local sHave, sNeed, oHave, oNeed = getTreeElfItemCounts(te)
+if sHave >= sNeed and oHave >= oNeed then
+local elfPos = getChristmasNpcPos("Tree Elf", TREE_ELF_POS)
+local d = (myPos - elfPos).Magnitude
+if d <= 16 and (now - (runtime.autoKrampusLastSummonAt or 0)) >= 3.5 then
+runtime.autoKrampusLastSummonAt = now
+features.summonKrampusNow()
+end
+return nil, elfPos + Vector3.new(0, 4, 0), string.format("Auto Krampus | Trieu hoi tai Tree Elf (%dm)", math.floor(d))
+end
+end
+end
+return nil, nil, nil
 end
 end
 do
@@ -9444,6 +9760,14 @@ if cfg.autoTrialV4Enabled then
 m, p, lbl = features.scanTrialV4(myHRP)
 if m or p then return m, p, lbl end
 end
+if cfg.autoSummonKrampusEnabled or cfg.autoKillKrampusEnabled then
+m, p, lbl = features.scanKrampus(myHRP)
+if m or p or lbl then return m, p, lbl end
+end
+if cfg.autoDeliverGiftsEnabled then
+m, p, lbl = features.scanDeliverGifts(myHRP)
+if m or p or lbl then return m, p, lbl end
+end
 if cfg.autoFarmCandyEnabled then
 m, p, lbl = features.scanCandyFarm(myHRP)
 if m or p or lbl then return m, p, lbl end
@@ -9961,6 +10285,7 @@ if uiRefs.updateFarmStatus then uiRefs.updateFarmStatus() end
 if Hub.updateEliteStatus then Hub.updateEliteStatus() end
 elseif idx == 5 then
 if features.updateCandyStatus then features.updateCandyStatus() end
+if features.updateChristmasStatuses then features.updateChristmasStatuses(true) end
 elseif idx == 6 and uiRefs.moonStatusPara then
 local _, moonStr, _, mInfo = features.getMoonInfo()
 local mDesc = (mInfo and mInfo.fullDesc) or moonStr
@@ -10479,6 +10804,33 @@ end)
 SecCandy:CfgToggle("autoCandyHopEnabled", "Auto Hop Server Khi Het Hop Qua", "Tu hop server sau 5s neu map khong con hop qua nao", function(v)
 if not v then runtime.autoCandyEmptySince = 0 end
 end)
+local SecSanta = TabEvent:Section("Su Kien Giang Sinh: Giao Qua Ong Khoi (Santa)")
+uiRefs.santaStatusPara = SecSanta:Paragraph({ Title = "Trang Thai Santa & Luot Giao", Desc = "Chua doc duoc trang thai Santa (doi cap nhat...)" })
+uiRefs.autoDeliverGiftsToggle = SecSanta:CfgToggle("autoDeliverGiftsEnabled", "Auto Giao Qua Ong Khoi", "Tu bay toi ong khoi mo & giao qua trong nha; het luot se nhuong cho Auto Candy / Restock", function(v)
+if not v then runtime.autoChimneyTarget = nil; runtime.autoChimneyArrivedAt = 0 end
+uiRefs.updateFarmStatus()
+end)
+SecSanta:CfgToggle("autoRestockGiftsEnabled", "Tu Doi 10 Stocking Lay Them 8 Luot (Santa)", "Khi het luot & du 10 Christmas Stocking se tu bay ve Santa restock")
+SecSanta:Button({
+Title = "Bay Toi North Pole (Santa & Tree Elf)",
+Callback = function()
+if features.smartTeleportTo then
+features.smartTeleportTo(Vector3.new(-1132, 65, -14500), "North Pole")
+end
+end,
+})
+local SecKrampus = TabEvent:Section("Su Kien Giang Sinh: Boss Krampus (Tree Elf)")
+uiRefs.krampusStatusPara = SecKrampus:Paragraph({ Title = "Trang Thai Krampus & Nguyen Lieu", Desc = "Cong/Tran: ... | Stocking: .../10 | Ornament: .../30" })
+uiRefs.autoSummonKrampusToggle = SecKrampus:CfgToggle("autoSummonKrampusEnabled", "Auto Summon Krampus (10 Stocking + 30 Ornament)", "Du nguyen lieu se tu bay ve Tree Elf trieu hoi & vao cong; thieu se nhuong Auto Candy farm tiep", uiRefs.updateFarmStatus)
+uiRefs.autoKillKrampusToggle = SecKrampus:CfgToggle("autoKillKrampusEnabled", "Auto Vao Cong & Diet Boss Krampus", "Tu vao cong Krampus khi mo va bay danh boss Krampus", uiRefs.updateFarmStatus)
+SecKrampus:CfgToggle("dodgeKrampusSkillsEnabled", "Tu Ne Bao Tuyet (Blizzard) Khi Danh Krampus", "Tu nup canh pha le BlizzardCrystal hoac bay cao khi Arena vao pha Blizzard")
+SecKrampus:Button({
+Title = "Trieu Hoi Krampus Ngay (Gan Tree Elf)",
+Desc = "Goi remote ChristmasTreeElf:InvokeServer('Summon') khi dang dung gan Tree Elf",
+Callback = function()
+if features.summonKrampusNow then features.summonKrampusNow() end
+end,
+})
 local SecServerEv = TabEvent:Section("Su Kien Server: Pirate Raid & Factory (F3)")
 uiRefs.autoPirateRaidToggle = SecServerEv:CfgToggle("autoPirateRaidEnabled", "Auto Pirate Raid (Castle on the Sea - Sea 3)", "Co hai tac cong Castle tu uu tien bay ve don sach lay Trai Ac Quy free roi farm tiep", function(v)
 if not v then runtime.pirateRaidLastSeen = 0 end
@@ -11421,7 +11773,7 @@ end
 do
 local anyExt = cfg.autoGrabFruitEnabled or cfg.autoBlazeEmberEnabled
 or cfg.autoPirateRaidEnabled or cfg.autoFactoryEnabled or cfg.autoTrialV4Enabled
-or cfg.autoFarmCandyEnabled
+or cfg.autoFarmCandyEnabled or cfg.autoDeliverGiftsEnabled or cfg.autoSummonKrampusEnabled or cfg.autoKillKrampusEnabled
 or cfg.autoSeaEventEnabled or cfg.autoSharkAnchorEnabled or cfg.autoBerryEnabled
 or cfg.autoDojoTrainerEnabled or cfg.autoDragonTalonV2Enabled or cfg.autoDracoUpgradeEnabled
 or cfg.autoBossSwordEnabled
@@ -11850,7 +12202,9 @@ end
 if not (Window and Window.Minimized) then
 local tabIdx = uiRefs.activeTabIndex
 if tabIdx == 1 then uiRefs.updateStatusTab(false)
-elseif tabIdx == 5 then if features.updateCandyStatus then features.updateCandyStatus() end
+elseif tabIdx == 5 then
+if features.updateCandyStatus then features.updateCandyStatus() end
+if features.updateChristmasStatuses then features.updateChristmasStatuses(false) end
 elseif tabIdx == 10 then uiRefs.updateServerStatus()
 elseif tabIdx == 6 and uiRefs.moonStatusPara then
 local _, moonStr, _, mInfo = features.getMoonInfo()
