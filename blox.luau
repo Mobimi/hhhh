@@ -2575,7 +2575,14 @@ end
 do
 local groundRayParams = RaycastParams.new()
 groundRayParams.FilterType = Enum.RaycastFilterType.Exclude
-local BODY_PARTS = { "Head", "UpperTorso", "RightUpperArm", "RightLowerArm", "RightHand", "LeftUpperArm", "LowerTorso", "ModelHitbox", "RightFoot", "HumanoidRootPart", "Torso" }
+local BODY_PARTS = {
+"Head", "UpperTorso", "LowerTorso",
+"RightUpperArm", "RightLowerArm", "RightHand",
+"LeftUpperArm", "LeftLowerArm", "LeftHand",
+"RightUpperLeg", "RightLowerLeg", "RightFoot",
+"LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
+"ModelHitbox", "HumanoidRootPart", "Torso",
+}
 local auraCachePool = {}
 local auraCacheScratch = {}
 local auraValidScratch = {}
@@ -2583,6 +2590,9 @@ local auraQueryPool = {}
 local auraQueryScratch = {}
 local auraOtherPool = {}
 local auraOtherScratch = {}
+local auraNearPool = {}
+local auraPrimaryCursor = 0
+local EMPTY_MELEE_LIST = {}
 local mobValidNameCache = setmetatable({}, { __mode = "k" })
 local function isValidEnemyName(model)
 local cached = mobValidNameCache[model]
@@ -2799,7 +2809,7 @@ end
 local function getAuraTargetsCached(maxRange, includeMobs, includePlayers)
 local now = os.clock()
 local key = tostring(maxRange) .. ":" .. tostring(includeMobs) .. ":" .. tostring(includePlayers)
-if runtime.auraTargetCache and runtime.auraTargetCacheKey == key and (now - runtime.auraTargetCacheAt) < 0.035 then
+if runtime.auraTargetCache and runtime.auraTargetCacheKey == key and (now - runtime.auraTargetCacheAt) < 0.02 then
 table.clear(auraValidScratch)
 local n = 0
 local cached = runtime.auraTargetCache
@@ -2825,27 +2835,43 @@ if total == 0 then return false end
 if not (runtime.attackRemoteDirect and runtime.attackRemoteDirect.Parent and runtime.hitRemoteDirect and runtime.hitRemoteDirect.Parent) then
 refreshCombatRemotes(true)
 end
-local count = math.min(total, 25)
 local hrp = getHRP()
-local nearCap = (hrp and hrp:FindFirstChild("Buddha")) and 125 or 75
-local primaryIdx = 1
-for i = 1, count do
-if targets[i].dist <= nearCap and targets[i].owned then
-primaryIdx = i
-break
+local isBuddha = (hrp ~= nil and hrp:FindFirstChild("Buddha") ~= nil)
+local nearCap = isBuddha and 125 or 75
+table.clear(auraNearPool)
+local poolCount = 0
+for i = 1, total do
+local t = targets[i]
+if t.dist <= nearCap then
+poolCount += 1
+auraNearPool[poolCount] = t
+if poolCount >= 12 then break end
 end
 end
-local primaryTarget = targets[primaryIdx]
+if poolCount == 0 then
+local fallbackCap = math.min(total, 10)
+for i = 1, fallbackCap do
+poolCount += 1
+auraNearPool[poolCount] = targets[i]
+end
+end
+if poolCount > 1 then
+auraPrimaryCursor = (auraPrimaryCursor % poolCount) + 1
+else
+auraPrimaryCursor = 1
+end
+local primaryIdx = auraPrimaryCursor
+local primaryTarget = auraNearPool[primaryIdx]
 local firstPart = primaryTarget and (getBodyPart(primaryTarget.model) or primaryTarget.part) or nil
 table.clear(auraOtherScratch)
 local otherCount = 0
-for i = 1, count do
-local t = targets[i]
+for i = 1, poolCount do
+local t = auraNearPool[i]
 local part = getBodyPart(t.model) or t.part
 if part then
 if not firstPart then
 firstPart = part
-elseif i ~= primaryIdx then
+elseif i ~= primaryIdx and otherCount < 10 then
 otherCount += 1
 local pair = auraOtherPool[otherCount]
 if not pair then
@@ -2891,6 +2917,23 @@ local hitToken = generateHitId()
 pcall(function()
 runtime.hitRemoteDirect:FireServer(firstPart, auraOtherScratch, nil, hitToken)
 end)
+end
+if not isBuddha and poolCount > 1 then
+auraPrimaryCursor = (auraPrimaryCursor % poolCount) + 1
+local secondTarget = auraNearPool[auraPrimaryCursor]
+local secondPart = secondTarget and (getBodyPart(secondTarget.model) or secondTarget.part) or nil
+if secondPart and secondPart ~= firstPart then
+local sent2 = false
+if sendHits then
+sent2 = pcall(sendHits, secondPart, EMPTY_MELEE_LIST)
+end
+if not sent2 and runtime.hitRemoteDirect then
+local hitToken2 = generateHitId()
+pcall(function()
+runtime.hitRemoteDirect:FireServer(secondPart, EMPTY_MELEE_LIST, nil, hitToken2)
+end)
+end
+end
 end
 return true
 end
@@ -2946,8 +2989,8 @@ return
 end
 end
 local now = os.clock()
-local delaySec = math.max(tonumber(cfg.auraDelay) or 0, 0)
-if delaySec > 0 and (now - runtime.lastHitTime) < delaySec then return end
+local minInterval = math.max(tonumber(cfg.auraDelay) or 0, 0.025)
+if (now - runtime.lastHitTime) < minInterval then return end
 runtime.lastHitTime = now
 local targets = getAuraTargetsCached(math.min(cfg.auraRadius or 500, 500), cfg.auraTargetMobs, cfg.auraTargetPlayers)
 if #targets == 0 then return end
@@ -8080,16 +8123,28 @@ ensureAntiGravity(hrp, true)
 hrp.AssemblyLinearVelocity = Vector3.zero
 hrp.AssemblyAngularVelocity = Vector3.zero
 end
+local speed = math.clamp(tonumber(cfg.tpBoatSpeed) or 280, 50, 400)
 if moveDir.Magnitude > 0.01 then
 local u = moveDir.Unit
 local stepDt = math.min(dt, 0.05)
-local speed = math.clamp(tonumber(cfg.tpBoatSpeed) or 280, 50, 400)
 local nx = hrp.Position.X + u.X * speed * stepDt
 local nz = hrp.Position.Z + u.Z * speed * stepDt
 if seated then
 hrp.CFrame = CFrame.new(nx, hrp.Position.Y, nz) * hrp.CFrame.Rotation
 else
 hrp.CFrame = CFrame.new(nx, hrp.Position.Y, nz) * CFrame.Angles(0, math.atan2(-u.X, -u.Z), 0)
+end
+end
+if uiRefs.boatStatusPara and not (Window and Window.Minimized) and uiRefs.activeTabIndex == 7 then
+local desc
+if seated and CollectionService:HasTag(c, "ServerSeated") then
+desc = "Ocean Glide: Dang ngoi ghe ServerSim (Server khoa vi tri) -> bam Space nhay khoi ghe de luot 300+ studs/s!"
+else
+desc = "Ocean Glide: Dang luot bien (" .. tostring(speed) .. " studs/s)"
+end
+if desc ~= runtime.lastBoatStatusDesc then
+runtime.lastBoatStatusDesc = desc
+pcall(function() uiRefs.boatStatusPara:SetDesc(desc) end)
 end
 end
 runtime.oceanGlideActive = true
