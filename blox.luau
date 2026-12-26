@@ -617,6 +617,8 @@ pvpEvadeHpPct = 30,
 pvpReturnHpPct = 65,
 pvpSpectateEnabled = false,
 pvpAutoEnablePvp = false,
+pvpTweenEnabled = false,
+pvpTweenTarget = "",
 tpEnabled = false,
 tpSpeed = 2,
 waterWalkEnabled = true,
@@ -12676,11 +12678,21 @@ table.sort(serverNames, function(a, b) return a:lower() < b:lower() end)
 for _, n in ipairs(serverNames) do push(n) end
 return list
 end
-local pvpWhitelistDropdown, pvpBlacklistDropdown
+local function getPvpTweenPlayerNames()
+local list = {}
+for _, p in ipairs(Players:GetPlayers()) do
+if p ~= player then table.insert(list, p.Name) end
+end
+table.sort(list, function(a, b) return a:lower() < b:lower() end)
+if #list == 0 then table.insert(list, "(Khong co nguoi choi nao)") end
+return list
+end
+local pvpWhitelistDropdown, pvpBlacklistDropdown, pvpTweenTargetDropdown
 local function refreshPvpPlayerDropdowns()
 runtime.pvpDropdownDirty = false
 local fresh = Hub.getPvpPlayerNames()
 if pvpTargetDropdown then pvpTargetDropdown:Refresh(fresh) end
+if pvpTweenTargetDropdown then pvpTweenTargetDropdown:Refresh(getPvpTweenPlayerNames()) end
 local prevSync = uiRefs.syncing
 uiRefs.syncing = true
 if pvpWhitelistDropdown then
@@ -12708,6 +12720,23 @@ SecAim:CfgToggle("pvpShowFov", "Hien Vong FOV", "Luon tat khi moi chay script, c
 SecAim:CfgToggle("pvpFovCenter", "Tam FOV Giua Man Hinh (Mobile)", "Giu vong FOV o chinh giua man hinh thay vi theo con tro chuot")
 SecAim:CfgSlider("pvpPrediction", "Du Doan Van Toc (Prediction)", 0.00, 0.30, 0.01, "Don dau huong chay doi thu (giay)", nil, { Float = true })
 SecAim:CfgSlider("pvpCamSmooth", "Do Muot Camera Lock", 0.10, 1.00, 0.05, "0.1 = sieu muot, 1.0 = khoa cung tuc thi", nil, { Float = true })
+local SecTween = TabPvP:Section("Tween To Player (Bay Theo Nguoi Choi)")
+pvpTweenTargetDropdown = SecTween:Dropdown({
+Title = "Chon Nguoi Choi De Bay Theo",
+Desc = "Tu dong cap nhat khi co nguoi vao/ra server",
+Values = getPvpTweenPlayerNames(),
+Value = cfg.pvpTweenTarget,
+NoAutoSave = true,
+Callback = function(v)
+local s = extractDropdownSingle(v)
+if s and s:sub(1, 1) ~= "(" then
+cfg.pvpTweenTarget = s
+end
+end,
+})
+SecTween:CfgToggle("pvpTweenEnabled", "Bat Tween Theo Player", "Bay bam theo nguoi choi da chon lien tuc (ke ca khi ho chet/hoi sinh); chi dung khi ban tu tat", function(v)
+if not v and Hub.stopActiveTween then Hub.stopActiveTween() end
+end, { NoAutoSave = true })
 local SecFilter = TabPvP:Section("Whitelist / Blacklist & Bo Loc")
 SecFilter:CfgToggle("pvpUseFilterList", "Bat Loc Whitelist / Blacklist", "Bat: khong aim Whitelist, uu tien aim Blacklist. Tat: bo qua ca 2 danh sach", function() runtime.pvpLastTargetScan = 0 end)
 pvpWhitelistDropdown = SecFilter:Dropdown({
@@ -13645,7 +13674,7 @@ or (cfg.autoDungeonEnabled and runtime.autoDungeonTarget ~= nil)
 or (runtime.extMovePos ~= nil)
 or (runtime.farmPatrolPos ~= nil)
 local hasIslandMove = cfg.islandTweenEnabled["Mirage Island"] or cfg.islandTweenEnabled["Kitsune Island"] or cfg.islandTweenEnabled["Prehistoric Island"]
-local needWork = cfg.tpEnabled or cfg.tpBoatEnabled or cfg.bringFruitEnabled or cfg.pvpSkyEvadeEnabled or runtime.pvpEvading
+local needWork = cfg.tpEnabled or cfg.tpBoatEnabled or cfg.bringFruitEnabled or cfg.pvpSkyEvadeEnabled or runtime.pvpEvading or cfg.pvpTweenEnabled
 or hasIslandMove or cfg.autoChestMirage or cfg.flyBoatEnabled or cfg.autoFarmCandyEnabled or runtime.winterGachaOverrideActive or runtime.presentDropOverrideActive
 or hasFarmTarget or runtime.manualTrialGlide or runtime.boatReturnActive or state.gliding
 or state.noclipActive or state.tweenVelocity ~= nil or runtime.bringAnchorPos ~= nil
@@ -13704,6 +13733,23 @@ end
 elseif runtime.pvpEvading then
 runtime.pvpEvading = false
 runtime.pvpEvadeReturnPos = nil
+end
+if not movedByHub and cfg.pvpTweenEnabled then
+local tName = tostring(cfg.pvpTweenTarget or "")
+local tPlr = (tName ~= "" and tName:sub(1, 1) ~= "(") and Players:FindFirstChild(tName) or nil
+local tChar = tPlr and tPlr.Character or nil
+local tHRP = tChar and tChar:FindFirstChild("HumanoidRootPart") or nil
+local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid") or nil
+if tHRP and tHRP.Parent and (not tHum or tHum.Health > 0) then
+if Hub.isCharacterSeated and Hub.isCharacterSeated(c, hum) and Hub.standFromBoat then
+Hub.standFromBoat(hum)
+end
+if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
+Hub.releaseAllBroughtMobs()
+end
+stepMoveTowards(hrp, tHRP.Position + Vector3.new(0, 3, 0), cfg.tweenSpeed, dt, false)
+movedByHub = true
+end
 end
 if not movedByHub and runtime.winterGachaOverrideActive and runtime.winterGachaMovePos then
 if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
