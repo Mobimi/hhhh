@@ -120,6 +120,7 @@ adminHopConn = nil,
 gliding = false,
 noclipActive = false,
 noclipSteppedConn = nil,
+noclipClimbHum = nil,
 noclipTouched = setmetatable({}, { __mode = "k" }),
 lastFoamState = nil,
 dashModified = false,
@@ -319,10 +320,9 @@ p.CanCollide = false
 end
 end
 local hum = getHum(c)
-if hum and not Hub.isCharacterSeated(c, hum) and hum.Health > 0 then
-pcall(function()
-hum:SetStateEnabled(Enum.HumanoidStateType.Climbing, false)
-end)
+if hum and hum ~= state.noclipClimbHum and hum.Health > 0 and not Hub.isCharacterSeated(c, hum) then
+state.noclipClimbHum = hum
+pcall(hum.SetStateEnabled, hum, Enum.HumanoidStateType.Climbing, false)
 end
 end
 function Hub.syncNoClipConns(active)
@@ -345,7 +345,10 @@ end
 state.noclipActive = nextActive
 Hub.syncNoClipConns(nextActive)
 local c = getChar()
-if not c then return end
+if not c then
+if not nextActive then state.noclipClimbHum = nil end
+return
+end
 if state.charPartsOwner ~= c or #charParts == 0 then Hub.refreshCharParts(c) end
 if nextActive then
 applyNoClipFrame()
@@ -356,11 +359,10 @@ p.CanCollide = orig
 end
 state.noclipTouched[p] = nil
 end
-local hum = getHum(c)
-if hum then
-pcall(function()
-hum:SetStateEnabled(Enum.HumanoidStateType.Climbing, true)
-end)
+local hum = state.noclipClimbHum or getHum(c)
+state.noclipClimbHum = nil
+if hum and hum.Parent then
+pcall(hum.SetStateEnabled, hum, Enum.HumanoidStateType.Climbing, true)
 end
 end
 end
@@ -462,6 +464,43 @@ state.tweenLastPos = curPos
 newTw:Play()
 return false
 end
+local function stepFollowTarget(hrp, targetPos, speed, dt)
+if state.activeTween then stopActiveTween() end
+local hum = getHum(hrp and hrp.Parent)
+if hum and hum.Sit then hum.Sit = false end
+if not state.noclipActive then setNoClip(true) end
+ensureAntiGravity(hrp, true)
+local linVel = hrp.AssemblyLinearVelocity
+if linVel.X * linVel.X + linVel.Y * linVel.Y + linVel.Z * linVel.Z > 0.05 then
+hrp.AssemblyLinearVelocity = Vector3.zero
+end
+local angVel = hrp.AssemblyAngularVelocity
+if angVel.X * angVel.X + angVel.Y * angVel.Y + angVel.Z * angVel.Z > 0.05 then
+hrp.AssemblyAngularVelocity = Vector3.zero
+end
+local curCF = hrp.CFrame
+local curPos = curCF.Position
+local diff = targetPos - curPos
+local distSq = diff.X * diff.X + diff.Y * diff.Y + diff.Z * diff.Z
+if distSq <= 2.25 then
+state.tweenLastPos = curPos
+return true
+end
+local stepDt = math.min(dt or 0.016, 0.05)
+local dist = math.sqrt(distSq)
+local baseSpeed = math.clamp(speed or 300, 80, 600)
+local moveStep
+if dist <= 12 then
+moveStep = math.min(dist, math.max(dist * math.clamp(stepDt * 16, 0.2, 0.9), math.min(dist, baseSpeed * stepDt)))
+else
+moveStep = math.min(dist, baseSpeed * stepDt)
+end
+local nextPos = curPos + diff * (moveStep / dist)
+hrp.CFrame = CFrame.new(nextPos) * curCF.Rotation
+state.tweenLastPos = nextPos
+return false
+end
+Hub.stepFollowTarget = stepFollowTarget
 local function glideToPosition(targetPos, speedOverride, stopCheck)
 local hrp = getHRP()
 local hum = getHum()
@@ -9369,7 +9408,6 @@ if not c or not myHRP or not hum or hum.Health <= 0 then
 if forceNotify then notify("Bring Fruit", "Khong tim thay nhan vat de gom trai.", "alert-circle", 2.5) end
 return 0
 end
-Hub.refreshSimRadius(1e9, true)
 local destCF = myHRP.CFrame
 local pulled = 0
 local farObj, farPart = nil, nil
@@ -9377,6 +9415,9 @@ for _, obj in ipairs(workspace:GetChildren()) do
 if (obj:IsA("Tool") or obj:IsA("Model")) and (obj.Name:find("Fruit") or obj:GetAttribute("OriginalName")) then
 local part = resolvePart(obj)
 if part and part.Parent then
+if pulled == 0 then
+Hub.refreshSimRadius(1e9, true)
+end
 pulled += 1
 if not farObj then
 farObj = obj
@@ -9443,6 +9484,11 @@ pcall(function() hum:EquipTool(obj) end)
 end
 end
 end
+end
+if pulled == 0 and state.simRadiusOverridden
+and not runtime.boatFlyActive and not runtime.boatReturnActive and not runtime.seaEventBoatDriving
+and runtime.bringAnchorPos == nil and next(runtime.broughtMobs) == nil then
+Hub.releaseSimRadius()
 end
 if pulled > 0 and (cfg.autoStoreFruitEnabled or cfg.autoStoreGrabbedFruit) then
 task.delay(0.35, function()
@@ -14090,13 +14136,14 @@ end
 runtime.pvpTweenCachedHRP = tHRP
 runtime.pvpTweenCachedHum = tHum
 if tHRP and (not tHum or tHum.Health > 0) then
-if Hub.isCharacterSeated and Hub.isCharacterSeated(c, hum) and Hub.standFromBoat then
+if (hum.Sit or hum.SeatPart ~= nil) and Hub.standFromBoat then
 Hub.standFromBoat(hum)
 end
 if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
 Hub.releaseAllBroughtMobs()
 end
-stepMoveTowards(hrp, tHRP.Position + Vector3.new(0, 3, 0), cfg.tweenSpeed, dt, false)
+local tPos = tHRP.Position
+Hub.stepFollowTarget(hrp, Vector3.new(tPos.X, tPos.Y + 3, tPos.Z), cfg.tweenSpeed, dt)
 movedByHub = true
 end
 elseif runtime.pvpTweenCachedPlr ~= nil or runtime.pvpTweenCachedHRP ~= nil then
