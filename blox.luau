@@ -3425,7 +3425,7 @@ if not (gl and gl.active and gl.style2 and gl.part and gl.part.Parent) then retu
 local targetPart = gl.part
 local targetRig = gl.rig or targetPart.Parent
 local hum = targetRig and targetRig:FindFirstChildOfClass("Humanoid")
-if not (targetRig and not targetRig:FindFirstChild("ForceField") and hum and hum.Health > 0 and hum.RootPart) then
+if not (targetRig and not targetRig:FindFirstChildOfClass("ForceField") and hum and hum.Health > 0) then
 return nil, nil
 end
 local maxRange = ((type(a2) == "table" and tonumber(a2.Range)) or 500) + 15
@@ -4457,6 +4457,40 @@ return false, nil, nil
 end
 return true, pHRP, pHum, isBlacklisted
 end
+local function getFovCenter(cam)
+if cam and (cfg.pvpFovCenter or UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter) then
+local vp = cam.ViewportSize
+return Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+end
+return UserInputService:GetMouseLocation()
+end
+Hub.getFovCenter = getFovCenter
+local function getTargetFovDistSq(model, hrp, cam, refX, refY, fovSq)
+local bestDistSq = math.huge
+local function checkPart(part)
+if not (part and part:IsA("BasePart")) then return end
+local sp = cam:WorldToViewportPoint(part.Position)
+if sp.Z > 0 then
+local dx = sp.X - refX
+local dy = sp.Y - refY
+local dSq = dx * dx + dy * dy
+if dSq < bestDistSq then
+bestDistSq = dSq
+end
+end
+end
+checkPart(hrp)
+if model then
+local head = model:FindFirstChild("Head")
+if head and head ~= hrp then checkPart(head) end
+local torso = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso")
+if torso and torso ~= hrp then checkPart(torso) end
+end
+if bestDistSq <= fovSq then
+return bestDistSq
+end
+return nil
+end
 local function findPvpTarget()
 local cam = workspace.CurrentCamera
 local myHRP = getHRP()
@@ -4467,10 +4501,10 @@ local ok, pHRP, pHum = isValidPvpPlayer(chosen)
 if ok then return chosen, pHRP, pHum end
 return nil, nil, nil
 end
-local refPoint = cfg.pvpFovCenter
-and Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
-or UserInputService:GetMouseLocation()
+local refPoint = getFovCenter(cam)
+local refX, refY = refPoint.X, refPoint.Y
 local fovLimit = cfg.pvpFovRadius or 220
+local fovSq = fovLimit * fovLimit
 local prioMode = tostring(cfg.pvpTargetPriority or "Gan Chuot (FOV)")
 local useNearest = prioMode:find("Nearest") ~= nil
 local useLowestHp = prioMode:find("Lowest") ~= nil
@@ -4481,18 +4515,15 @@ local ok, pHRP, pHum, isBlacklisted = isValidPvpPlayer(p)
 if ok then
 local worldDist = (myHRP.Position - pHRP.Position).Magnitude
 if worldDist <= 1200 then
-local screenPos, onScreen = cam:WorldToViewportPoint(pHRP.Position)
-if onScreen and screenPos.Z > 0 then
-local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - refPoint).Magnitude
-if screenDist <= fovLimit then
-local score = useLowestHp and pHum.Health or (useNearest and worldDist or screenDist)
+local distSq = getTargetFovDistSq(p.Character, pHRP, cam, refX, refY, fovSq)
+if distSq then
+local score = useLowestHp and pHum.Health or (useNearest and worldDist or distSq)
 if isBlacklisted then
 if score < bestBlackScore then
 bestBlackScore = score; bestBlackP, bestBlackHRP, bestBlackHum = p, pHRP, pHum
 end
 elseif score < bestScore then
 bestScore = score; bestP, bestHRP, bestHum = p, pHRP, pHum
-end
 end
 end
 end
@@ -4511,14 +4542,11 @@ local eHum = e:FindFirstChildOfClass("Humanoid")
 if eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
 local worldDist = (myHRP.Position - eHRP.Position).Magnitude
 if worldDist <= 1200 then
-local screenPos, onScreen = cam:WorldToViewportPoint(eHRP.Position)
-if onScreen and screenPos.Z > 0 then
-local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - refPoint).Magnitude
-if screenDist <= fovLimit then
-local score = useLowestHp and eHum.Health or (useNearest and worldDist or screenDist)
+local distSq = getTargetFovDistSq(e, eHRP, cam, refX, refY, fovSq)
+if distSq then
+local score = useLowestHp and eHum.Health or (useNearest and worldDist or distSq)
 if score < bestScore then
 bestScore = score; bestP, bestHRP, bestHum = e, eHRP, eHum
-end
 end
 end
 end
@@ -14582,14 +14610,9 @@ runtime.pvpIdleCleaned = false
 local needTarget = cfg.pvpAimEnabled or cfg.pvpSpectateEnabled
 local tPlayer, tHRP, tHum = nil, nil, nil
 if needTarget then
-local now = os.clock()
-local cachedValid = runtime.pvpCachedHRP and runtime.pvpCachedHRP.Parent
-and runtime.pvpCachedHum and runtime.pvpCachedHum.Parent and runtime.pvpCachedHum.Health > 0
-if not cachedValid or now - runtime.pvpLastTargetScan >= 0.08 then
-runtime.pvpCachedTarget, runtime.pvpCachedHRP, runtime.pvpCachedHum = Hub.findPvpTarget()
-runtime.pvpLastTargetScan = now
-end
-tPlayer, tHRP, tHum = runtime.pvpCachedTarget, runtime.pvpCachedHRP, runtime.pvpCachedHum
+tPlayer, tHRP, tHum = Hub.findPvpTarget()
+runtime.pvpCachedTarget, runtime.pvpCachedHRP, runtime.pvpCachedHum = tPlayer, tHRP, tHum
+runtime.pvpLastTargetScan = os.clock()
 else
 runtime.pvpCachedTarget = nil; runtime.pvpCachedHRP = nil; runtime.pvpCachedHum = nil; runtime.pvpLastTargetScan = 0
 end
@@ -14599,7 +14622,7 @@ if cfg.pvpShowFov then
 fov = Hub.ensureFovCircle()
 if fov then
 local cam = workspace.CurrentCamera
-local center = (cfg.pvpFovCenter and cam) and Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5) or UserInputService:GetMouseLocation()
+local center = Hub.getFovCenter and Hub.getFovCenter(cam) or UserInputService:GetMouseLocation()
 local ringColor = (cfg.pvpAimEnabled and tPlayer) and Hub.ESP_COLORS.fovLocked or Hub.ESP_COLORS.fovIdle
 fov:Update(center, cfg.pvpFovRadius or 220, ringColor, true)
 end
