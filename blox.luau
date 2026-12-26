@@ -448,7 +448,7 @@ local tw = state.activeTween
 if tw and tw.PlaybackState == Enum.PlaybackState.Playing
 and state.activeTweenHrp == hrp
 and math.abs((state.activeTweenSpeed or 0) - baseSpeed) < 1
-and state.activeTweenGoal and (targetPos - state.activeTweenGoal).Magnitude < 3.0 then
+and state.activeTweenGoal and (targetPos - state.activeTweenGoal).Magnitude < 6.0 then
 return false
 end
 stopActiveTween()
@@ -493,7 +493,7 @@ auraEnabled = false,
 auraTargetMobs = true,
 auraTargetPlayers = false,
 auraRadius = 500,
-auraDelay = 0.01,
+auraDelay = 0.1,
 auraSpeedStyle = "Super Fast (3-Phase)",
 auraMode = "Unencode",
 clickFastAttackEnabled = false,
@@ -759,6 +759,9 @@ auraComboIndex = 0,
 auraTargetCache = nil,
 auraTargetCacheAt = 0,
 auraTargetCacheKey = "",
+auraTargetCacheRange = 0,
+auraTargetCacheMobs = nil,
+auraTargetCachePlayers = nil,
 fruitConnection = nil,
 gunShootConnection = nil,
 lastGunShootAttempt = 0,
@@ -859,6 +862,8 @@ presentDropLastInteract = 0,
 presentDropLastStoreAt = 0,
 presentDropLastPortalAt = 0,
 presentDropPickedAny = false,
+presentHighlightCache = {},
+presentHighlightConns = {},
 lastPresentStatusText = "",
 winterGachaOverrideActive = false,
 winterGachaOneShot = false,
@@ -915,6 +920,14 @@ pvpStatusText = "",
 pvpLastStatusUiAt = 0,
 pvpIdleCleaned = false,
 pvpDropdownDirty = false,
+pvpPrioNearest = false,
+pvpPrioLowest = false,
+pvpGunStyle2 = false,
+pvpTweenCachedName = "",
+pvpTweenCachedPlr = nil,
+pvpTweenCachedHRP = nil,
+pvpTweenCachedHum = nil,
+lastCachePruneAt = 0,
 lastBoatStatusDesc = "",
 fruitStoreFailAt = {},
 fruitStoreFull = {},
@@ -1134,6 +1147,10 @@ if key == "auraRadius" and type(rawVal) == "number" then
 cfg.auraRadius = math.clamp(rawVal, 15, 500)
 return
 end
+if key == "auraDelay" and type(rawVal) == "number" then
+cfg.auraDelay = math.clamp(rawVal, 0.05, 1.0)
+return
+end
 if key == "boatSpeedStyle" and type(rawVal) == "string" then
 if rawVal:find("Ocean Glide", 1, true) then
 cfg.boatSpeedStyle = "Ocean Glide (Luot Bien Sieu Toc W/A/S/D)"
@@ -1297,6 +1314,7 @@ runtime.savedFarmSnapshot = nil
 end
 cfg.pvpShowFov = false
 cfg.auraRadius = math.clamp(tonumber(cfg.auraRadius) or 500, 15, 500)
+cfg.auraDelay = math.clamp(tonumber(cfg.auraDelay) or 0.1, 0.05, 1.0)
 return true
 end
 function cfgMgr.reset()
@@ -1314,6 +1332,7 @@ end
 cfgMgr.load(false)
 cfg.pvpShowFov = false
 cfg.auraRadius = math.clamp(tonumber(cfg.auraRadius) or 500, 15, 500)
+cfg.auraDelay = math.clamp(tonumber(cfg.auraDelay) or 0.1, 0.05, 1.0)
 do
 local Fluent
 do
@@ -2866,34 +2885,42 @@ end
 return nil
 end
 Hub.equipToolByType = equipToolByType
+local fruitToolLcrCache = setmetatable({}, { __mode = "k" })
+local function getCachedLeftClickRemote(t)
+local cached = fruitToolLcrCache[t]
+if cached == false then return nil end
+if cached and cached.Parent then return cached end
+local found = t:FindFirstChild("LeftClickRemote", true)
+fruitToolLcrCache[t] = found or false
+return found
+end
 local function findFruitTool(equipIfNeeded)
 local c = getChar()
 if not c then return nil, nil end
-local function isFruitTool(t)
-if not t:IsA("Tool") or t:FindFirstChild("EatRemote") then return false end
-if t.ToolTip == "Blox Fruit" or t:GetAttribute("WeaponType") == "Demon Fruit" then
-return true
-end
-return t:FindFirstChild("LeftClickRemote", true) ~= nil
-end
 for _, t in ipairs(c:GetChildren()) do
-if isFruitTool(t) then
-return t, t:FindFirstChild("LeftClickRemote", true)
+if t:IsA("Tool") and not t:FindFirstChild("EatRemote") then
+local lcr = getCachedLeftClickRemote(t)
+if t.ToolTip == "Blox Fruit" or t:GetAttribute("WeaponType") == "Demon Fruit" or lcr ~= nil then
+return t, lcr
+end
 end
 end
 local bp = player:FindFirstChild("Backpack")
 if bp then
 local hum = getHum(c)
 for _, t in ipairs(bp:GetChildren()) do
-if isFruitTool(t) then
+if t:IsA("Tool") and not t:FindFirstChild("EatRemote") then
+local lcr = getCachedLeftClickRemote(t)
+if t.ToolTip == "Blox Fruit" or t:GetAttribute("WeaponType") == "Demon Fruit" or lcr ~= nil then
 if equipIfNeeded and hum and hum.Health > 0 then
 hum:EquipTool(t)
 local ev = t:FindFirstChild("EquipEvent")
 if ev and ev:IsA("RemoteEvent") then
-pcall(function() ev:FireServer(true) end)
+pcall(ev.FireServer, ev, true)
 end
 end
-return t, t:FindFirstChild("LeftClickRemote", true)
+return t, lcr
+end
 end
 end
 end
@@ -2989,8 +3016,11 @@ return cachedSendHitsFn or nil
 end
 local function getAuraTargetsCached(maxRange, includeMobs, includePlayers)
 local now = os.clock()
-local key = tostring(maxRange) .. ":" .. tostring(includeMobs) .. ":" .. tostring(includePlayers)
-if runtime.auraTargetCache and runtime.auraTargetCacheKey == key and (now - runtime.auraTargetCacheAt) < 0.02 then
+if runtime.auraTargetCache
+and runtime.auraTargetCacheRange == maxRange
+and runtime.auraTargetCacheMobs == includeMobs
+and runtime.auraTargetCachePlayers == includePlayers
+and (now - runtime.auraTargetCacheAt) < 0.02 then
 table.clear(auraValidScratch)
 local n = 0
 local cached = runtime.auraTargetCache
@@ -3005,7 +3035,9 @@ return auraValidScratch
 end
 local fresh = getAuraTargetsInto(maxRange, includeMobs, includePlayers, auraCacheScratch, auraCachePool)
 runtime.auraTargetCache = fresh
-runtime.auraTargetCacheKey = key
+runtime.auraTargetCacheRange = maxRange
+runtime.auraTargetCacheMobs = includeMobs
+runtime.auraTargetCachePlayers = includePlayers
 runtime.auraTargetCacheAt = now
 return fresh
 end
@@ -3081,13 +3113,9 @@ end
 end
 runtime.auraComboIndex = (runtime.auraComboIndex % 4) + 1
 if useEncodeAtk then
-pcall(function()
-runtime.proxyRemote:FireServer(atkN, arg2, attackDur, runtime.auraComboIndex)
-end)
+pcall(runtime.proxyRemote.FireServer, runtime.proxyRemote, atkN, arg2, attackDur, runtime.auraComboIndex)
 elseif runtime.attackRemoteDirect then
-pcall(function()
-runtime.attackRemoteDirect:FireServer(attackDur, runtime.auraComboIndex)
-end)
+pcall(runtime.attackRemoteDirect.FireServer, runtime.attackRemoteDirect, attackDur, runtime.auraComboIndex)
 end
 local sent = false
 if sendHits then
@@ -3095,9 +3123,7 @@ sent = pcall(sendHits, firstPart, auraOtherScratch)
 end
 if not sent and runtime.hitRemoteDirect then
 local hitToken = generateHitId()
-pcall(function()
-runtime.hitRemoteDirect:FireServer(firstPart, auraOtherScratch, nil, hitToken)
-end)
+pcall(runtime.hitRemoteDirect.FireServer, runtime.hitRemoteDirect, firstPart, auraOtherScratch, nil, hitToken)
 end
 if not isBuddha and poolCount > 1 then
 auraPrimaryCursor = (auraPrimaryCursor % poolCount) + 1
@@ -3110,9 +3136,7 @@ sent2 = pcall(sendHits, secondPart, EMPTY_MELEE_LIST)
 end
 if not sent2 and runtime.hitRemoteDirect then
 local hitToken2 = generateHitId()
-pcall(function()
-runtime.hitRemoteDirect:FireServer(secondPart, EMPTY_MELEE_LIST, nil, hitToken2)
-end)
+pcall(runtime.hitRemoteDirect.FireServer, runtime.hitRemoteDirect, secondPart, EMPTY_MELEE_LIST, nil, hitToken2)
 end
 end
 end
@@ -3139,13 +3163,9 @@ end
 end
 runtime.auraComboIndex = (runtime.auraComboIndex % 4) + 1
 if useEncodeAtk then
-pcall(function()
-runtime.proxyRemote:FireServer(atkN, arg2, dur, runtime.auraComboIndex)
-end)
+pcall(runtime.proxyRemote.FireServer, runtime.proxyRemote, atkN, arg2, dur, runtime.auraComboIndex)
 elseif runtime.attackRemoteDirect then
-pcall(function()
-runtime.attackRemoteDirect:FireServer(dur, runtime.auraComboIndex)
-end)
+pcall(runtime.attackRemoteDirect.FireServer, runtime.attackRemoteDirect, dur, runtime.auraComboIndex)
 end
 local sent = false
 if sendHits then
@@ -3153,9 +3173,7 @@ sent = pcall(sendHits, hitPart, EMPTY_HIT_LIST)
 end
 if not sent and runtime.hitRemoteDirect then
 local hitToken = generateHitId()
-pcall(function()
-runtime.hitRemoteDirect:FireServer(hitPart, EMPTY_HIT_LIST, nil, hitToken)
-end)
+pcall(runtime.hitRemoteDirect.FireServer, runtime.hitRemoteDirect, hitPart, EMPTY_HIT_LIST, nil, hitToken)
 sent = true
 end
 return sent
@@ -3170,7 +3188,7 @@ return
 end
 end
 local now = os.clock()
-local minInterval = math.max(tonumber(cfg.auraDelay) or 0, 0.025)
+local minInterval = math.max(tonumber(cfg.auraDelay) or 0.1, 0.05)
 if (now - runtime.lastHitTime) < minInterval then return end
 runtime.lastHitTime = now
 local targets = getAuraTargetsCached(math.min(cfg.auraRadius or 500, 500), cfg.auraTargetMobs, cfg.auraTargetPlayers)
@@ -3188,16 +3206,59 @@ return aimVec.Unit
 end
 return hrp.CFrame.LookVector
 end
-local function performFruitAura(forceRun)
-if not forceRun then
-if not cfg.auraFruitEnabled then return end
-if cfg.smartMasteryEnabled and runtime.masteryFinishActive and cfg.masteryFinishWeapon ~= "Blox Fruit" then
-return
+local fruitPoolScratch = {}
+local fruitDistinctScratch = {}
+local fruitDistinctPool = {}
+local function pickFruitTargetAndDir(hrp, targets)
+table.clear(fruitPoolScratch)
+local poolCount = 0
+for i = 1, #targets do
+local t = targets[i]
+if t.dist <= 75 then
+poolCount += 1
+fruitPoolScratch[poolCount] = t
 end
 end
-local now = os.clock()
-if now - runtime.lastFruitAttack < math.max(cfg.auraFruitDelay, 0.035) then return end
-local ok, err = pcall(function()
+local pool = (poolCount > 0) and fruitPoolScratch or targets
+local pickedTarget = pool[1]
+local pickedDir = nil
+if cfg.fruitSweep360 and #pool > 1 then
+table.clear(fruitDistinctScratch)
+local dCount = 0
+for i = 1, #pool do
+local t = pool[i]
+if t.part and t.part.Parent then
+local dir = computeFruitAimDir(hrp, t.part.Position)
+local dup = false
+for j = 1, dCount do
+if dir:Dot(fruitDistinctScratch[j].dir) > 0.85 then dup = true break end
+end
+if not dup then
+dCount += 1
+local entry = fruitDistinctPool[dCount]
+if not entry then
+entry = {}
+fruitDistinctPool[dCount] = entry
+end
+entry.target = t
+entry.dir = dir
+fruitDistinctScratch[dCount] = entry
+if dCount >= 8 then break end
+end
+end
+end
+if dCount > 0 then
+runtime.fruitSweepCursor = ((runtime.fruitSweepCursor or 0) % dCount) + 1
+local entry = fruitDistinctScratch[runtime.fruitSweepCursor]
+pickedTarget = entry.target
+pickedDir = entry.dir
+end
+elseif pickedTarget and pickedTarget.part and pickedTarget.part.Parent then
+pickedDir = computeFruitAimDir(hrp, pickedTarget.part.Position)
+end
+return pickedTarget, pickedDir
+end
+local function performFruitAuraBody(forceRun, now)
 local c = getChar()
 local hrp = getHRP(c)
 local hum = getHum(c)
@@ -3205,7 +3266,7 @@ if not c or not hrp or not hum or hum.Health <= 0 then
 runtime.lastFruitDebug = "no_char"
 return
 end
-local targets = getAuraTargets(cfg.auraFruitRadius, cfg.auraTargetMobs, cfg.auraTargetPlayers)
+local targets = getAuraTargetsCached(cfg.auraFruitRadius, cfg.auraTargetMobs, cfg.auraTargetPlayers)
 if #targets == 0 then
 runtime.lastFruitDebug = "no_target"
 return
@@ -3217,41 +3278,6 @@ return
 end
 runtime.lastFruitAttack = now
 local skillIdx = math.clamp(tonumber(cfg.fruitSelectedSkill) or 1, 1, 5)
-local function pickFruitTargetAndDir()
-local pool = {}
-for i = 1, #targets do
-if targets[i].dist <= 75 then table.insert(pool, targets[i]) end
-end
-if #pool == 0 then pool = targets end
-local pickedTarget = pool[1]
-local pickedDir = nil
-if cfg.fruitSweep360 and #pool > 1 then
-local distinct = {}
-for i = 1, #pool do
-local t = pool[i]
-if t.part and t.part.Parent then
-local dir = computeFruitAimDir(hrp, t.part.Position)
-local dup = false
-for j = 1, #distinct do
-if dir:Dot(distinct[j].dir) > 0.85 then dup = true break end
-end
-if not dup then
-table.insert(distinct, { target = t, dir = dir })
-if #distinct >= 8 then break end
-end
-end
-end
-if #distinct > 0 then
-runtime.fruitSweepCursor = ((runtime.fruitSweepCursor or 0) % #distinct) + 1
-local entry = distinct[runtime.fruitSweepCursor]
-pickedTarget = entry.target
-pickedDir = entry.dir
-end
-elseif pickedTarget and pickedTarget.part and pickedTarget.part.Parent then
-pickedDir = computeFruitAimDir(hrp, pickedTarget.part.Position)
-end
-return pickedTarget, pickedDir
-end
 local isMovesetV2Tap = (tool:GetAttribute("MovesetV2") == true)
 and (tool:GetAttribute("CooldownTAP") ~= nil or tool.Name == "Light-Light" or tool.Name == "Dark-Dark")
 local v2Event = isMovesetV2Tap and tool:FindFirstChild("RemoteEvent") or nil
@@ -3260,7 +3286,7 @@ if leftClickRemote and leftClickRemote:IsA("RemoteEvent") then
 groundRayParams.FilterDescendantsInstances = { c }
 local rayDist = hum.HipHeight + hrp.Size.Y * 0.5 + 4
 local onGround = workspace:Raycast(hrp.Position, Vector3.new(0, -rayDist, 0), groundRayParams) ~= nil
-local pickedTarget, pickedDir = pickFruitTargetAndDir()
+local pickedTarget, pickedDir = pickFruitTargetAndDir(hrp, targets)
 if pickedDir then
 leftClickRemote:FireServer(pickedDir, skillIdx, onGround)
 end
@@ -3269,7 +3295,7 @@ runtime.lastFruitDebug = string.format("fired_lcr(s%d):%s->%s", skillIdx, tostri
 elseif v2Event and v2Event:IsA("RemoteEvent") and v2Func and v2Func:IsA("RemoteFunction") then
 if tool.Parent ~= c then
 if forceRun or cfg.autoEquipFruit then
-pcall(function() hum:EquipTool(tool) end)
+pcall(hum.EquipTool, hum, tool)
 runtime.lastFruitDebug = "equipping_v2:" .. tostring(tool.Name)
 else
 runtime.lastFruitDebug = "need_equip_v2:" .. tostring(tool.Name)
@@ -3277,7 +3303,7 @@ end
 return
 end
 if (runtime.fruitTapInFlight or 0) >= 2 then return end
-local pickedTarget, pickedDir = pickFruitTargetAndDir()
+local pickedTarget, pickedDir = pickFruitTargetAndDir(hrp, targets)
 if not (pickedTarget and pickedTarget.part and pickedTarget.part.Parent and pickedDir) then return end
 local aimPos = pickedTarget.part.Position
 runtime.fruitTapInFlight = (runtime.fruitTapInFlight or 0) + 1
@@ -3287,7 +3313,7 @@ if type(bowEnds) == "number" and workspace:GetServerTimeNow() < bowEnds then
 v2Event:FireServer(true)
 v2Event:FireServer(aimPos)
 task.spawn(function()
-pcall(function() v2Func:InvokeServer("TAP", "Bow", false) end)
+pcall(v2Func.InvokeServer, v2Func, "TAP", "Bow", false)
 runtime.fruitTapInFlight = math.max((runtime.fruitTapInFlight or 1) - 1, 0)
 end)
 else
@@ -3296,14 +3322,14 @@ local comboIdx = runtime.fruitTapCombo
 v2Event:FireServer(false)
 v2Event:FireServer(aimPos)
 task.spawn(function()
-pcall(function() v2Func:InvokeServer("TAP", pickedDir, comboIdx) end)
+pcall(v2Func.InvokeServer, v2Func, "TAP", pickedDir, comboIdx)
 runtime.fruitTapInFlight = math.max((runtime.fruitTapInFlight or 1) - 1, 0)
 end)
 end
 elseif tool.Name == "Dark-Dark" then
 v2Event:FireServer(aimPos)
 task.spawn(function()
-pcall(function() v2Func:InvokeServer("TAP", pickedDir) end)
+pcall(v2Func.InvokeServer, v2Func, "TAP", pickedDir)
 runtime.fruitTapInFlight = math.max((runtime.fruitTapInFlight or 1) - 1, 0)
 end)
 else
@@ -3311,7 +3337,7 @@ runtime.fruitTapCombo = ((runtime.fruitTapCombo or 0) % 4) + 1
 local comboIdx = runtime.fruitTapCombo
 v2Event:FireServer(aimPos)
 task.spawn(function()
-pcall(function() v2Func:InvokeServer("TAP", pickedDir, comboIdx) end)
+pcall(v2Func.InvokeServer, v2Func, "TAP", pickedDir, comboIdx)
 runtime.fruitTapInFlight = math.max((runtime.fruitTapInFlight or 1) - 1, 0)
 end)
 end
@@ -3322,7 +3348,17 @@ fireCombatControllerHit(targets, tool)
 runtime.fruitFires = (runtime.fruitFires or 0) + 1
 runtime.lastFruitDebug = "fired_cc:" .. tostring(tool.Name) .. "->" .. tostring(targets[1].model.Name)
 end
-end)
+end
+local function performFruitAura(forceRun)
+if not forceRun then
+if not cfg.auraFruitEnabled then return end
+if cfg.smartMasteryEnabled and runtime.masteryFinishActive and cfg.masteryFinishWeapon ~= "Blox Fruit" then
+return
+end
+end
+local now = os.clock()
+if now - runtime.lastFruitAttack < math.max(cfg.auraFruitDelay, 0.035) then return end
+local ok, err = pcall(performFruitAuraBody, forceRun, now)
 if not ok then
 runtime.lastFruitDebug = "err:" .. tostring(err)
 end
@@ -3420,6 +3456,16 @@ if not Net or not shootTypes then return end
 local shootGunEv = Net:RemoteEvent("ShootGunEvent")
 if not shootGunEv then return end
 local wrapFn = (type(newcclosure) == "function") and newcclosure or function(f) return f end
+local cachedEffectMod = nil
+local function playGunM1Effect(a1)
+if cachedEffectMod == nil then
+local okE, eff = pcall(function() return require(ReplicatedStorage.Effect) end)
+cachedEffectMod = (okE and eff) or false
+end
+if cachedEffectMod and type(cachedEffectMod.new) == "function" then
+pcall(function() cachedEffectMod.new("Gun_M1.RequestM1"):play(a1) end)
+end
+end
 local function getStyle2Target(a1, a2)
 if type(a1) ~= "table" or a1.AttackerIsMob then return nil, nil end
 local gl = _G.J4F_PVP_GUN_LOCK
@@ -3452,11 +3498,7 @@ pcall(function()
 cu:ApplyDamageHighlight(targetRig, a1.AttackerCharacter or player.Character, (type(a2) == "table" and a2.Name) or "Gun", "Gun")
 end)
 end
-task.spawn(function()
-pcall(function()
-require(ReplicatedStorage.Effect).new("Gun_M1.RequestM1"):play(a1)
-end)
-end)
+task.spawn(playGunM1Effect, a1)
 return
 end
 return oldSingle(a1, a2)
@@ -3485,11 +3527,7 @@ pcall(function()
 cu:ApplyDamageHighlight(targetRig, a1.AttackerCharacter or player.Character, (type(a2) == "table" and a2.Name) or "Gun", "Gun")
 end)
 end
-task.spawn(function()
-pcall(function()
-require(ReplicatedStorage.Effect).new("Gun_M1.RequestM1"):play(a1)
-end)
-end)
+task.spawn(playGunM1Effect, a1)
 return
 end
 return oldShotgun(a1, a2)
@@ -4442,6 +4480,44 @@ end
 return list
 end
 Hub.getPvpPlayerNames = getPvpPlayerNames
+local pvpPartCache = setmetatable({}, { __mode = "k" })
+local function getCachedRigParts(model)
+if not model then return nil, nil, nil, nil end
+local entry = pvpPartCache[model]
+if not entry then
+entry = {}
+pvpPartCache[model] = entry
+end
+local hrp = entry.hrp
+if not (hrp and hrp.Parent == model) then
+hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+entry.hrp = hrp
+end
+local hum = entry.hum
+if not (hum and hum.Parent == model) then
+hum = model:FindFirstChildOfClass("Humanoid")
+entry.hum = hum
+end
+local head = entry.head
+if head == nil or (head ~= false and head.Parent ~= model) then
+head = model:FindFirstChild("Head") or false
+entry.head = head
+end
+local torso = entry.torso
+if torso == nil or (torso ~= false and torso.Parent ~= model) then
+torso = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or false
+entry.torso = torso
+end
+return hrp, hum, (head or nil), (torso or nil)
+end
+local function syncPvpModeFlags()
+local prioMode = tostring(cfg.pvpTargetPriority or "Gan Chuot (FOV)")
+runtime.pvpPrioNearest = prioMode:find("Nearest", 1, true) ~= nil
+runtime.pvpPrioLowest = prioMode:find("Lowest", 1, true) ~= nil
+runtime.pvpGunStyle2 = tostring(cfg.pvpGunM1Style or ""):find("Style 2", 1, true) ~= nil
+end
+Hub.syncPvpModeFlags = syncPvpModeFlags
+syncPvpModeFlags()
 local function isValidPvpPlayer(p)
 if not p or p == player or not p.Character then return false, nil, nil end
 local isBlacklisted = false
@@ -4452,49 +4528,53 @@ end
 if cfg.pvpIgnoreTeamAllies and not isBlacklisted and isPlayerAlly(p) then return false, nil, nil end
 local c = p.Character
 if cfg.pvpIgnoreSafeZone and isTargetInSafeZone(c) then return false, nil, nil end
-local pHRP = c:FindFirstChild("HumanoidRootPart")
-local pHum = c:FindFirstChildOfClass("Humanoid")
+local pHRP, pHum, pHead, pTorso = getCachedRigParts(c)
 if not pHRP or not pHum or pHum.Health <= 0 or pHum:GetState() == Enum.HumanoidStateType.Dead then
 return false, nil, nil
 end
-return true, pHRP, pHum, isBlacklisted
+return true, pHRP, pHum, isBlacklisted, pHead, pTorso
 end
-local function getFovCenter(cam)
+local function getFovCenterXY(cam)
 if cam and (cfg.pvpFovCenter or UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter) then
 local vp = cam.ViewportSize
-return Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+return vp.X * 0.5, vp.Y * 0.5
 end
-return UserInputService:GetMouseLocation()
+local loc = UserInputService:GetMouseLocation()
+return loc.X, loc.Y
+end
+Hub.getFovCenterXY = getFovCenterXY
+local function getFovCenter(cam)
+local cx, cy = getFovCenterXY(cam)
+return Vector2.new(cx, cy)
 end
 Hub.getFovCenter = getFovCenter
-local function getTargetFovDistSq(model, hrp, cam, refX, refY, fovSq)
-local bestDistSq = math.huge
-local function checkPart(part)
-if not (part and part:IsA("BasePart")) then return end
+local function fovPartDistSq(part, cam, refX, refY)
+if not (part and part:IsA("BasePart")) then return math.huge end
 local sp = cam:WorldToViewportPoint(part.Position)
 if sp.Z > 0 then
 local dx = sp.X - refX
 local dy = sp.Y - refY
-local dSq = dx * dx + dy * dy
-if dSq < bestDistSq then
-bestDistSq = dSq
+return dx * dx + dy * dy
 end
+return math.huge
 end
+local function getTargetFovDistSq(hrp, head, torso, cam, refX, refY, fovSq)
+local best = fovPartDistSq(hrp, cam, refX, refY)
+if head and head ~= hrp then
+local d = fovPartDistSq(head, cam, refX, refY)
+if d < best then best = d end
 end
-checkPart(hrp)
-if model then
-local head = model:FindFirstChild("Head")
-if head and head ~= hrp then checkPart(head) end
-local torso = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso")
-if torso and torso ~= hrp then checkPart(torso) end
+if torso and torso ~= hrp then
+local d = fovPartDistSq(torso, cam, refX, refY)
+if d < best then best = d end
 end
-if bestDistSq <= fovSq then
-return bestDistSq
+if best <= fovSq then
+return best
 end
 return nil
 end
-local function findPvpTarget()
-local cam = workspace.CurrentCamera
+local function findPvpTarget(camArg, refXArg, refYArg)
+local cam = camArg or workspace.CurrentCamera
 local myHRP = getHRP()
 if not cam or not myHRP then return nil, nil, nil end
 if cfg.pvpTargetName and cfg.pvpTargetName ~= "Auto (Gan Chuot)" then
@@ -4503,21 +4583,22 @@ local ok, pHRP, pHum = isValidPvpPlayer(chosen)
 if ok then return chosen, pHRP, pHum end
 return nil, nil, nil
 end
-local refPoint = getFovCenter(cam)
-local refX, refY = refPoint.X, refPoint.Y
+local refX, refY = refXArg, refYArg
+if refX == nil or refY == nil then
+refX, refY = getFovCenterXY(cam)
+end
 local fovLimit = cfg.pvpFovRadius or 220
 local fovSq = fovLimit * fovLimit
-local prioMode = tostring(cfg.pvpTargetPriority or "Gan Chuot (FOV)")
-local useNearest = prioMode:find("Nearest") ~= nil
-local useLowestHp = prioMode:find("Lowest") ~= nil
+local useNearest = (runtime.pvpPrioNearest == true)
+local useLowestHp = (runtime.pvpPrioLowest == true)
 local bestP, bestHRP, bestHum, bestScore = nil, nil, nil, math.huge
 local bestBlackP, bestBlackHRP, bestBlackHum, bestBlackScore = nil, nil, nil, math.huge
 for _, p in ipairs(Players:GetPlayers()) do
-local ok, pHRP, pHum, isBlacklisted = isValidPvpPlayer(p)
+local ok, pHRP, pHum, isBlacklisted, pHead, pTorso = isValidPvpPlayer(p)
 if ok then
 local worldDist = (myHRP.Position - pHRP.Position).Magnitude
 if worldDist <= 1200 then
-local distSq = getTargetFovDistSq(p.Character, pHRP, cam, refX, refY, fovSq)
+local distSq = getTargetFovDistSq(pHRP, pHead, pTorso, cam, refX, refY, fovSq)
 if distSq then
 local score = useLowestHp and pHum.Health or (useNearest and worldDist or distSq)
 if isBlacklisted then
@@ -4539,12 +4620,11 @@ for _, e in ipairs(enemies:GetChildren()) do
 if e:IsA("Model") then
 local lower = e.Name:lower()
 if not (lower:find("shadow") or lower:find("blank")) then
-local eHRP = e:FindFirstChild("HumanoidRootPart") or e.PrimaryPart
-local eHum = e:FindFirstChildOfClass("Humanoid")
+local eHRP, eHum, eHead, eTorso = getCachedRigParts(e)
 if eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
 local worldDist = (myHRP.Position - eHRP.Position).Magnitude
 if worldDist <= 1200 then
-local distSq = getTargetFovDistSq(e, eHRP, cam, refX, refY, fovSq)
+local distSq = getTargetFovDistSq(eHRP, eHead, eTorso, cam, refX, refY, fovSq)
 if distSq then
 local score = useLowestHp and eHum.Health or (useNearest and worldDist or distSq)
 if score < bestScore then
@@ -4713,6 +4793,22 @@ gui = sg, ring = ring, stroke = stroke,
 SetVisible = function(_, vis)
 vis = (vis == true)
 if lastVisible ~= vis then lastVisible = vis; ring.Visible = vis end
+end,
+UpdateXY = function(_, cxRaw, cyRaw, radius, color, visible)
+visible = (visible == true)
+if lastVisible ~= visible then lastVisible = visible; ring.Visible = visible end
+if not visible then return end
+if cxRaw and cyRaw then
+local cx = math.floor(cxRaw + 0.5)
+local cy = math.floor(cyRaw + 0.5)
+if cx ~= lastX or cy ~= lastY then lastX, lastY = cx, cy; ring.Position = UDim2.fromOffset(cx, cy) end
+end
+if radius and radius ~= lastRadius then
+lastRadius = radius
+local d = math.floor(radius * 2 + 0.5)
+ring.Size = UDim2.fromOffset(d, d)
+end
+if color and color ~= lastColor then lastColor = color; stroke.Color = color end
 end,
 Update = function(_, center, radius, color, visible)
 visible = (visible == true)
@@ -5395,8 +5491,10 @@ end
 if #clusters == 0 then return nil, 0, 0 end
 local st = runtime.patrolState[patrolKey]
 if not st then
-st = { idx = 1, arrivedAt = 0, locked = false }
+st = { idx = 1, arrivedAt = 0, locked = false, lastUsed = os.clock() }
 runtime.patrolState[patrolKey] = st
+else
+st.lastUsed = os.clock()
 end
 if st.idx < 1 or st.idx > #clusters then
 st.idx = 1
@@ -7452,6 +7550,35 @@ if cur and PRESENT_EXCLUDE_ROOTS[cur.Name] then return true end
 if cur and cur:IsA("Model") and Players:GetPlayerFromCharacter(cur) then return true end
 return false
 end
+local function detachPresentHighlightWatchers()
+local conns = runtime.presentHighlightConns
+if conns then
+for i = 1, #conns do
+pcall(function() conns[i]:Disconnect() end)
+end
+table.clear(conns)
+end
+if runtime.presentHighlightCache then
+table.clear(runtime.presentHighlightCache)
+end
+end
+local function ensurePresentHighlightWatchers()
+if #runtime.presentHighlightConns > 0 then return end
+local cache = runtime.presentHighlightCache
+local function trackInst(d)
+if d:IsA("Highlight") or d:IsA("SelectionBox") then
+cache[d] = true
+end
+end
+local roots = { workspace, Lighting, player:FindFirstChild("PlayerGui") }
+for _, r in ipairs(roots) do
+if r then
+local ok, conn = pcall(function() return r.DescendantAdded:Connect(trackInst) end)
+if ok and conn then table.insert(runtime.presentHighlightConns, conn) end
+end
+end
+end
+local PRESENT_GIFT_FOLDERS = { "Presents", "ChristmasPresents", "Gifts", "ChristmasGifts", "DroppedPresents", "DroppedGifts" }
 local function findHighlightedPresent(padPos)
 local bestObj, bestPart, bestPos, bestDist = nil, nil, nil, math.huge
 local function consider(obj, maxDist)
@@ -7470,14 +7597,52 @@ if d <= maxDist and d < bestDist then
 bestDist = d; bestObj = obj; bestPart = part; bestPos = part.Position
 end
 end
-local searchRoots = { workspace, Lighting, player:FindFirstChild("PlayerGui") }
-for _, root in ipairs(searchRoots) do
-if root then
-for _, d in ipairs(root:GetDescendants()) do
-if (d:IsA("Highlight") or d:IsA("SelectionBox")) and d.Enabled ~= false then
+local hlCache = runtime.presentHighlightCache
+if hlCache then
+for d in pairs(hlCache) do
+if not d or not d.Parent then
+hlCache[d] = nil
+elseif d.Enabled ~= false then
 local target = d.Adornee or d.Parent
-if target and target ~= root then
+if target then
 consider(target, 450)
+end
+end
+end
+end
+if not bestObj then
+for _, d in ipairs(Lighting:GetDescendants()) do
+if (d:IsA("Highlight") or d:IsA("SelectionBox")) and d.Enabled ~= false then
+hlCache[d] = true
+local target = d.Adornee or d.Parent
+if target and target ~= Lighting then consider(target, 450) end
+end
+end
+local pad = workspace:FindFirstChild("PresentPad")
+if pad then
+for _, d in ipairs(pad:GetDescendants()) do
+if (d:IsA("Highlight") or d:IsA("SelectionBox")) and d.Enabled ~= false then
+hlCache[d] = true
+local target = d.Adornee or d.Parent
+if target then consider(target, 450) end
+end
+end
+end
+for _, ch in ipairs(workspace:GetChildren()) do
+local hl = ch:FindFirstChildOfClass("Highlight") or ch:FindFirstChildOfClass("SelectionBox")
+if hl and hl.Enabled ~= false then
+hlCache[hl] = true
+consider(hl.Adornee or ch, 450)
+end
+end
+for _, fName in ipairs(PRESENT_GIFT_FOLDERS) do
+local f = workspace:FindFirstChild(fName)
+if f then
+for _, ch in ipairs(f:GetChildren()) do
+local hl = ch:FindFirstChildOfClass("Highlight") or ch:FindFirstChildOfClass("SelectionBox")
+if hl and hl.Enabled ~= false then
+hlCache[hl] = true
+consider(hl.Adornee or ch, 450)
 end
 end
 end
@@ -7485,7 +7650,7 @@ end
 end
 if bestObj then return bestObj, bestPart, bestPos end
 local containers = { workspace }
-for _, fName in ipairs({ "Presents", "ChristmasPresents", "Gifts", "ChristmasGifts", "DroppedPresents", "DroppedGifts" }) do
+for _, fName in ipairs(PRESENT_GIFT_FOLDERS) do
 local f = workspace:FindFirstChild(fName)
 if f then table.insert(containers, f) end
 end
@@ -7506,6 +7671,7 @@ end
 return bestObj, bestPart, bestPos
 end
 function features.resetPresentDropState()
+detachPresentHighlightWatchers()
 runtime.presentDropOverrideActive = false
 runtime.presentDropMovePos = nil
 runtime.presentDropStatus = nil
@@ -7526,6 +7692,7 @@ if runtime.presentDropOverrideActive then features.resetPresentDropState() end
 return false
 end
 runtime.presentDropOverrideActive = true
+ensurePresentHighlightWatchers()
 local c, hum = getChar(), getHum()
 if c and hum and Hub.isCharacterSeated and Hub.isCharacterSeated(c, hum) and Hub.standFromBoat then
 Hub.standFromBoat(hum)
@@ -10642,6 +10809,47 @@ and (os.clock() - runtime.hopLastScanTime) >= 90 then
 table.clear(runtime.hopScannedServers)
 end
 end
+function Hub.pruneRuntimeCaches()
+local now = os.clock()
+if runtime.autoCandySkipSpills then
+for k, exp in pairs(runtime.autoCandySkipSpills) do
+if type(exp) ~= "number" or now >= exp then runtime.autoCandySkipSpills[k] = nil end
+end
+end
+if runtime.webhookSentCache then
+for k, ts in pairs(runtime.webhookSentCache) do
+if type(ts) ~= "number" or (now - ts) > 1200 then runtime.webhookSentCache[k] = nil end
+end
+end
+if runtime.fruitStoreFailAt then
+for k, ts in pairs(runtime.fruitStoreFailAt) do
+if type(ts) ~= "number" or (now - ts) > 180 then runtime.fruitStoreFailAt[k] = nil end
+end
+end
+if runtime.giftStoreFailAt then
+for k, ts in pairs(runtime.giftStoreFailAt) do
+if type(ts) ~= "number" or (now - ts) > 180 then runtime.giftStoreFailAt[k] = nil end
+end
+end
+if runtime.patrolState then
+for k, st in pairs(runtime.patrolState) do
+if type(st) ~= "table" or (st.lastUsed and (now - st.lastUsed) > 300) then
+runtime.patrolState[k] = nil
+end
+end
+end
+local fb = state.fpsBoost
+if fb and fb.origSurfaceApps then
+for sa, origParent in pairs(fb.origSurfaceApps) do
+if not sa or not sa.Parent or not origParent or not origParent.Parent then
+fb.origSurfaceApps[sa] = nil
+if sa and sa.Parent and sa.Parent == fb.saStorage then
+pcall(function() sa:Destroy() end)
+end
+end
+end
+end
+end
 Hub.pruneHopHistory = pruneHopHistory
 Hub.scanServerBrowser = scanServerBrowser
 Hub.filterAndSortServers = filterAndSortServers
@@ -11778,6 +11986,8 @@ local storage = Instance.new("Folder")
 storage.Name = "J4F_SurfaceAppCache"
 fb.saStorage = storage
 end
+local cachedMapFolder = workspace:FindFirstChild("Map")
+local cachedWoFolder = workspace:FindFirstChild("_WorldOrigin")
 local function isTransientDesc(inst)
 local cur = inst
 while cur and cur.Parent and cur.Parent ~= workspace do
@@ -11786,14 +11996,18 @@ end
 return cur ~= nil and FPS_TRANSIENT_FOLDERS[cur.Name] == true
 end
 local function isUnderMap(inst)
-local map = workspace:FindFirstChild("Map")
-return map ~= nil and inst:IsDescendantOf(map)
+if not (cachedMapFolder and cachedMapFolder.Parent) then
+cachedMapFolder = workspace:FindFirstChild("Map")
+end
+return cachedMapFolder ~= nil and inst:IsDescendantOf(cachedMapFolder)
 end
 local function isWeatherInst(inst)
-local wo = workspace:FindFirstChild("_WorldOrigin")
-if wo and inst:IsDescendantOf(wo) then
+if not (cachedWoFolder and cachedWoFolder.Parent) then
+cachedWoFolder = workspace:FindFirstChild("_WorldOrigin")
+end
+if cachedWoFolder and inst:IsDescendantOf(cachedWoFolder) then
 local cur = inst
-while cur and cur.Parent ~= wo do
+while cur and cur.Parent ~= cachedWoFolder do
 cur = cur.Parent
 end
 if cur and FPS_WEATHER_FOLDERS[cur.Name] then return true end
@@ -11868,20 +12082,35 @@ end)
 end
 task.spawn(function()
 local scanned = 0
-local mapFolder = workspace:FindFirstChild("Map")
+local mapFolder = cachedMapFolder or workspace:FindFirstChild("Map")
 for _, top in ipairs(workspace:GetChildren()) do
 if not fb.active or not state.alive or fb.token ~= myToken then return end
 local trackOrig = not FPS_TRANSIENT_FOLDERS[top.Name]
 local inMap = (mapFolder ~= nil and top == mapFolder)
 disableEffect(top, trackOrig, inMap)
-local sub = top:GetDescendants()
+if inMap then
+for _, islandChild in ipairs(top:GetChildren()) do
+if not fb.active or not state.alive or fb.token ~= myToken then return end
+disableEffect(islandChild, trackOrig, true)
+local sub = islandChild:GetDescendants()
 for i = 1, #sub do
 if not fb.active or not state.alive or fb.token ~= myToken then return end
-disableEffect(sub[i], trackOrig, inMap)
+disableEffect(sub[i], trackOrig, true)
 scanned += 1
 if scanned % 800 == 0 then task.wait() end
 end
 sub = nil
+end
+else
+local sub = top:GetDescendants()
+for i = 1, #sub do
+if not fb.active or not state.alive or fb.token ~= myToken then return end
+disableEffect(sub[i], trackOrig, false)
+scanned += 1
+if scanned % 800 == 0 then task.wait() end
+end
+sub = nil
+end
 end
 end)
 else
@@ -11978,6 +12207,9 @@ postFX = postFX,
 vtMod = vtMod,
 fogBanksWasOn = fogBanksWasOn,
 childConn = nil,
+conns = {},
+hiddenParts = setmetatable({}, { __mode = "k" }),
+watchedFolders = setmetatable({}, { __mode = "k" }),
 }
 end
 local fogState = state.origFog
@@ -11986,6 +12218,44 @@ if fogState.vtMod and type(fogState.vtMod.set) == "function" then
 fogState.vtMod.set("FogBanks", false)
 end
 end)
+local function hideFogPart(part)
+if not (part and part:IsA("BasePart")) then return end
+if part.LocalTransparencyModifier ~= 1 then
+part.LocalTransparencyModifier = 1
+end
+if not fogState.hiddenParts[part] then
+fogState.hiddenParts[part] = true
+local c = part:GetPropertyChangedSignal("LocalTransparencyModifier"):Connect(function()
+if state.origFog and state.alive and part.Parent and part.LocalTransparencyModifier ~= 1 then
+part.LocalTransparencyModifier = 1
+end
+end)
+table.insert(fogState.conns, c)
+end
+end
+local function watchFogFolder(folder)
+if not folder or fogState.watchedFolders[folder] then return end
+fogState.watchedFolders[folder] = true
+for _, ch in ipairs(folder:GetDescendants()) do
+hideFogPart(ch)
+end
+local c = folder.DescendantAdded:Connect(function(inst)
+if state.origFog and state.alive then hideFogPart(inst) end
+end)
+table.insert(fogState.conns, c)
+end
+watchFogFolder(workspace:FindFirstChild("Fog"))
+watchFogFolder(workspace:FindFirstChild("FogBanks"))
+if not fogState.wsChildAttached then
+fogState.wsChildAttached = true
+local wc = workspace.ChildAdded:Connect(function(ch)
+if not state.origFog or not state.alive then return end
+if ch.Name == "Fog" or ch.Name == "FogBanks" then
+watchFogFolder(ch)
+end
+end)
+table.insert(fogState.conns, wc)
+end
 local function applyFogNow()
 if Lighting.FogEnd < 1e8 then Lighting.FogEnd = 1e9 end
 if Lighting.FogStart ~= 0 then Lighting.FogStart = 0 end
@@ -11999,22 +12269,6 @@ end
 end
 for fx in pairs(fogState.postFX) do
 if fx and fx.Parent and fx.Enabled then fx.Enabled = false end
-end
-local fogFolder = workspace:FindFirstChild("Fog")
-if fogFolder then
-for _, ch in ipairs(fogFolder:GetChildren()) do
-if ch:IsA("BasePart") and ch.LocalTransparencyModifier ~= 1 then
-ch.LocalTransparencyModifier = 1
-end
-end
-end
-local banksFolder = workspace:FindFirstChild("FogBanks")
-if banksFolder then
-for _, ch in ipairs(banksFolder:GetDescendants()) do
-if ch:IsA("BasePart") and ch.LocalTransparencyModifier ~= 1 then
-ch.LocalTransparencyModifier = 1
-end
-end
 end
 end
 if not fogState.childConn then
@@ -12043,6 +12297,12 @@ elseif state.origFog then
 local fogState = state.origFog
 pcall(function() RunService:UnbindFromRenderStep("J4F_RemoveFog") end)
 if fogState.childConn then pcall(function() fogState.childConn:Disconnect() end); fogState.childConn = nil end
+if fogState.conns then
+for i = 1, #fogState.conns do
+pcall(function() fogState.conns[i]:Disconnect() end)
+end
+table.clear(fogState.conns)
+end
 pcall(function()
 if fogState.vtMod and type(fogState.vtMod.set) == "function" then
 fogState.vtMod.set("FogBanks", fogState.fogBanksWasOn ~= false)
@@ -12060,15 +12320,15 @@ end
 for fx, origEnabled in pairs(fogState.postFX) do
 if fx and fx.Parent then fx.Enabled = origEnabled end
 end
+if fogState.hiddenParts then
+for part in pairs(fogState.hiddenParts) do
+if part and part.Parent then part.LocalTransparencyModifier = 0 end
+fogState.hiddenParts[part] = nil
+end
+end
 local fogFolder = workspace:FindFirstChild("Fog")
 if fogFolder then
 for _, ch in ipairs(fogFolder:GetChildren()) do
-if ch:IsA("BasePart") then ch.LocalTransparencyModifier = 0 end
-end
-end
-local banksFolder = workspace:FindFirstChild("FogBanks")
-if banksFolder then
-for _, ch in ipairs(banksFolder:GetDescendants()) do
 if ch:IsA("BasePart") then ch.LocalTransparencyModifier = 0 end
 end
 end
@@ -12414,6 +12674,7 @@ uiRefs.setRemoveKenEffect(cfg.removeKenEffectEnabled == true)
 uiRefs.setAfkRenderMode(cfg.afkRenderMode)
 features.syncAutoRejoin()
 features.syncAdminHop()
+if Hub.syncPvpModeFlags then Hub.syncPvpModeFlags() end
 if Hub.syncSilentAimHook then Hub.syncSilentAimHook() end
 if cfg.autoShootGunEnabled or cfg.smartMasteryEnabled then
 if Hub.ensureGunTargetHook then Hub.ensureGunTargetHook() end
@@ -12540,7 +12801,7 @@ SecMelee:CfgToggle("auraEnabled", "Aura Melee / Sword (Fast Attack)", nil, Hub.s
 SecMelee:CfgToggle("auraTargetMobs", "Danh Quai (Mobs)")
 SecMelee:CfgToggle("auraTargetPlayers", "Danh Nguoi Choi (PvP)")
 SecMelee:CfgSlider("auraRadius", "Aura Melee Range (Toi da 500)", 15, 500, 5)
-SecMelee:CfgSlider("auraDelay", "Aura Melee Delay (giay)", 0, 1.0, 0.01, nil, nil, { Float = true })
+SecMelee:CfgSlider("auraDelay", "Aura Melee Delay (giay)", 0.05, 1.0, 0.01, "Mac dinh 0.1s, toi thieu 0.05s", nil, { Float = true, MinClamp = 0.05 })
 SecMelee:CfgDropdown("auraSpeedStyle", "Kieu Toc Do Aura (Style)",
 { "Super Fast (3-Phase)", "Nhanh (Render + Heartbeat)", "Thuong (Heartbeat)" },
 "Super Fast chay 3 pha (RenderStepped + Stepped + Heartbeat), tach khoi gioi han FPS",
@@ -12617,6 +12878,12 @@ SecBuffs:CfgToggle("autoRaceV3Enabled", "Auto Race V3")
 SecBuffs:CfgToggle("autoActiveV4Enabled", "Auto Active Race V4", "Bat theo su kien day thanh RaceEnergy (tranh loi khi chet)", function(v) if v then Hub.tryActivateRaceV4(getChar()) end end)
 SecBuffs:CfgToggle("removeKenEffectEnabled", "Xoa Hieu Ung Mo Man Hinh Ken (Remove Observation Effect)", "Giu tam nhin ro khi bat Haki Quan Sat", uiRefs.setRemoveKenEffect)
 end)
+local function clearPvpTweenCache()
+runtime.pvpTweenCachedName = ""
+runtime.pvpTweenCachedPlr = nil
+runtime.pvpTweenCachedHRP = nil
+runtime.pvpTweenCachedHum = nil
+end
 local function onServerPlayerListChanged()
 if not state.alive then return end
 if Window and Window.Minimized then
@@ -12642,12 +12909,16 @@ SecAim:CfgDropdown("pvpGunM1Style", "Kieu Ban Thuong Sung (Gun M1)", {
 "Style 1: Thuong / Phong Bat (Raycast)",
 "Style 2: Khoa Cung FOV (100% Trung)",
 }, "Style 1: ban thuong theo huong aim (de phong bat, co the truot) | Style 2: muc tieu trong FOV + trong tam sung la 100% trung (khong lech dan / xuyen vat can)", function()
+if Hub.syncPvpModeFlags then Hub.syncPvpModeFlags() end
 Hub.syncSilentAimHook()
 end)
 SecAim:CfgDropdown("pvpTargetPriority", "Uu Tien Khoa Muc Tieu (Trong FOV)",
 { "Gan Chuot (FOV)", "Nearest (Gan Nhat)", "Lowest Health (Mau Thap Nhat)" },
 "Gan Chuot (mac dinh) | Nearest (gan nhan vat nhat) | Lowest Health (mau thap nhat)",
-function() runtime.pvpLastTargetScan = 0 end)
+function()
+if Hub.syncPvpModeFlags then Hub.syncPvpModeFlags() end
+runtime.pvpLastTargetScan = 0
+end)
 local pvpTargetDropdown = SecAim:Dropdown({
 Title = "Chon Muc Tieu",
 Values = Hub.getPvpPlayerNames(),
@@ -12731,11 +13002,15 @@ Callback = function(v)
 local s = extractDropdownSingle(v)
 if s and s:sub(1, 1) ~= "(" then
 cfg.pvpTweenTarget = s
+clearPvpTweenCache()
 end
 end,
 })
 SecTween:CfgToggle("pvpTweenEnabled", "Bat Tween Theo Player", "Bay bam theo nguoi choi da chon lien tuc (ke ca khi ho chet/hoi sinh); chi dung khi ban tu tat", function(v)
-if not v and Hub.stopActiveTween then Hub.stopActiveTween() end
+if not v then
+clearPvpTweenCache()
+if Hub.stopActiveTween then Hub.stopActiveTween() end
+end
 end, { NoAutoSave = true })
 local SecFilter = TabPvP:Section("Whitelist / Blacklist & Bo Loc")
 SecFilter:CfgToggle("pvpUseFilterList", "Bat Loc Whitelist / Blacklist", "Bat: khong aim Whitelist, uu tien aim Blacklist. Tat: bo qua ca 2 danh sach", function() runtime.pvpLastTargetScan = 0 end)
@@ -13735,12 +14010,38 @@ runtime.pvpEvading = false
 runtime.pvpEvadeReturnPos = nil
 end
 if not movedByHub and cfg.pvpTweenEnabled then
-local tName = tostring(cfg.pvpTweenTarget or "")
-local tPlr = (tName ~= "" and tName:sub(1, 1) ~= "(") and Players:FindFirstChild(tName) or nil
-local tChar = tPlr and tPlr.Character or nil
-local tHRP = tChar and tChar:FindFirstChild("HumanoidRootPart") or nil
-local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid") or nil
-if tHRP and tHRP.Parent and (not tHum or tHum.Health > 0) then
+local tName = cfg.pvpTweenTarget
+if type(tName) == "string" and tName ~= "" and tName:sub(1, 1) ~= "(" then
+local tPlr = runtime.pvpTweenCachedPlr
+local tHRP = runtime.pvpTweenCachedHRP
+local tHum = runtime.pvpTweenCachedHum
+if runtime.pvpTweenCachedName ~= tName or not (tPlr and tPlr.Parent == Players) then
+tPlr = Players:FindFirstChild(tName)
+runtime.pvpTweenCachedName = tName
+runtime.pvpTweenCachedPlr = tPlr
+tHRP = nil
+tHum = nil
+end
+if tPlr then
+local tChar = tPlr.Character
+if not tChar then
+tHRP = nil
+tHum = nil
+else
+if not (tHRP and tHRP.Parent == tChar) then
+tHRP = tChar:FindFirstChild("HumanoidRootPart")
+end
+if not (tHum and tHum.Parent == tChar) then
+tHum = tChar:FindFirstChildOfClass("Humanoid")
+end
+end
+else
+tHRP = nil
+tHum = nil
+end
+runtime.pvpTweenCachedHRP = tHRP
+runtime.pvpTweenCachedHum = tHum
+if tHRP and (not tHum or tHum.Health > 0) then
 if Hub.isCharacterSeated and Hub.isCharacterSeated(c, hum) and Hub.standFromBoat then
 Hub.standFromBoat(hum)
 end
@@ -13749,6 +14050,9 @@ Hub.releaseAllBroughtMobs()
 end
 stepMoveTowards(hrp, tHRP.Position + Vector3.new(0, 3, 0), cfg.tweenSpeed, dt, false)
 movedByHub = true
+end
+elseif runtime.pvpTweenCachedPlr ~= nil or runtime.pvpTweenCachedHRP ~= nil then
+clearPvpTweenCache()
 end
 end
 if not movedByHub and runtime.winterGachaOverrideActive and runtime.winterGachaMovePos then
@@ -14033,6 +14337,52 @@ setNoClip(false)
 end
 end
 end))
+local function isBoneMobName(n)
+for i = 1, #boneMobs do if n:find(boneMobs[i], 1, true) then return true end end
+return false
+end
+local function isCakeMobName(n)
+for i = 1, #cakeMobs do if n:find(cakeMobs[i], 1, true) then return true end end
+return false
+end
+local function findExactMobInList(name, list)
+if list then
+for i = 1, #list do
+local e = list[i]
+if e:IsA("Model") and e.Name:find(name, 1, true) then
+local hum = e:FindFirstChildOfClass("Humanoid")
+if hum and hum.Health > 0 and e:FindFirstChild("HumanoidRootPart") then return e end
+end
+end
+end
+for _, e in ipairs(ReplicatedStorage:GetChildren()) do
+if e:IsA("Model") and e.Name:find(name, 1, true) then
+local hum = e:FindFirstChildOfClass("Humanoid")
+if hum and hum.Health > 0 and e:FindFirstChild("HumanoidRootPart") then return e end
+end
+end
+return nil
+end
+local function scanBossList(list, myPos)
+if not list then return nil end
+local found, minDist = nil, math.huge
+for i = 1, #list do
+local e = list[i]
+if e:IsA("Model") then
+local clean = e.Name:gsub("%[.-%]", ""):match("^%s*(.-)%s*$")
+local full = (clean and runtime.masterBossList[clean]) or (e.Name:find("%[Boss%]") and e.Name)
+if full and (not cfg.customBossEnabled or cfg.selectedBosses[full]) then
+local hum = e:FindFirstChildOfClass("Humanoid")
+local eHRP = e:FindFirstChild("HumanoidRootPart")
+if hum and hum.Health > 0 and eHRP then
+local d = (myPos - eHRP.Position).Magnitude
+if d < minDist then minDist = d; found = e end
+end
+end
+end
+end
+return found
+end
 spawnLoop(isMobile and 0.6 or 0.4, function()
 local c = getChar()
 local myHRP = getHRP(c)
@@ -14118,28 +14468,15 @@ elseif runtime.extMoveModel ~= nil or runtime.extMovePos ~= nil or runtime.extSt
 runtime.extMoveModel = nil; runtime.extMovePos = nil; runtime.extStatusLabel = nil; runtime.seaEventTargetActive = false
 end
 end
+local enemiesFolder = workspace:FindFirstChild("Enemies")
+local enemiesList = nil
+if enemiesFolder and (cfg.autoBossEnabled or cfg.autoFarmBonesEnabled or cfg.autoKatakuriEnabled or cfg.autoRaidEnabled) then
+enemiesList = enemiesFolder:GetChildren()
+end
 if cfg.autoBossEnabled then
 features.refreshSpawnCache(false)
-local found, minDist = nil, math.huge
-local function scanBossContainer(container)
-if not container then return end
-for _, e in ipairs(container:GetChildren()) do
-if e:IsA("Model") then
-local clean = e.Name:gsub("%[.-%]", ""):match("^%s*(.-)%s*$")
-local full = (clean and runtime.masterBossList[clean]) or (e.Name:find("%[Boss%]") and e.Name)
-if full and (not cfg.customBossEnabled or cfg.selectedBosses[full]) then
-local hum = e:FindFirstChildOfClass("Humanoid")
-local eHRP = e:FindFirstChild("HumanoidRootPart")
-if hum and hum.Health > 0 and eHRP then
-local d = (myHRP.Position - eHRP.Position).Magnitude
-if d < minDist then minDist = d; found = e end
-end
-end
-end
-end
-end
-scanBossContainer(workspace:FindFirstChild("Enemies"))
-if not found then scanBossContainer(ReplicatedStorage) end
+local found = scanBossList(enemiesList, myHRP.Position)
+if not found then found = scanBossList(ReplicatedStorage:GetChildren(), myHRP.Position) end
 if found then
 runtime.autoBossTarget = found; runtime.lastBossDeadTime = 0
 else
@@ -14155,14 +14492,10 @@ end
 local nextPatrolPos, nextPatrolLabel = nil, nil
 if cfg.autoFarmBonesEnabled then
 local found, minDist = nil, math.huge
-local enemies = workspace:FindFirstChild("Enemies")
-local function isBoneMob(n)
-for _, m in ipairs(boneMobs) do if n:find(m, 1, true) then return true end end
-return false
-end
-if enemies then
-for _, e in ipairs(enemies:GetChildren()) do
-if isBoneMob(e.Name) then
+if enemiesList then
+for i = 1, #enemiesList do
+local e = enemiesList[i]
+if isBoneMobName(e.Name) then
 local hum = e:FindFirstChildOfClass("Humanoid")
 local eHRP = e:FindFirstChild("HumanoidRootPart")
 if hum and hum.Health > 0 and eHRP then
@@ -14199,24 +14532,9 @@ else
 runtime.autoEctoplasmTarget = nil
 end
 if cfg.autoKatakuriEnabled then
-local found = nil
-local enemies = workspace:FindFirstChild("Enemies")
 local map = workspace:FindFirstChild("Map")
 local mirror = map and map:FindFirstChild("MirrorDimension")
-local function findExact(name)
-for _, cont in ipairs({ enemies, ReplicatedStorage }) do
-if cont then
-for _, e in ipairs(cont:GetChildren()) do
-if e:IsA("Model") and e.Name:find(name, 1, true) then
-local hum = e:FindFirstChildOfClass("Humanoid")
-if hum and hum.Health > 0 and e:FindFirstChild("HumanoidRootPart") then return e end
-end
-end
-end
-end
-return nil
-end
-found = findExact("Cake Prince") or findExact("Dough King")
+local found = findExactMobInList("Cake Prince", enemiesList) or findExactMobInList("Dough King", enemiesList)
 if not found and mirror then
 local mPart = resolvePart(mirror)
 runtime.autoKatakuriTarget = nil
@@ -14228,13 +14546,10 @@ elseif found then
 features.resetPatrol("katakuri"); runtime.autoKatakuriTarget = found
 else
 local minDist = math.huge
-local function isCakeMob(n)
-for _, m in ipairs(cakeMobs) do if n:find(m, 1, true) then return true end end
-return false
-end
-if enemies then
-for _, e in ipairs(enemies:GetChildren()) do
-if isCakeMob(e.Name) then
+if enemiesList then
+for i = 1, #enemiesList do
+local e = enemiesList[i]
+if isCakeMobName(e.Name) then
 local hum = e:FindFirstChildOfClass("Humanoid")
 local eHRP = e:FindFirstChild("HumanoidRootPart")
 if hum and hum.Health > 0 and eHRP then
@@ -14313,9 +14628,9 @@ if nearestAnyInfo then runtime.raidLaneX = nearestAnyInfo.pos.X end
 end
 if raidSeconds then runtime.lastRaidSeconds = raidSeconds end
 local found, minDist = nil, math.huge
-local enemies = workspace:FindFirstChild("Enemies")
-if enemies then
-for _, e in ipairs(enemies:GetChildren()) do
+if enemiesList then
+for i = 1, #enemiesList do
+local e = enemiesList[i]
 local lower = e.Name:lower()
 if not (lower:find("shadow") or lower:find("blank")) then
 local hum = e:FindFirstChildOfClass("Humanoid")
@@ -14623,6 +14938,10 @@ if commF then pcall(function() commF:InvokeServer("EnablePvp") end) end
 end
 end
 Hub.clearHopCacheIfIdle()
+if (now - (runtime.lastCachePruneAt or 0)) >= 60 then
+runtime.lastCachePruneAt = now
+if Hub.pruneRuntimeCaches then Hub.pruneRuntimeCaches() end
+end
 if now % 300 < 1.2 then Hub.pruneHopHistory() end
 end)
 trackConn(RunService.RenderStepped:Connect(function()
@@ -14654,9 +14973,19 @@ return
 end
 runtime.pvpIdleCleaned = false
 local needTarget = cfg.pvpAimEnabled or cfg.pvpSpectateEnabled
+local cam = workspace.CurrentCamera
+local refX, refY = nil, nil
+if needTarget or cfg.pvpShowFov then
+if Hub.getFovCenterXY then
+refX, refY = Hub.getFovCenterXY(cam)
+else
+local loc = UserInputService:GetMouseLocation()
+refX, refY = loc.X, loc.Y
+end
+end
 local tPlayer, tHRP, tHum = nil, nil, nil
 if needTarget then
-tPlayer, tHRP, tHum = Hub.findPvpTarget()
+tPlayer, tHRP, tHum = Hub.findPvpTarget(cam, refX, refY)
 runtime.pvpCachedTarget, runtime.pvpCachedHRP, runtime.pvpCachedHum = tPlayer, tHRP, tHum
 runtime.pvpLastTargetScan = os.clock()
 else
@@ -14667,17 +14996,19 @@ local fov = runtime.pvpFovCircle
 if cfg.pvpShowFov then
 fov = Hub.ensureFovCircle()
 if fov then
-local cam = workspace.CurrentCamera
-local center = Hub.getFovCenter and Hub.getFovCenter(cam) or UserInputService:GetMouseLocation()
 local ringColor = (cfg.pvpAimEnabled and tPlayer) and Hub.ESP_COLORS.fovLocked or Hub.ESP_COLORS.fovIdle
-fov:Update(center, cfg.pvpFovRadius or 220, ringColor, true)
+if fov.UpdateXY then
+fov:UpdateXY(refX, refY, cfg.pvpFovRadius or 220, ringColor, true)
+else
+fov:Update(Vector2.new(refX, refY), cfg.pvpFovRadius or 220, ringColor, true)
+end
 end
 elseif fov then
 fov:SetVisible(false)
 end
 if cfg.pvpAimEnabled and tPlayer and tHRP then
 local predPos = Hub.getPredictedAimPos(tHRP)
-local isStyle2 = tostring(cfg.pvpGunM1Style or ""):find("Style 2", 1, true) ~= nil
+local isStyle2 = (runtime.pvpGunStyle2 == true)
 local gl = _G.J4F_PVP_GUN_LOCK
 if gl then
 gl.active = true
@@ -14694,7 +15025,6 @@ Hub.ensureSilentAimHook()
 _G.J4F_SILENT_STATE.active = true; _G.J4F_SILENT_STATE.pos = predPos; _G.J4F_SILENT_STATE.part = tHRP
 else
 _G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.part = nil
-local cam = workspace.CurrentCamera
 if cam and not cfg.pvpSpectateEnabled then
 local goalCF = CFrame.lookAt(cam.CFrame.Position, predPos)
 cam.CFrame = cam.CFrame:Lerp(goalCF, math.clamp(cfg.pvpCamSmooth or 0.35, 0.05, 1))
@@ -14760,6 +15090,8 @@ runtime.farmPatrolLabel = nil
 runtime.pvpEvading = false
 runtime.pvpCachedTarget = nil; runtime.pvpCachedHRP = nil; runtime.pvpCachedHum = nil
 runtime.pvpLastTargetScan = 0
+clearPvpTweenCache()
+if features.resetPresentDropState then features.resetPresentDropState() end
 if _G.J4F_SILENT_STATE then _G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.part = nil end
 if _G.J4F_PVP_GUN_LOCK then
 _G.J4F_PVP_GUN_LOCK.active = false; _G.J4F_PVP_GUN_LOCK.style2 = false
