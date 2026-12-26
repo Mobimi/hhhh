@@ -1,3 +1,14 @@
 name = "bf-stock-proxy"
 main = "worker.js"
-compatibility_date = "2026-01-01"
+compatibility_date = "2026-12-26"
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.01
