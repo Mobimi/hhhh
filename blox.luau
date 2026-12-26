@@ -507,6 +507,7 @@ fruitAimMode = "Auto (Ngang + 3D)",
 fruitSelectedSkill = 1,
 fruitSweep360 = true,
 autoShootGunEnabled = false,
+autoShootGunStyle = "Style 1: Thuong (Raycast)",
 autoEquipGun = false,
 autoShootGunRange = 300,
 fastM1Enabled = false,
@@ -765,6 +766,7 @@ auraTargetCachePlayers = nil,
 fruitConnection = nil,
 gunShootConnection = nil,
 lastGunShootAttempt = 0,
+gunFarmSilentToken = 0,
 gunGatlingStop = nil,
 cachedCombatUtil = nil,
 cachedCombatController = nil,
@@ -1084,7 +1086,7 @@ cfgMgr.PREF_KEYS = {
 "auraTargetMobs", "auraTargetPlayers", "auraRadius", "auraDelay", "auraSpeedStyle", "auraMode",
 "clickFastAttackRange", "clickFastAttackBurst",
 "autoEquipFruit", "auraFruitRadius", "auraFruitDelay", "fruitAimMode", "fruitSelectedSkill", "fruitSweep360",
-"autoEquipGun", "autoShootGunRange",
+"autoEquipGun", "autoShootGunRange", "autoShootGunStyle",
 "fastMeleeMultiplier", "fastFruitMultiplier",
 "autoSkillKeys", "autoSkillDelay",
 "masteryDrainWeapon", "masteryFinishWeapon", "masteryHpThreshold", "masteryUseM1", "masterySkillKeys",
@@ -3364,7 +3366,24 @@ runtime.lastFruitDebug = "err:" .. tostring(err)
 end
 end
 Hub.performFruitAura = performFruitAura
-_G.J4F_GUN_FARM_SILENT = { active = false, pos = nil }
+local gunFarmSilent = _G.J4F_GUN_FARM_SILENT or {}
+gunFarmSilent.active = false
+gunFarmSilent.style2 = false
+gunFarmSilent.part = nil
+gunFarmSilent.rig = nil
+gunFarmSilent.pos = nil
+_G.J4F_GUN_FARM_SILENT = gunFarmSilent
+local function clearGunFarmSilent()
+runtime.gunFarmSilentToken = (runtime.gunFarmSilentToken or 0) + 1
+local gf = _G.J4F_GUN_FARM_SILENT
+if gf then
+gf.active = false
+gf.style2 = false
+gf.part = nil
+gf.rig = nil
+gf.pos = nil
+end
+end
 local pvpGunLock = _G.J4F_PVP_GUN_LOCK or {}
 pvpGunLock.active = false
 pvpGunLock.style2 = false
@@ -3383,12 +3402,7 @@ if not _G.J4F_ORIG_GET_TARGET_POS then
 _G.J4F_ORIG_GET_TARGET_POS = cu.GetTargetPosition
 end
 local origGetTargetPos = _G.J4F_ORIG_GET_TARGET_POS
-cu.GetTargetPosition = function(self, originPos, aimPos, range, ...)
-local gunFarm = _G.J4F_GUN_FARM_SILENT
-local gl = _G.J4F_PVP_GUN_LOCK
-if gunFarm and gunFarm.active and gunFarm.pos then
-aimPos = gunFarm.pos
-elseif gl and gl.active and gl.style2 and gl.part and gl.part.Parent then
+local function computeStyle2AimPos(originPos, targetPart, range)
 local c = getChar()
 local gunTool = nil
 if c then
@@ -3406,16 +3420,27 @@ or gName:find("Soul Guitar", 1, true) ~= nil
 or gName:find("Bazooka", 1, true) ~= nil
 or gName:find("Cannon", 1, true) ~= nil
 if isProj and typeof(originPos) == "Vector3" then
-local vel = gl.part.AssemblyLinearVelocity
+local vel = targetPart.AssemblyLinearVelocity
 if vel.Magnitude > 300 then vel = vel.Unit * 300 end
-local dist = (gl.part.Position - originPos).Magnitude
+local dist = (targetPart.Position - originPos).Magnitude
 local spd = (gName:find("Cannon", 1, true) and 170)
 or (gName:find("Bazooka", 1, true) and 225)
 or 350
-aimPos = gl.part.Position + vel * math.clamp(dist / spd, 0.02, 0.42)
-else
-aimPos = gl.part.Position
+return targetPart.Position + vel * math.clamp(dist / spd, 0.02, 0.42)
 end
+return targetPart.Position
+end
+cu.GetTargetPosition = function(self, originPos, aimPos, range, ...)
+local gunFarm = _G.J4F_GUN_FARM_SILENT
+local gl = _G.J4F_PVP_GUN_LOCK
+if gunFarm and gunFarm.active then
+if gunFarm.style2 and gunFarm.part and gunFarm.part.Parent then
+aimPos = computeStyle2AimPos(originPos, gunFarm.part, range)
+elseif gunFarm.pos then
+aimPos = gunFarm.pos
+end
+elseif gl and gl.active and gl.style2 and gl.part and gl.part.Parent then
+aimPos = computeStyle2AimPos(originPos, gl.part, range)
 else
 local st = _G.J4F_SILENT_STATE
 if st and st.active and st.pos then
@@ -3430,8 +3455,11 @@ _G.J4F_ORIG_CREATE_SHOOT_ANGLES = cu.CreateShootAngles
 end
 local origCreateShootAngles = _G.J4F_ORIG_CREATE_SHOOT_ANGLES
 cu.CreateShootAngles = function(self, opts, ...)
+local gunFarm = _G.J4F_GUN_FARM_SILENT
 local gl = _G.J4F_PVP_GUN_LOCK
-if gl and gl.active and gl.style2 and gl.part and gl.part.Parent then
+local farmStyle2 = (gunFarm and gunFarm.active and gunFarm.style2 and gunFarm.part and gunFarm.part.Parent)
+local pvpStyle2 = (gl and gl.active and gl.style2 and gl.part and gl.part.Parent)
+if farmStyle2 or pvpStyle2 then
 local count = math.max(1, tonumber(type(opts) == "table" and opts.BulletSpreadCount) or 1)
 local out = table.create(count)
 for i = 1, count do
@@ -3468,10 +3496,13 @@ end
 end
 local function getStyle2Target(a1, a2)
 if type(a1) ~= "table" or a1.AttackerIsMob then return nil, nil end
-local gl = _G.J4F_PVP_GUN_LOCK
-if not (gl and gl.active and gl.style2 and gl.part and gl.part.Parent) then return nil, nil end
-local targetPart = gl.part
-local targetRig = gl.rig or targetPart.Parent
+local gunFarm = _G.J4F_GUN_FARM_SILENT
+local src = (gunFarm and gunFarm.active and gunFarm.style2 and gunFarm.part and gunFarm.part.Parent)
+and gunFarm
+or _G.J4F_PVP_GUN_LOCK
+if not (src and src.active and src.style2 and src.part and src.part.Parent) then return nil, nil end
+local targetPart = src.part
+local targetRig = src.rig or targetPart.Parent
 local hum = targetRig and targetRig:FindFirstChildOfClass("Humanoid")
 if not (targetRig and not targetRig:FindFirstChildOfClass("ForceField") and hum and hum.Health > 0) then
 return nil, nil
@@ -3573,8 +3604,7 @@ if not forceRun then
 if not cfg.autoShootGunEnabled then return end
 if cfg.smartMasteryEnabled and runtime.masteryFinishActive and cfg.masteryFinishWeapon ~= "Gun" then
 if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
-_G.J4F_GUN_FARM_SILENT.active = false
-_G.J4F_GUN_FARM_SILENT.pos = nil
+clearGunFarmSilent()
 return
 end
 end
@@ -3586,15 +3616,13 @@ local hrp = getHRP(c)
 local hum = getHum(c)
 if not c or not hrp or not hum or hum.Health <= 0 then
 if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
-_G.J4F_GUN_FARM_SILENT.active = false
-_G.J4F_GUN_FARM_SILENT.pos = nil
+clearGunFarmSilent()
 return
 end
 local gunTool = getEquippedGun(c)
 if not gunTool then
 if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
-_G.J4F_GUN_FARM_SILENT.active = false
-_G.J4F_GUN_FARM_SILENT.pos = nil
+clearGunFarmSilent()
 if forceRun or cfg.autoEquipGun then
 equipToolByType("Gun")
 end
@@ -3603,15 +3631,21 @@ end
 local mob, mobHRP = findNearestGunMob(hrp.Position, cfg.autoShootGunRange or 300)
 if not mob or not mobHRP then
 if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
-_G.J4F_GUN_FARM_SILENT.active = false
-_G.J4F_GUN_FARM_SILENT.pos = nil
+clearGunFarmSilent()
 return
 end
+local isStyle2 = tostring(cfg.autoShootGunStyle or ""):find("Style 2", 1, true) ~= nil
 local mobVel = mobHRP.AssemblyLinearVelocity
 local aimPos = mobHRP.Position + Vector3.new(mobVel.X, math.clamp(mobVel.Y, -40, 40), mobVel.Z) * 0.08
+local gf = _G.J4F_GUN_FARM_SILENT
 if gunTool:GetAttribute("IsAutoShooting") then
-_G.J4F_GUN_FARM_SILENT.active = true
-_G.J4F_GUN_FARM_SILENT.pos = aimPos
+if isStyle2 then ensureGunTargetHook() end
+runtime.gunFarmSilentToken = (runtime.gunFarmSilentToken or 0) + 1
+gf.active = true
+gf.style2 = isStyle2
+gf.part = mobHRP
+gf.rig = mob
+gf.pos = aimPos
 return
 end
 local ptr = gunTool:FindFirstChild("LocalEquippedWeaponPointer")
@@ -3653,14 +3687,26 @@ for _, cb in ipairs(stateCallbacks) do pcall(cb) end
 table.clear(stateCallbacks)
 runtime.gunGatlingStop = nil
 end
-_G.J4F_GUN_FARM_SILENT.active = true
-_G.J4F_GUN_FARM_SILENT.pos = aimPos
+runtime.gunFarmSilentToken = (runtime.gunFarmSilentToken or 0) + 1
+local myTok = runtime.gunFarmSilentToken
+gf.active = true
+gf.style2 = isStyle2
+gf.part = mobHRP
+gf.rig = mob
+gf.pos = aimPos
 pcall(function()
 cc:Attack(gunTool, fakeInput)
 end)
 if not gunTool:GetAttribute("IsAutoShooting") then
-_G.J4F_GUN_FARM_SILENT.active = false
-_G.J4F_GUN_FARM_SILENT.pos = nil
+if isStyle2 then
+task.delay(0.18, function()
+if runtime.gunFarmSilentToken == myTok then
+clearGunFarmSilent()
+end
+end)
+else
+clearGunFarmSilent()
+end
 runtime.gunGatlingStop = nil
 end
 end
@@ -3771,10 +3817,7 @@ elseif not cfg.autoShootGunEnabled and runtime.gunShootConnection then
 pcall(function() runtime.gunShootConnection:Disconnect() end)
 runtime.gunShootConnection = nil
 if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
-if _G.J4F_GUN_FARM_SILENT then
-_G.J4F_GUN_FARM_SILENT.active = false
-_G.J4F_GUN_FARM_SILENT.pos = nil
-end
+clearGunFarmSilent()
 end
 if cfg.smartMasteryEnabled and not runtime.masteryConnection then
 runtime.masteryConnection = RunService.Heartbeat:Connect(performSmartMasteryAttack)
@@ -3784,10 +3827,7 @@ runtime.masteryConnection = nil
 runtime.masteryFinishActive = false
 if not cfg.autoShootGunEnabled then
 if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
-if _G.J4F_GUN_FARM_SILENT then
-_G.J4F_GUN_FARM_SILENT.active = false
-_G.J4F_GUN_FARM_SILENT.pos = nil
-end
+clearGunFarmSilent()
 end
 end
 if cfg.clickFastAttackEnabled and not runtime.clickFastConn then
@@ -12844,6 +12884,14 @@ SecGun:CfgToggle("autoShootGunEnabled", "Tu Dong Ban Sung (Farm Gun + Silent Qua
 if v then Hub.ensureGunTargetHook() end
 Hub.syncCombatConnections()
 end)
+SecGun:CfgDropdown("autoShootGunStyle", "Kieu Ban Sung Farm (Gun M1)", {
+"Style 1: Thuong (Raycast)",
+"Style 2: Khoa Cung 100% Trung (Xuyen Vat Can)",
+}, "Style 1: ban thuong theo huong quai | Style 2: 100% trung quai trong tam sung (khong lech dan / xuyen vat can)", function()
+if cfg.autoShootGunEnabled or cfg.smartMasteryEnabled then
+Hub.ensureGunTargetHook()
+end
+end)
 SecGun:CfgToggle("autoEquipGun", "Tu Cam Sung Truoc Khi Ban")
 SecGun:CfgSlider("autoShootGunRange", "Tam Tu Dong Ban Sung", 50, 600, 10)
 local SecSkill = TabCombat:Section("Fast M1 & Auto Skill")
@@ -15098,7 +15146,10 @@ _G.J4F_PVP_GUN_LOCK.active = false; _G.J4F_PVP_GUN_LOCK.style2 = false
 _G.J4F_PVP_GUN_LOCK.part = nil; _G.J4F_PVP_GUN_LOCK.rig = nil; _G.J4F_PVP_GUN_LOCK.pos = nil
 end
 if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
-if _G.J4F_GUN_FARM_SILENT then _G.J4F_GUN_FARM_SILENT.active = false; _G.J4F_GUN_FARM_SILENT.pos = nil end
+if _G.J4F_GUN_FARM_SILENT then
+_G.J4F_GUN_FARM_SILENT.active = false; _G.J4F_GUN_FARM_SILENT.style2 = false
+_G.J4F_GUN_FARM_SILENT.part = nil; _G.J4F_GUN_FARM_SILENT.rig = nil; _G.J4F_GUN_FARM_SILENT.pos = nil
+end
 if _G.J4F_SKILL_FARM_SILENT then _G.J4F_SKILL_FARM_SILENT.active = false; _G.J4F_SKILL_FARM_SILENT.pos = nil; _G.J4F_SKILL_FARM_SILENT.part = nil end
 Hub.unhookSilentAim()
 if runtime.pvpFovCircle then pcall(function() runtime.pvpFovCircle:Remove() end); runtime.pvpFovCircle = nil end
