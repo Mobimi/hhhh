@@ -598,6 +598,7 @@ selectedBodyParts = { self = {}, others = {}, mob = {} },
 mobPath = "workspace.Enemies",
 pvpAimEnabled = false,
 pvpAimMode = "Silent Aim",
+pvpGunM1Style = "Style 1: Thuong / Phong Bat (Raycast)",
 pvpTargetPriority = "Gan Chuot (FOV)",
 pvpTargetName = "Auto (Gan Chuot)",
 pvpFovRadius = 220,
@@ -1083,7 +1084,7 @@ cfgMgr.PREF_KEYS = {
 "autoStoreFruitEnabled", "bringFruitMode", "autoRandomFruitEnabled", "fruitEspEnabled", "berryEspEnabled",
 "boatSpeed", "boatSpeedStyle", "boatWindAssistEnabled", "tpBoatSpeed", "oceanGlideHeight", "flyBoatSpeed", "flyBoatHeight", "flyBoatStyle", "flyBoatOffSeatMode", "selectedBoatName",
 "hitboxSize", "showHitbox", "selectedBodyParts", "mobPath",
-"pvpAimMode", "pvpTargetPriority", "pvpFovRadius", "pvpFovCenter", "pvpPrediction", "pvpCamSmooth",
+"pvpAimMode", "pvpGunM1Style", "pvpTargetPriority", "pvpFovRadius", "pvpFovCenter", "pvpPrediction", "pvpCamSmooth",
 "pvpIgnoreTeamAllies", "pvpIgnoreSafeZone", "pvpTargetMobs",
 "pvpUseFilterList", "pvpWhitelist", "pvpBlacklist",
 "pvpEvadeHpPct", "pvpReturnHpPct", "pvpAutoEnablePvp",
@@ -3326,6 +3327,13 @@ end
 end
 Hub.performFruitAura = performFruitAura
 _G.J4F_GUN_FARM_SILENT = { active = false, pos = nil }
+local pvpGunLock = _G.J4F_PVP_GUN_LOCK or {}
+pvpGunLock.active = false
+pvpGunLock.style2 = false
+pvpGunLock.part = nil
+pvpGunLock.rig = nil
+pvpGunLock.pos = nil
+_G.J4F_PVP_GUN_LOCK = pvpGunLock
 local function ensureGunTargetHook()
 if state.gunTargetHooked then return end
 local okCU, cu = pcall(function()
@@ -3339,8 +3347,37 @@ end
 local origGetTargetPos = _G.J4F_ORIG_GET_TARGET_POS
 cu.GetTargetPosition = function(self, originPos, aimPos, range, ...)
 local gunFarm = _G.J4F_GUN_FARM_SILENT
+local gl = _G.J4F_PVP_GUN_LOCK
 if gunFarm and gunFarm.active and gunFarm.pos then
 aimPos = gunFarm.pos
+elseif gl and gl.active and gl.style2 and gl.part and gl.part.Parent then
+local c = getChar()
+local gunTool = nil
+if c then
+for _, t in ipairs(c:GetChildren()) do
+if t:IsA("Tool") and (t.ToolTip == "Gun" or t:GetAttribute("WeaponType") == "Gun") then
+gunTool = t
+break
+end
+end
+end
+local gName = gunTool and gunTool.Name or ""
+local isProj = (range == nil)
+or gName:find("Skull Guitar", 1, true) ~= nil
+or gName:find("Soul Guitar", 1, true) ~= nil
+or gName:find("Bazooka", 1, true) ~= nil
+or gName:find("Cannon", 1, true) ~= nil
+if isProj and typeof(originPos) == "Vector3" then
+local vel = gl.part.AssemblyLinearVelocity
+if vel.Magnitude > 300 then vel = vel.Unit * 300 end
+local dist = (gl.part.Position - originPos).Magnitude
+local spd = (gName:find("Cannon", 1, true) and 170)
+or (gName:find("Bazooka", 1, true) and 225)
+or 350
+aimPos = gl.part.Position + vel * math.clamp(dist / spd, 0.02, 0.42)
+else
+aimPos = gl.part.Position
+end
 else
 local st = _G.J4F_SILENT_STATE
 if st and st.active and st.pos then
@@ -3349,8 +3386,116 @@ end
 end
 return origGetTargetPos(self, originPos, aimPos, range, ...)
 end
+if type(cu.CreateShootAngles) == "function" then
+if not _G.J4F_ORIG_CREATE_SHOOT_ANGLES then
+_G.J4F_ORIG_CREATE_SHOOT_ANGLES = cu.CreateShootAngles
+end
+local origCreateShootAngles = _G.J4F_ORIG_CREATE_SHOOT_ANGLES
+cu.CreateShootAngles = function(self, opts, ...)
+local gl = _G.J4F_PVP_GUN_LOCK
+if gl and gl.active and gl.style2 and gl.part and gl.part.Parent then
+local count = math.max(1, tonumber(type(opts) == "table" and opts.BulletSpreadCount) or 1)
+local out = table.create(count)
+for i = 1, count do
+out[i] = { Angle = CFrame.identity }
+end
+return out
+end
+return origCreateShootAngles(self, opts, ...)
+end
+end
 _G.J4F_GUN_SILENT_HOOKED = true
 state.gunTargetHooked = true
+end
+if not _G.J4F_GUN_SHOOTTYPES_HOOKED and type(hookfunction) == "function" then
+pcall(function()
+local netMod = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
+local Net = netMod and require(netMod) or nil
+local shootTypes = ReplicatedStorage:FindFirstChild("Modules")
+and ReplicatedStorage.Modules:FindFirstChild("CombatUtil")
+and ReplicatedStorage.Modules.CombatUtil:FindFirstChild("ShootTypes")
+if not Net or not shootTypes then return end
+local shootGunEv = Net:RemoteEvent("ShootGunEvent")
+if not shootGunEv then return end
+local wrapFn = (type(newcclosure) == "function") and newcclosure or function(f) return f end
+local function getStyle2Target(a1, a2)
+if type(a1) ~= "table" or a1.AttackerIsMob then return nil, nil end
+local gl = _G.J4F_PVP_GUN_LOCK
+if not (gl and gl.active and gl.style2 and gl.part and gl.part.Parent) then return nil, nil end
+local targetPart = gl.part
+local targetRig = gl.rig or targetPart.Parent
+local hum = targetRig and targetRig:FindFirstChildOfClass("Humanoid")
+if not (targetRig and not targetRig:FindFirstChild("ForceField") and hum and hum.Health > 0 and hum.RootPart) then
+return nil, nil
+end
+local maxRange = ((type(a2) == "table" and tonumber(a2.Range)) or 500) + 15
+if typeof(a1.origin) == "Vector3" and (a1.origin - targetPart.Position).Magnitude > maxRange then
+return nil, nil
+end
+return targetPart, targetRig
+end
+local singleMod = shootTypes:FindFirstChild("HitscanSingleShot")
+if singleMod then
+local singleFn = require(singleMod)
+if type(singleFn) == "function" then
+local oldSingle
+oldSingle = hookfunction(singleFn, wrapFn(function(a1, a2)
+local targetPart, targetRig = getStyle2Target(a1, a2)
+if targetPart and targetRig then
+a1.TargetPosition = targetPart.Position
+a1.HitLimb = targetPart
+shootGunEv:FireServer(targetPart.Position, { targetPart })
+if okCU and cu and type(cu.ApplyDamageHighlight) == "function" then
+pcall(function()
+cu:ApplyDamageHighlight(targetRig, a1.AttackerCharacter or player.Character, (type(a2) == "table" and a2.Name) or "Gun", "Gun")
+end)
+end
+task.spawn(function()
+pcall(function()
+require(ReplicatedStorage.Effect).new("Gun_M1.RequestM1"):play(a1)
+end)
+end)
+return
+end
+return oldSingle(a1, a2)
+end))
+end
+end
+local shotgunMod = shootTypes:FindFirstChild("HitscanShotgun")
+if shotgunMod then
+local shotgunFn = require(shotgunMod)
+if type(shotgunFn) == "function" then
+local oldShotgun
+oldShotgun = hookfunction(shotgunFn, wrapFn(function(a1, a2)
+local targetPart, targetRig = getStyle2Target(a1, a2)
+if targetPart and targetRig then
+a1.TargetPosition = targetPart.Position
+local pellets = (type(a1.Angles) == "table" and #a1.Angles > 0 and #a1.Angles)
+or (type(a2) == "table" and tonumber(a2.BulletSpreadCount))
+or 7
+local items = table.create(pellets)
+for i = 1, pellets do
+items[i] = targetPart
+end
+shootGunEv:FireServer(targetPart.Position, items, a1.Seed)
+if okCU and cu and type(cu.ApplyDamageHighlight) == "function" then
+pcall(function()
+cu:ApplyDamageHighlight(targetRig, a1.AttackerCharacter or player.Character, (type(a2) == "table" and a2.Name) or "Gun", "Gun")
+end)
+end
+task.spawn(function()
+pcall(function()
+require(ReplicatedStorage.Effect).new("Gun_M1.RequestM1"):play(a1)
+end)
+end)
+return
+end
+return oldShotgun(a1, a2)
+end))
+end
+end
+_G.J4F_GUN_SHOOTTYPES_HOOKED = true
+end)
 end
 end
 Hub.ensureGunTargetHook = ensureGunTargetHook
@@ -4470,6 +4615,10 @@ state.silentAimHooked = false
 end
 Hub.unhookSilentAim = unhookSilentAim
 local function syncSilentAimHook()
+local isStyle2Gun = cfg.pvpAimEnabled and tostring(cfg.pvpGunM1Style or ""):find("Style 2", 1, true) ~= nil
+if isStyle2Gun and Hub.ensureGunTargetHook then
+Hub.ensureGunTargetHook()
+end
 local need = (cfg.pvpAimEnabled and cfg.pvpAimMode == "Silent Aim")
 or cfg.autoSkillEnabled
 or cfg.smartMasteryEnabled
@@ -12459,6 +12608,12 @@ SecAim:CfgDropdown("pvpAimMode", "Che Do Aim", { "Silent Aim", "Camera Lock" }, 
 if s ~= "Silent Aim" then _G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil end
 Hub.syncSilentAimHook()
 end)
+SecAim:CfgDropdown("pvpGunM1Style", "Kieu Ban Thuong Sung (Gun M1)", {
+"Style 1: Thuong / Phong Bat (Raycast)",
+"Style 2: Khoa Cung FOV (100% Trung)",
+}, "Style 1: ban thuong theo huong aim (de phong bat, co the truot) | Style 2: muc tieu trong FOV + trong tam sung la 100% trung (khong lech dan / xuyen vat can)", function()
+Hub.syncSilentAimHook()
+end)
 SecAim:CfgDropdown("pvpTargetPriority", "Uu Tien Khoa Muc Tieu (Trong FOV)",
 { "Gan Chuot (FOV)", "Nearest (Gan Nhat)", "Lowest Health (Mau Thap Nhat)" },
 "Gan Chuot (mac dinh) | Nearest (gan nhan vat nhat) | Lowest Health (mau thap nhat)",
@@ -14406,6 +14561,10 @@ if runtime.pvpFovCircle then runtime.pvpFovCircle:SetVisible(false) end
 if _G.J4F_SILENT_STATE then
 _G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.part = nil
 end
+if _G.J4F_PVP_GUN_LOCK then
+_G.J4F_PVP_GUN_LOCK.active = false; _G.J4F_PVP_GUN_LOCK.style2 = false
+_G.J4F_PVP_GUN_LOCK.part = nil; _G.J4F_PVP_GUN_LOCK.rig = nil; _G.J4F_PVP_GUN_LOCK.pos = nil
+end
 local cam, myHum = workspace.CurrentCamera, getHum()
 if cam and myHum and cam.CameraSubject ~= myHum and cam.CameraSubject and cam.CameraSubject:IsA("Humanoid") then
 pcall(function() cam.CameraSubject = myHum end)
@@ -14449,6 +14608,18 @@ fov:SetVisible(false)
 end
 if cfg.pvpAimEnabled and tPlayer and tHRP then
 local predPos = Hub.getPredictedAimPos(tHRP)
+local isStyle2 = tostring(cfg.pvpGunM1Style or ""):find("Style 2", 1, true) ~= nil
+local gl = _G.J4F_PVP_GUN_LOCK
+if gl then
+gl.active = true
+gl.style2 = isStyle2
+gl.part = tHRP
+gl.rig = tHRP.Parent
+gl.pos = predPos
+end
+if isStyle2 and Hub.ensureGunTargetHook then
+Hub.ensureGunTargetHook()
+end
 if cfg.pvpAimMode == "Silent Aim" then
 Hub.ensureSilentAimHook()
 _G.J4F_SILENT_STATE.active = true; _G.J4F_SILENT_STATE.pos = predPos; _G.J4F_SILENT_STATE.part = tHRP
@@ -14462,6 +14633,10 @@ end
 end
 else
 _G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.part = nil
+if _G.J4F_PVP_GUN_LOCK then
+_G.J4F_PVP_GUN_LOCK.active = false; _G.J4F_PVP_GUN_LOCK.style2 = false
+_G.J4F_PVP_GUN_LOCK.part = nil; _G.J4F_PVP_GUN_LOCK.rig = nil; _G.J4F_PVP_GUN_LOCK.pos = nil
+end
 end
 if cfg.pvpSpectateEnabled and tHum and tHum.Parent then
 local cam = workspace.CurrentCamera
@@ -14517,6 +14692,10 @@ runtime.pvpEvading = false
 runtime.pvpCachedTarget = nil; runtime.pvpCachedHRP = nil; runtime.pvpCachedHum = nil
 runtime.pvpLastTargetScan = 0
 if _G.J4F_SILENT_STATE then _G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.part = nil end
+if _G.J4F_PVP_GUN_LOCK then
+_G.J4F_PVP_GUN_LOCK.active = false; _G.J4F_PVP_GUN_LOCK.style2 = false
+_G.J4F_PVP_GUN_LOCK.part = nil; _G.J4F_PVP_GUN_LOCK.rig = nil; _G.J4F_PVP_GUN_LOCK.pos = nil
+end
 if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
 if _G.J4F_GUN_FARM_SILENT then _G.J4F_GUN_FARM_SILENT.active = false; _G.J4F_GUN_FARM_SILENT.pos = nil end
 if _G.J4F_SKILL_FARM_SILENT then _G.J4F_SKILL_FARM_SILENT.active = false; _G.J4F_SKILL_FARM_SILENT.pos = nil; _G.J4F_SKILL_FARM_SILENT.part = nil end
