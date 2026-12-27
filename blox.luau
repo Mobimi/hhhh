@@ -753,6 +753,8 @@ autoFishGotoSpot = false,
 autoOpenFishChest = false,
 autoBuyBaitEnabled = false,
 autoFishBaitName = "Basic Bait",
+autoBuyBaitName = "Basic Bait",
+autoBuyBaitAmount = 50,
 fishLockPosEnabled = false,
 fishLockedPos = nil,
 autoWinterGachaEnabled = false,
@@ -1204,7 +1206,7 @@ cfgMgr.PREF_KEYS = {
 "selectedFightingStyle", "autoChainGodhumanEnabled",
 "autoBuyLegendSwordEnabled", "autoAssembleTTK", "selectedBossSword",
 "selectedTpIsland", "selectedTpNpc", "smartTpUsePortals",
-"autoBuyHakiColorEnabled", "autoFishMode", "autoFishGrabTreasure", "autoFishGotoSpot", "autoOpenFishChest", "autoFishBaitName", "fishLockedPos",
+"autoBuyHakiColorEnabled", "autoFishMode", "autoFishGrabTreasure", "autoFishGotoSpot", "autoOpenFishChest", "autoFishBaitName", "autoBuyBaitName", "autoBuyBaitAmount", "fishLockedPos",
 "autoCandyHopEnabled", "candyGiftEspEnabled", "autoPresentStoreEnabled", "presentDropLeadMinutes", "winterGachaAutoCloseSpinner", "winterGachaCooldownEnds", "winterGachaCooldownUserId",
 "autoRestockGiftsEnabled", "dodgeKrampusSkillsEnabled",
 "statSelect", "statPointsPerTick", "autoSetSpawnEnabled", "removeFogEnabled",
@@ -10814,6 +10816,7 @@ features.openAllSunkenChests(false)
 end
 end
 features.BAIT_LIST = { "Basic Bait", "Kelp Bait", "Good Bait", "Abyssal Bait", "Frozen Bait", "Epic Bait", "Carnivore Bait", "Spicy Bait", "Sweet Bait" }
+features.BUYABLE_BAIT_LIST = { "Basic Bait", "Kelp Bait", "Good Bait", "Abyssal Bait", "Frozen Bait", "Epic Bait", "Carnivore Bait" }
 features.BAIT_VENDOR = {
 ["Basic Bait"] = "Fisherman",
 ["Kelp Bait"] = "Angler",
@@ -10906,33 +10909,26 @@ runtime.lastFishLockStatusText = desc
 pcall(function() uiRefs.fishLockStatusPara:SetDesc(desc) end)
 end
 end
-function features.stepAutoBuyBait()
-if not cfg.autoBuyBaitEnabled or runtime.fishBuyBaitActive or runtime.presentDropOverrideActive or runtime.winterGachaOverrideActive then
-return
+function features.runBuyBaitTrip(manualNotify)
+if runtime.fishBuyBaitActive then
+if manualNotify then notify("Auto Mua Moi", "Dang di mua moi roi, doi chut nhe...", nil, 2.5) end
+return false
 end
 local c, hum, hrp = getChar(), getHum(), getHRP()
-if not c or not hum or not hrp or hum.Health <= 0 then return end
-local now = os.clock()
-local targetBait = tostring(cfg.autoFishBaitName or "Basic Bait")
-local fData = player:FindFirstChild("Data") and player.Data:FindFirstChild("FishingData")
-local selectedBait = fData and fData:GetAttribute("SelectedBait")
-local qty = features.getBaitQty(targetBait)
-if qty ~= nil and qty > 2 and selectedBait == targetBait then
-return
+if not c or not hum or not hrp or hum.Health <= 0 then
+if manualNotify then notify("Auto Mua Moi", "Khong tim thay nhan vat!", "alert-circle", 2.5) end
+return false
 end
-if qty ~= nil and qty > 0 and selectedBait ~= targetBait then
-if (now - (runtime.fishBuyBaitLastTry or 0)) < 3 then return end
-runtime.fishBuyBaitLastTry = now
-task.spawn(function()
-features.equipBait(targetBait)
-end)
-return
+local buyBait = tostring(cfg.autoBuyBaitName or "Basic Bait")
+local wantAmount = math.clamp(math.floor((tonumber(cfg.autoBuyBaitAmount) or 50) / 10 + 0.5) * 10, 10, 90)
+local qty = features.getBaitQty(buyBait)
+if qty ~= nil and qty >= 90 then
+if manualNotify then notify("Auto Mua Moi", "Da dat toi da 90 " .. buyBait .. " trong tui!", nil, 3) end
+return false
 end
-if qty ~= nil and qty > 2 then return end
-if qty == nil and selectedBait ~= nil and selectedBait ~= "None" then return end
-if (now - (runtime.fishBuyBaitLastTry or 0)) < 8 then return end
-runtime.fishBuyBaitLastTry = now
-local npcName = features.BAIT_VENDOR[targetBait] or "Fisherman"
+local maxCanAdd = (qty ~= nil) and math.max(90 - qty, 0) or wantAmount
+local batches = math.clamp(math.floor(math.min(wantAmount, maxCanAdd) / 10), 1, 9)
+local npcName = features.BAIT_VENDOR[buyBait] or "Fisherman"
 local npcPos = features.findBaitNpcPos(npcName)
 local npcGoal = npcPos + Vector3.new(0, 4, 0)
 local lp = cfg.fishLockedPos
@@ -10948,32 +10944,52 @@ end
 runtime.fishBuyBaitActive = true
 runtime.fishBuyBaitPos = npcGoal
 runtime.fishBuyBaitReturnPos = returnPos
-features.updateFishStatus("Auto Bait: Bay toi " .. npcName .. " mua " .. targetBait .. "...")
+features.updateFishStatus(string.format("Auto Bait: Bay toi %s mua %s (x%d)...", npcName, buyBait, batches * 10))
+if manualNotify then
+notify("Auto Mua Moi", string.format("Dang bay toi %s mua %d %s...", npcName, batches * 10, buyBait), "shopping-cart", 3)
+end
 task.spawn(function()
+local boughtBatches = 0
 pcall(function()
 local t0 = os.clock()
-while state.alive and cfg.autoBuyBaitEnabled and (os.clock() - t0) < 25 do
+while state.alive and (manualNotify or cfg.autoBuyBaitEnabled) and (os.clock() - t0) < 25 do
 local curHrp = getHRP()
 if curHrp and (curHrp.Position - npcGoal).Magnitude <= 14 then break end
 task.wait(0.15)
 end
-if not state.alive or not cfg.autoBuyBaitEnabled then return end
+if not state.alive or (not manualNotify and not cfg.autoBuyBaitEnabled) then return end
 local craftRF = features.getNetWrapper("RF", "Craft")
-local bought = false
 if craftRF then
-local ok1, r1 = pcall(function() return craftRF:InvokeServer("Craft", targetBait, 5, {}) end)
-bought = ok1 and r1 ~= false and r1 ~= nil
-if not bought then
-local ok2, r2 = pcall(function() return craftRF:InvokeServer("Craft", targetBait, 1, {}) end)
-bought = ok2 and r2 ~= false and r2 ~= nil
+local ok1, r1 = pcall(function() return craftRF:InvokeServer("Craft", buyBait, batches, {}) end)
+if ok1 and r1 ~= false and r1 ~= nil then
+boughtBatches = batches
+elseif batches > 1 then
+for _ = 1, batches do
+if not state.alive or (not manualNotify and not cfg.autoBuyBaitEnabled) then break end
+local curQty = features.getBaitQty(buyBait)
+if curQty ~= nil and curQty >= 90 then break end
+local ok2, r2 = pcall(function() return craftRF:InvokeServer("Craft", buyBait, 1, {}) end)
+if ok2 and r2 ~= false and r2 ~= nil then
+boughtBatches += 1
+task.wait(0.12)
+else
+break
+end
+end
 end
 end
 task.wait(0.25)
-features.equipBait(targetBait)
+local fData = player:FindFirstChild("Data") and player.Data:FindFirstChild("FishingData")
+local curSel = fData and fData:GetAttribute("SelectedBait")
+if buyBait == tostring(cfg.autoFishBaitName or "Basic Bait") or curSel == nil or curSel == "None" then
+features.equipBait(buyBait)
+end
 runtime.fishBuyBaitPos = returnPos
-features.updateFishStatus(bought and ("Auto Bait: Da mua " .. targetBait .. ", quay ve cho cu...") or "Auto Bait: Quay ve cho cu...")
+features.updateFishStatus(boughtBatches > 0
+and string.format("Auto Bait: Da mua %d %s, quay ve cho cu...", boughtBatches * 10, buyBait)
+or "Auto Bait: Quay ve cho cu...")
 local t1 = os.clock()
-while state.alive and cfg.autoBuyBaitEnabled and (os.clock() - t1) < 25 do
+while state.alive and (manualNotify or cfg.autoBuyBaitEnabled) and (os.clock() - t1) < 25 do
 local curHrp = getHRP()
 if curHrp and (curHrp.Position - returnPos).Magnitude <= 4 then break end
 task.wait(0.15)
@@ -10989,7 +11005,28 @@ end)
 runtime.fishBuyBaitActive = false
 runtime.fishBuyBaitPos = nil
 runtime.fishBuyBaitReturnPos = nil
+if manualNotify then
+notify("Auto Mua Moi", boughtBatches > 0
+and string.format("Da mua %d %s & quay ve cho cu!", boughtBatches * 10, buyBait)
+or ("Khong mua duoc " .. buyBait .. " (kiem tra Beli / nguyen lieu / Trust Angler)."), nil, 3.5)
+end
 end)
+return true
+end
+function features.stepAutoBuyBait()
+if not cfg.autoBuyBaitEnabled or runtime.fishBuyBaitActive or runtime.presentDropOverrideActive or runtime.winterGachaOverrideActive then
+return
+end
+local buyBait = tostring(cfg.autoBuyBaitName or "Basic Bait")
+local fData = player:FindFirstChild("Data") and player.Data:FindFirstChild("FishingData")
+local selectedBait = fData and fData:GetAttribute("SelectedBait")
+local qty = features.getBaitQty(buyBait)
+if qty ~= nil and qty > 2 then return end
+if qty == nil and selectedBait ~= nil and selectedBait ~= "None" then return end
+local now = os.clock()
+if (now - (runtime.fishBuyBaitLastTry or 0)) < 8 then return end
+runtime.fishBuyBaitLastTry = now
+features.runBuyBaitTrip(false)
 end
 function features.stepFishingPoll()
 if not cfg.autoFishingEnabled or runtime.presentDropOverrideActive or runtime.winterGachaOverrideActive then return end
@@ -14352,7 +14389,7 @@ local SecFish = TabFruit:Section("Auto Cau Ca (Instant Minigame & Remote)")
 uiRefs.fishStatusPara = SecFish:Paragraph({ Title = "Trang Thai Cau Ca", Desc = "Dang nghi (Chua bat) | Da cau: 0 | Ruong: 0" })
 SecFish:CfgDropdown("autoFishMode", "Che Do Cau Ca", { "Instant Minigame (Chay -> PERFECT! -> Instant)", "Minigame (Chay -> PERFECT! -> Giu Thanh)", "Remote (Nhanh + Tu Nhat Ruong)" }, "Tu tha can chay dung muc xanh PERFECT! (>=98), cho dau ! do giat can vao minigame roi instant ngay", features.syncFishingConn)
 uiRefs.autoFishingToggle = SecFish:CfgToggle("autoFishingEnabled", "Auto Cau Ca (Tha Chay -> PERFECT! -> ! -> Instant)", "Tu cam can + tu trang bi moi da chon, tha moi PERFECT!, doi ! do vao minigame roi instant", features.syncFishingConn)
-SecFish:CfgDropdown("autoFishBaitName", "Chon Loai Moi Cau (Auto Equip + Auto Mua)", features.BAIT_LIST, nil, "Auto Cau Ca se tu dong trang bi dung loai moi nay neu co trong tui (va tu di mua neu bat Auto Mua Moi)", function()
+SecFish:CfgDropdown("autoFishBaitName", "Chon Loai Moi Cau (Auto Equip)", features.BAIT_LIST, nil, "Auto Cau Ca se tu dong trang bi dung loai moi nay neu co trong tui", function()
 runtime.fishEquipBaitLastTry = 0
 runtime.fishNoBaitNotified = false
 end)
@@ -14374,6 +14411,8 @@ if fi then fi.Enabled = not fi.Enabled
 else notify("Fish Index", "Khong tim thay PlayerGui.FishIndex.", nil, 2.5) end
 end,
 })
+SecFish:CfgDropdown("autoBuyBaitName", "Chon Loai Moi De Mua (Fisherman / Angler)", features.BUYABLE_BAIT_LIST)
+SecFish:CfgSlider("autoBuyBaitAmount", "So Luong Moi Mua (Toi Da 90 Bait)", 10, 90, 10, "Moi luot mua toi da 90 bait (10 bait / lan craft; khong mua vuot qua 90 trong tui)")
 SecFish:CfgToggle("autoBuyBaitEnabled", "Auto Mua Moi Cau (Tu Di Mua + Quay Ve)", "Het/sap het moi se tu bay toi Fisherman/Angler mua moi, tu trang bi va quay ve dung vi tri cu/vi tri khoa", function(v)
 if not v then
 runtime.fishBuyBaitActive = false
@@ -14381,6 +14420,13 @@ runtime.fishBuyBaitPos = nil
 runtime.fishBuyBaitReturnPos = nil
 end
 end)
+SecFish:Button({
+Title = "Mua Moi Cau Ngay (1 Click -> Bay Mua + Quay Ve)",
+Desc = "Bay toi Fisherman/Angler mua dung loai & so luong moi da chon (toi da 90) roi tu quay ve cho cu",
+Callback = function()
+if features.runBuyBaitTrip then features.runBuyBaitTrip(true) end
+end,
+})
 uiRefs.fishLockStatusPara = SecFish:Paragraph({ Title = "Vi Tri Khoa Cau Ca (Lock Pos)", Desc = "Chua khoa vi tri nao. Bam nut 'Khoa Vi Tri Dung Cau Hien Tai' truoc khi bat." })
 SecFish:Button({
 Title = "Khoa Vi Tri Dung Cau Hien Tai (Lock Pos)",
