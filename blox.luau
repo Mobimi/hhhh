@@ -1248,6 +1248,20 @@ cfgMgr.FARM_TOGGLE_KEYS = {
 "tpEnabled", "infinityJumpEnabled", "jumpHeightEnabled",
 }
 local function applyConfigKey(key, rawVal)
+if key == "fishLockedPos" then
+if type(rawVal) == "table" and tonumber(rawVal.x) and tonumber(rawVal.y) and tonumber(rawVal.z) then
+cfg.fishLockedPos = {
+x = tonumber(rawVal.x),
+y = tonumber(rawVal.y),
+z = tonumber(rawVal.z),
+yaw = tonumber(rawVal.yaw) or 0,
+sea = type(rawVal.sea) == "string" and rawVal.sea or nil,
+}
+else
+cfg.fishLockedPos = nil
+end
+return
+end
 local defVal = cfgMgr.defaults[key]
 if defVal == nil or rawVal == nil then return end
 if key == "auraRadius" and type(rawVal) == "number" then
@@ -1435,6 +1449,7 @@ else
 cfg[key] = cfgMgr.deepCopy(defVal)
 end
 end
+cfg.fishLockedPos = nil
 end
 cfgMgr.load(false)
 cfg.pvpShowFov = false
@@ -10946,8 +10961,9 @@ end)
 end
 return hasAnyBait
 end
-function features.updateFishLockStatus()
-if not uiRefs or not uiRefs.fishLockStatusPara or (Window and Window.Minimized) or uiRefs.activeTabIndex ~= 7 then return end
+function features.updateFishLockStatus(force)
+if not uiRefs or not uiRefs.fishLockStatusPara then return end
+if not force and ((Window and Window.Minimized) or uiRefs.activeTabIndex ~= 7) then return end
 local lp = cfg.fishLockedPos
 local desc
 if type(lp) == "table" and lp.x and lp.y and lp.z then
@@ -11140,6 +11156,17 @@ else
 runtime.fishNoBaitNotified = false
 end
 local isRemoteMode = tostring(cfg.autoFishMode or "Instant Minigame (Chay -> Instant)"):find("Remote", 1, true) ~= nil
+if cfg.fishLockPosEnabled and type(cfg.fishLockedPos) == "table" then
+local lp = cfg.fishLockedPos
+if lp.x and lp.y and lp.z and (not lp.sea or lp.sea == features.getCurrentSeaName()) then
+local p = hrp.Position
+local dx, dy, dz = p.X - lp.x, p.Y - lp.y, p.Z - lp.z
+if (dx * dx + dy * dy + dz * dz) > 16 then
+features.updateFishStatus(string.format("Dang bay ve vi tri khoa (%.0fm)...", math.sqrt(dx * dx + dy * dy + dz * dz)))
+return
+end
+end
+end
 if cfg.autoFishGotoSpot and not cfg.fishLockPosEnabled and (not runtime.fishWaitingBite and not runtime.fishCatchBusy) and (not fState or not fState.playing) then
 local spots = workspace:FindFirstChild("ActiveFishingSpots")
 if spots then
@@ -13700,6 +13727,7 @@ Fluent.MinimizeKey = kc
 Window.MinimizeKey = kc
 end)
 uiRefs.setFpsBoost(cfg.fpsBoostEnabled == true)
+if features.updateFishLockStatus then features.updateFishLockStatus(true) end
 uiRefs.setRemoveFog(cfg.removeFogEnabled == true)
 uiRefs.setInfiniteZoom(cfg.infiniteZoomEnabled == true)
 uiRefs.setDisableDamageCounter(cfg.disableDamageCounter == true)
@@ -14490,9 +14518,10 @@ if not hrp then notify("Lock Fish Pos", "Khong tim thay nhan vat!", "alert-circl
 local pos = hrp.Position
 local _, yaw = hrp.CFrame:ToEulerAnglesYXZ()
 cfg.fishLockedPos = { x = pos.X, y = pos.Y, z = pos.Z, yaw = yaw, sea = features.getCurrentSeaName() }
-if cfgMgr and cfgMgr.scheduleSave then cfgMgr.scheduleSave() end
-if features.updateFishLockStatus then features.updateFishLockStatus() end
-notify("Lock Fish Pos", string.format("Da khoa vi tri %s (%.0f, %.0f, %.0f)!", tostring(cfg.fishLockedPos.sea), pos.X, pos.Y, pos.Z), "map-pin", 3)
+local savedOk = (cfgMgr and cfgMgr.save and cfgMgr.save()) or false
+if not savedOk and cfgMgr and cfgMgr.scheduleSave then cfgMgr.scheduleSave() end
+if features.updateFishLockStatus then features.updateFishLockStatus(true) end
+notify("Lock Fish Pos", string.format("Da khoa & luu vi tri %s (%.0f, %.0f, %.0f)!", tostring(cfg.fishLockedPos.sea), pos.X, pos.Y, pos.Z), "map-pin", 3)
 end,
 })
 SecFish:CfgToggle("fishLockPosEnabled", "Bat Khoa Vi Tri Dung Cau (Tu Bay Ve Khi Bi Pha)", "Chi bay ve khi bi day lech > 3 studs hoac hoi sinh (dung yen = 0% CPU); chi tam nhuong cho Winter Gacha / Auto Delivery (va Auto Mua Moi) roi tu quay lai", function(v)
@@ -14505,6 +14534,7 @@ notify("Lock Fish Pos", "Hay bam 'Khoa Vi Tri Dung Cau Hien Tai' truoc!", "alert
 end
 if features.updateFishLockStatus then features.updateFishLockStatus() end
 end)
+if features.updateFishLockStatus then features.updateFishLockStatus(true) end
 local SecSea = TabFruit:Section("Auto Sea Events & Shark Anchor (S1 / S3)")
 SecSea:CfgMultiDropdown("seaEventTargets", "Chon Muc Tieu Sea Event Can Danh", features.SEA_EVENT_TARGET_LIST, nil, "Tich chon rieng tung loai quai bien muon tu dong tieu diet")
 local function onSeaToggleOff()
