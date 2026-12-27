@@ -14470,7 +14470,7 @@ local SecFish = TabFruit:Section("Auto Cau Ca (Instant Minigame & Remote)")
 uiRefs.fishStatusPara = SecFish:Paragraph({ Title = "Trang Thai Cau Ca", Desc = "Dang nghi (Chua bat) | Da cau: 0 | Ruong: 0" })
 SecFish:CfgDropdown("autoFishMode", "Che Do Cau Ca", { "Instant Minigame (Chay -> PERFECT! -> Instant)", "Minigame (Chay -> PERFECT! -> Giu Thanh)", "Remote (Nhanh + Tu Nhat Ruong)" }, "Tu tha can chay dung muc xanh PERFECT! (>=98), cho dau ! do giat can vao minigame roi instant ngay", features.syncFishingConn)
 uiRefs.autoFishingToggle = SecFish:CfgToggle("autoFishingEnabled", "Auto Cau Ca (Tha Chay -> PERFECT! -> ! -> Instant)", "Tu cam can + tu trang bi moi da chon, tha moi PERFECT!, doi ! do vao minigame roi instant", features.syncFishingConn)
-SecFish:CfgDropdown("autoFishBaitName", "Chon Loai Moi Cau (Auto Equip)", features.BAIT_LIST, nil, "Auto Cau Ca se tu dong trang bi dung loai moi nay neu co trong tui", function()
+SecFish:CfgDropdown("autoFishBaitName", "Chon Loai Moi Cau (Auto Equip)", features.BAIT_LIST, "Auto Cau Ca se tu dong trang bi dung loai moi nay neu co trong tui", function()
 runtime.fishEquipBaitLastTry = 0
 runtime.fishNoBaitNotified = false
 end)
