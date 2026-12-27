@@ -10952,12 +10952,12 @@ task.spawn(function()
 local boughtBatches = 0
 pcall(function()
 local t0 = os.clock()
-while state.alive and (manualNotify or cfg.autoBuyBaitEnabled) and (os.clock() - t0) < 25 do
+while state.alive and (manualNotify or cfg.autoBuyBaitEnabled) and not runtime.winterGachaOverrideActive and not runtime.presentDropOverrideActive and (os.clock() - t0) < 25 do
 local curHrp = getHRP()
 if curHrp and (curHrp.Position - npcGoal).Magnitude <= 14 then break end
 task.wait(0.15)
 end
-if not state.alive or (not manualNotify and not cfg.autoBuyBaitEnabled) then return end
+if not state.alive or (not manualNotify and not cfg.autoBuyBaitEnabled) or runtime.winterGachaOverrideActive or runtime.presentDropOverrideActive then return end
 local craftRF = features.getNetWrapper("RF", "Craft")
 if craftRF then
 local ok1, r1 = pcall(function() return craftRF:InvokeServer("Craft", buyBait, batches, {}) end)
@@ -10965,7 +10965,7 @@ if ok1 and r1 ~= false and r1 ~= nil then
 boughtBatches = batches
 elseif batches > 1 then
 for _ = 1, batches do
-if not state.alive or (not manualNotify and not cfg.autoBuyBaitEnabled) then break end
+if not state.alive or (not manualNotify and not cfg.autoBuyBaitEnabled) or runtime.winterGachaOverrideActive or runtime.presentDropOverrideActive then break end
 local curQty = features.getBaitQty(buyBait)
 if curQty ~= nil and curQty >= 90 then break end
 local ok2, r2 = pcall(function() return craftRF:InvokeServer("Craft", buyBait, 1, {}) end)
@@ -10989,11 +10989,12 @@ features.updateFishStatus(boughtBatches > 0
 and string.format("Auto Bait: Da mua %d %s, quay ve cho cu...", boughtBatches * 10, buyBait)
 or "Auto Bait: Quay ve cho cu...")
 local t1 = os.clock()
-while state.alive and (manualNotify or cfg.autoBuyBaitEnabled) and (os.clock() - t1) < 25 do
+while state.alive and (manualNotify or cfg.autoBuyBaitEnabled) and not runtime.winterGachaOverrideActive and not runtime.presentDropOverrideActive and (os.clock() - t1) < 25 do
 local curHrp = getHRP()
 if curHrp and (curHrp.Position - returnPos).Magnitude <= 4 then break end
 task.wait(0.15)
 end
+if runtime.winterGachaOverrideActive or runtime.presentDropOverrideActive then return end
 local finalHrp = getHRP()
 if state.alive and finalHrp then
 finalHrp.CFrame = CFrame.new(returnPos) * CFrame.Angles(0, returnYaw, 0)
@@ -14442,7 +14443,7 @@ if features.updateFishLockStatus then features.updateFishLockStatus() end
 notify("Lock Fish Pos", string.format("Da khoa vi tri %s (%.0f, %.0f, %.0f)!", tostring(cfg.fishLockedPos.sea), pos.X, pos.Y, pos.Z), "map-pin", 3)
 end,
 })
-SecFish:CfgToggle("fishLockPosEnabled", "Bat Khoa Vi Tri Dung Cau (Tu Bay Ve Khi Bi Pha)", "Chi bay ve khi bi day lech > 3 studs hoac hoi sinh (dung yen = 0% CPU); uu tien cao nhat khong bi farm khac pha", function(v)
+SecFish:CfgToggle("fishLockPosEnabled", "Bat Khoa Vi Tri Dung Cau (Tu Bay Ve Khi Bi Pha)", "Chi bay ve khi bi day lech > 3 studs hoac hoi sinh (dung yen = 0% CPU); chi tam nhuong cho Winter Gacha / Auto Delivery (va Auto Mua Moi) roi tu quay lai", function(v)
 if not v then
 runtime.fishLockReturning = false
 ensureAntiGravity(getHRP(), false)
@@ -14988,6 +14989,22 @@ hrp.AssemblyLinearVelocity = Vector3.new(hrp.AssemblyLinearVelocity.X, 0, hrp.As
 hrp.CFrame = CFrame.new(hrp.Position.X, 1, hrp.Position.Z) * hrp.CFrame.Rotation
 end
 local movedByHub = (runtime.manualTrialGlide == true) or (runtime.boatReturnActive == true) or (state.gliding == true)
+if not movedByHub and runtime.winterGachaOverrideActive and runtime.winterGachaMovePos then
+runtime.fishLockReturning = false
+if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
+Hub.releaseAllBroughtMobs()
+end
+stepMoveTowards(hrp, runtime.winterGachaMovePos, cfg.tweenSpeed, dt, false)
+movedByHub = true
+end
+if not movedByHub and runtime.presentDropOverrideActive and runtime.presentDropMovePos then
+runtime.fishLockReturning = false
+if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
+Hub.releaseAllBroughtMobs()
+end
+stepMoveTowards(hrp, runtime.presentDropMovePos, cfg.tweenSpeed, dt, false)
+movedByHub = true
+end
 if not movedByHub and runtime.fishBuyBaitActive and runtime.fishBuyBaitPos then
 if (hum.Sit or hum.SeatPart ~= nil) and Hub.standFromBoat then
 Hub.standFromBoat(hum)
@@ -15089,20 +15106,6 @@ end
 elseif runtime.pvpTweenCachedPlr ~= nil or runtime.pvpTweenCachedHRP ~= nil then
 clearPvpTweenCache()
 end
-end
-if not movedByHub and runtime.winterGachaOverrideActive and runtime.winterGachaMovePos then
-if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
-Hub.releaseAllBroughtMobs()
-end
-stepMoveTowards(hrp, runtime.winterGachaMovePos, cfg.tweenSpeed, dt, false)
-movedByHub = true
-end
-if not movedByHub and runtime.presentDropOverrideActive and runtime.presentDropMovePos then
-if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
-Hub.releaseAllBroughtMobs()
-end
-stepMoveTowards(hrp, runtime.presentDropMovePos, cfg.tweenSpeed, dt, false)
-movedByHub = true
 end
 if not movedByHub and hasIslandMove then
 for name, enabled in pairs(cfg.islandTweenEnabled) do
