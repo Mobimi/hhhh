@@ -121,6 +121,7 @@ gliding = false,
 noclipActive = false,
 noclipSteppedConn = nil,
 noclipClimbHum = nil,
+charAttachToken = 0,
 noclipTouched = setmetatable({}, { __mode = "k" }),
 lastFoamState = nil,
 dashModified = false,
@@ -251,7 +252,7 @@ local function getInstancePos(obj)
 if not obj or not obj.Parent then return nil end
 if obj:IsA("BasePart") then return obj.Position end
 if obj:IsA("Model") then
-local ok, cf = pcall(function() return obj:GetPivot() end)
+local ok, cf = pcall(obj.GetPivot, obj)
 if ok and cf then return cf.Position end
 local p = resolvePart(obj)
 return p and p.Position or nil
@@ -369,6 +370,7 @@ end
 local function stopActiveTween()
 if state.activeTween then
 pcall(function() state.activeTween:Cancel() end)
+pcall(function() state.activeTween:Destroy() end)
 state.activeTween = nil
 end
 state.activeTweenGoal = nil
@@ -422,17 +424,23 @@ local hum = getHum(hrp and hrp.Parent)
 if hum and hum.Sit then
 hum.Sit = false
 end
-setNoClip(true)
+if not state.noclipActive then setNoClip(true) end
 ensureAntiGravity(hrp, true)
+local linVel = hrp.AssemblyLinearVelocity
+if linVel.X * linVel.X + linVel.Y * linVel.Y + linVel.Z * linVel.Z > 0.05 then
 hrp.AssemblyLinearVelocity = Vector3.zero
+end
+local angVel = hrp.AssemblyAngularVelocity
+if angVel.X * angVel.X + angVel.Y * angVel.Y + angVel.Z * angVel.Z > 0.05 then
 hrp.AssemblyAngularVelocity = Vector3.zero
+end
 local curPos = hrp.Position
 local diff = targetPos - curPos
 local dist = diff.Magnitude
 local baseSpeed = math.clamp(speed or 300, 80, 600)
+if dist <= 1.8 then
 local _, yaw = hrp.CFrame:ToEulerAnglesYXZ()
 local destCF = CFrame.new(targetPos) * CFrame.Angles(0, yaw, 0)
-if dist <= 1.8 then
 stopActiveTween()
 state.tweenCurVel = Vector3.zero
 state.tweenLastPos = targetPos
@@ -440,6 +448,8 @@ hrp.CFrame = destCF
 return true
 end
 if dist <= 10 then
+local _, yaw = hrp.CFrame:ToEulerAnglesYXZ()
+local destCF = CFrame.new(targetPos) * CFrame.Angles(0, yaw, 0)
 stopActiveTween()
 local alpha = math.clamp((dt or 0.016) * 18, 0.2, 1)
 hrp.CFrame = hrp.CFrame:Lerp(destCF, alpha)
@@ -453,6 +463,8 @@ and math.abs((state.activeTweenSpeed or 0) - baseSpeed) < 1
 and state.activeTweenGoal and (targetPos - state.activeTweenGoal).Magnitude < 6.0 then
 return false
 end
+local _, yaw = hrp.CFrame:ToEulerAnglesYXZ()
+local destCF = CFrame.new(targetPos) * CFrame.Angles(0, yaw, 0)
 stopActiveTween()
 local duration = math.max(dist / baseSpeed, 0.03)
 local newTw = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = destCF })
@@ -739,6 +751,10 @@ autoFishMode = "Instant Minigame (Chay -> PERFECT! -> Instant)",
 autoFishGrabTreasure = true,
 autoFishGotoSpot = false,
 autoOpenFishChest = false,
+autoBuyBaitEnabled = false,
+autoFishBaitName = "Basic Bait",
+fishLockPosEnabled = false,
+fishLockedPos = nil,
 autoWinterGachaEnabled = false,
 winterGachaAutoCloseSpinner = true,
 winterGachaCooldownEnds = 0,
@@ -908,8 +924,9 @@ presentDropLastInteract = 0,
 presentDropLastStoreAt = 0,
 presentDropLastPortalAt = 0,
 presentDropPickedAny = false,
-presentHighlightCache = {},
+presentHighlightCache = setmetatable({}, { __mode = "k" }),
 presentHighlightConns = {},
+lastPresentFallbackScanAt = 0,
 lastPresentStatusText = "",
 winterGachaOverrideActive = false,
 winterGachaOneShot = false,
@@ -918,6 +935,11 @@ winterGachaStatus = nil,
 winterGachaCooldownEnds = 0,
 winterGachaRollCost = 250,
 winterGachaBusy = false,
+winterGachaBusySince = 0,
+xmasStatusPollingSince = 0,
+autoCandyStallKey = nil,
+autoCandyStallBestDist = math.huge,
+autoCandyStallAt = 0,
 winterGachaLastPortalAt = 0,
 winterGachaBackoffUntil = 0,
 winterGachaStartedAt = 0,
@@ -938,6 +960,8 @@ hopReexecQueued = false,
 hopScannedServers = {},
 hopLastScanTime = 0,
 hopScanning = false,
+hopScanToken = 0,
+lastHopPruneAt = 0,
 hopCachedRegionValues = nil,
 hopCachedMatchedLabel = nil,
 manualTrialGlide = false,
@@ -1018,6 +1042,22 @@ lastCandyUiAt = 0,
 lastCandyStatusText = "",
 fishStatusText = "Dang nghi (Chua bat)",
 lastFishStatusText = "",
+fishBuyBaitActive = false,
+fishBuyBaitPhase = nil,
+fishBuyBaitPos = nil,
+fishBuyBaitReturnPos = nil,
+fishBuyBaitLastTry = 0,
+fishLockReturning = false,
+lastFishWaterFailAt = 0,
+lastBoatStatusAt = 0,
+lastBerryEspScanAt = 0,
+lastBerryScanAttrAt = 0,
+pvpDropdownDirty = false,
+cachedKenBtn = nil,
+cachedBlizzardCrystals = nil,
+fruitStoreBusy = false,
+fruitStorePending = false,
+commBusy = {},
 lastBerryClaim = 0,
 berryEmptySince = 0,
 pirateRaidLastSeen = 0,
@@ -1162,7 +1202,7 @@ cfgMgr.PREF_KEYS = {
 "selectedFightingStyle", "autoChainGodhumanEnabled",
 "autoBuyLegendSwordEnabled", "autoAssembleTTK", "selectedBossSword",
 "selectedTpIsland", "selectedTpNpc", "smartTpUsePortals",
-"autoBuyHakiColorEnabled", "autoFishMode", "autoFishGrabTreasure", "autoFishGotoSpot", "autoOpenFishChest",
+"autoBuyHakiColorEnabled", "autoFishMode", "autoFishGrabTreasure", "autoFishGotoSpot", "autoOpenFishChest", "autoFishBaitName", "fishLockedPos",
 "autoCandyHopEnabled", "candyGiftEspEnabled", "autoPresentStoreEnabled", "presentDropLeadMinutes", "winterGachaAutoCloseSpinner", "winterGachaCooldownEnds", "winterGachaCooldownUserId",
 "autoRestockGiftsEnabled", "dodgeKrampusSkillsEnabled",
 "statSelect", "statPointsPerTick", "autoSetSpawnEnabled", "removeFogEnabled",
@@ -1180,7 +1220,7 @@ cfgMgr.FARM_TOGGLE_KEYS = {
 "autoSeaEventEnabled", "autoSharkAnchorEnabled", "autoBerryEnabled",
 "autoPirateRaidEnabled", "autoFactoryEnabled", "autoTrialV4Enabled",
 "autoBlazeEmberEnabled", "autoDojoTrainerEnabled", "autoDragonTalonV2Enabled", "autoDracoUpgradeEnabled",
-"autoGrabFruitEnabled", "bringFruitEnabled", "autoBossSwordEnabled", "autoFishingEnabled",
+"autoGrabFruitEnabled", "bringFruitEnabled", "autoBossSwordEnabled", "autoFishingEnabled", "autoBuyBaitEnabled", "fishLockPosEnabled",
 "autoFarmCandyEnabled", "autoPresentDropEnabled", "autoWinterGachaEnabled", "autoDeliverGiftsEnabled", "autoSummonKrampusEnabled", "autoKillKrampusEnabled", "autoStatEnabled",
 "islandTweenEnabled", "autoChestMirage",
 "flyBoatEnabled", "tpBoatEnabled", "hitboxEnabled", "pvpAimEnabled", "pvpSkyEvadeEnabled", "pvpSpectateEnabled",
@@ -1531,6 +1571,8 @@ uiRefs.themedCallbacks = {}
 local activeSliderMoveConn = nil
 local activeSliderEndConn = nil
 local dropdownOutsideConn = nil
+local activeKeybindConn = nil
+local activeKeybindResetFn = nil
 local function stopSliderDrag()
 if activeSliderMoveConn then
 pcall(function() activeSliderMoveConn:Disconnect() end)
@@ -1542,6 +1584,22 @@ activeSliderEndConn = nil
 end
 end
 uiRefs.stopSliderDrag = stopSliderDrag
+local function stopKeybindCapture()
+if activeKeybindConn then
+pcall(function() activeKeybindConn:Disconnect() end)
+activeKeybindConn = nil
+end
+if activeKeybindResetFn then
+local fn = activeKeybindResetFn
+activeKeybindResetFn = nil
+pcall(fn)
+end
+end
+uiRefs.stopKeybindCapture = stopKeybindCapture
+trackConn(UserInputService.WindowFocusReleased:Connect(function()
+stopSliderDrag()
+stopKeybindCapture()
+end))
 local FLUENT_THEMES = {
 Dark = {
 Accent = Color3.fromRGB(96, 205, 255),
@@ -1828,6 +1886,7 @@ function Window.Minimize(self)
 self.Minimized = not self.Minimized
 closeDropdownPopup()
 stopSliderDrag()
+stopKeybindCapture()
 if Fluent.CloseDropdowns then
 pcall(Fluent.CloseDropdowns)
 end
@@ -1936,6 +1995,7 @@ cleanupSelf = function()
 if not state.alive then return end
 state.alive = false
 stopSliderDrag()
+stopKeybindCapture()
 closeDropdownPopup()
 if runtime.blazeEmberConn then pcall(function() runtime.blazeEmberConn:Disconnect() end); runtime.blazeEmberConn = nil end
 if runtime.fishingConn then pcall(function() runtime.fishingConn:Disconnect() end); runtime.fishingConn = nil end
@@ -2662,18 +2722,21 @@ kBtn.TextColor3 = getThemeProp("Text")
 end)
 kBtn.MouseButton1Click:Connect(function()
 if picking then return end
+stopKeybindCapture()
 picking = true
 kBtn.Text = "..."
-local capConn
-capConn = UserInputService.InputBegan:Connect(function(inp, gp)
+activeKeybindResetFn = function()
+picking = false
+if kBtn and kBtn.Parent then kBtn.Text = curKey end
+end
+activeKeybindConn = UserInputService.InputBegan:Connect(function(inp, gp)
 if gp then return end
 if inp.UserInputType == Enum.UserInputType.Keyboard and inp.KeyCode ~= Enum.KeyCode.Unknown then
-if capConn then capConn:Disconnect(); capConn = nil end
-picking = false
-curKey = inp.KeyCode.Name
-kBtn.Text = curKey
+local nextKey = inp.KeyCode.Name
+curKey = nextKey
+stopKeybindCapture()
 if opts.Callback and not uiRefs.syncing then
-pcall(opts.Callback, curKey)
+pcall(opts.Callback, nextKey)
 if not opts.NoAutoSave then cfgMgr.scheduleSave() end
 end
 end
@@ -2821,6 +2884,17 @@ end
 do
 local groundRayParams = RaycastParams.new()
 groundRayParams.FilterType = Enum.RaycastFilterType.Exclude
+local groundFilterTbl = { nil }
+local lastMissingFruitTry = 0
+local lastMissingGunTry = 0
+local userIdPrefix = tostring(player.UserId):sub(2, 4)
+local HEX_CHARS = { "0","1","2","3","4","5","6","7","8","9","a","b","c","d","e","f" }
+local hitIdBuf = { "", "", "", "", "" }
+local lastEncKey = -1
+local lastEncName = ""
+local lastEncResult = ""
+local singleHitScratch = { nil }
+local bodyPartCache = setmetatable({}, { __mode = "k" })
 local BODY_PARTS = {
 "Head", "UpperTorso", "LowerTorso",
 "RightUpperArm", "RightLowerArm", "RightHand",
@@ -2849,23 +2923,28 @@ mobValidNameCache[model] = ok
 return ok
 end
 local function generateHitId()
-local chars = "0123456789abcdef"
-local prefix = tostring(player.UserId):sub(2, 4)
-local out = {}
-for i = 1, 5 do
-local idx = math.random(1, 16)
-out[i] = chars:sub(idx, idx)
-end
-return prefix .. table.concat(out)
+hitIdBuf[1] = HEX_CHARS[math.random(1, 16)]
+hitIdBuf[2] = HEX_CHARS[math.random(1, 16)]
+hitIdBuf[3] = HEX_CHARS[math.random(1, 16)]
+hitIdBuf[4] = HEX_CHARS[math.random(1, 16)]
+hitIdBuf[5] = HEX_CHARS[math.random(1, 16)]
+return userIdPrefix .. table.concat(hitIdBuf)
 end
 local function encodeNetName(remoteName)
 local serverTime = workspace:GetServerTimeNow()
 local key = math.floor(serverTime / 10 % 10) + 1
+if key == lastEncKey and remoteName == lastEncName then
+return lastEncResult
+end
 local out = table.create(#remoteName)
 for i = 1, #remoteName do
 out[i] = string.char(bit32.bxor(string.byte(remoteName, i), key))
 end
-return table.concat(out)
+local res = table.concat(out)
+lastEncKey = key
+lastEncName = remoteName
+lastEncResult = res
+return res
 end
 local function refreshCombatRemotes(force)
 if not force and not (cfg.auraEnabled or cfg.clickFastAttackEnabled or cfg.auraFruitEnabled or cfg.autoShootGunEnabled or cfg.smartMasteryEnabled) then
@@ -2973,36 +3052,42 @@ end
 return nil, nil
 end
 local function getBodyPart(model)
+local cached = bodyPartCache[model]
+if cached and cached.Parent == model then return cached end
 for i = 1, #BODY_PARTS do
 local p = model:FindFirstChild(BODY_PARTS[i])
-if p and p:IsA("BasePart") then return p end
+if p and p:IsA("BasePart") then
+bodyPartCache[model] = p
+return p
 end
-return model:FindFirstChildWhichIsA("BasePart")
+end
+local fb = model:FindFirstChildWhichIsA("BasePart")
+if fb then bodyPartCache[model] = fb end
+return fb
 end
 local function sortAuraEntry(a, b)
 return a.dist < b.dist
+end
+local function pushAuraEntry(outTbl, entryPool, idx, model, part, hum, d)
+local entry = entryPool[idx]
+if not entry then
+entry = {}
+entryPool[idx] = entry
+end
+entry.model = model
+entry.part = part
+entry.hum = hum
+entry.dist = d
+outTbl[idx] = entry
 end
 local function getAuraTargetsInto(maxRange, includeMobs, includePlayers, outTbl, entryPool)
 table.clear(outTbl)
 local hrp = getHRP()
 if not hrp then return outTbl end
 local myPos = hrp.Position
-local nearCap = hrp:FindFirstChild("Buddha") and 125 or 75
+local mx, my, mz = myPos.X, myPos.Y, myPos.Z
+local maxRangeSq = maxRange * maxRange
 local poolIdx = 0
-local function pushEntry(model, part, hum, d, owned)
-poolIdx += 1
-local entry = entryPool[poolIdx]
-if not entry then
-entry = {}
-entryPool[poolIdx] = entry
-end
-entry.model = model
-entry.part = part
-entry.hum = hum
-entry.dist = d
-entry.owned = owned
-outTbl[poolIdx] = entry
-end
 if includeMobs then
 local enemies = workspace:FindFirstChild("Enemies")
 if enemies then
@@ -3011,14 +3096,12 @@ if e:IsA("Model") and isValidEnemyName(e) then
 local eHRP = e:FindFirstChild("HumanoidRootPart") or e.PrimaryPart
 local eHum = e:FindFirstChildOfClass("Humanoid")
 if eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
-local d = (myPos - eHRP.Position).Magnitude
-if d <= maxRange then
-local owned = false
-if d <= nearCap and isnetworkowner then
-local okOwn, resOwn = pcall(isnetworkowner, eHRP)
-owned = okOwn and resOwn == true
-end
-pushEntry(e, eHRP, eHum, d, owned)
+local ep = eHRP.Position
+local dx, dy, dz = mx - ep.X, my - ep.Y, mz - ep.Z
+local dSq = dx * dx + dy * dy + dz * dz
+if dSq <= maxRangeSq then
+poolIdx += 1
+pushAuraEntry(outTbl, entryPool, poolIdx, e, eHRP, eHum, math.sqrt(dSq))
 end
 end
 end
@@ -3032,9 +3115,12 @@ local pChar = p.Character
 local pHRP = pChar:FindFirstChild("HumanoidRootPart")
 local pHum = pChar:FindFirstChildOfClass("Humanoid")
 if pHRP and pHum and pHum.Health > 0 then
-local d = (myPos - pHRP.Position).Magnitude
-if d <= maxRange then
-pushEntry(pChar, pHRP, pHum, d, true)
+local pp = pHRP.Position
+local dx, dy, dz = mx - pp.X, my - pp.Y, mz - pp.Z
+local dSq = dx * dx + dy * dy + dz * dz
+if dSq <= maxRangeSq then
+poolIdx += 1
+pushAuraEntry(outTbl, entryPool, poolIdx, pChar, pHRP, pHum, math.sqrt(dSq))
 end
 end
 end
@@ -3125,12 +3211,13 @@ local firstPart = primaryTarget and (getBodyPart(primaryTarget.model) or primary
 table.clear(auraOtherScratch)
 local otherCount = 0
 for i = 1, poolCount do
+if i ~= primaryIdx then
 local t = auraNearPool[i]
 local part = getBodyPart(t.model) or t.part
 if part then
 if not firstPart then
 firstPart = part
-elseif i ~= primaryIdx and otherCount < 10 then
+else
 otherCount += 1
 local pair = auraOtherPool[otherCount]
 if not pair then
@@ -3140,6 +3227,8 @@ end
 pair[1] = t.model
 pair[2] = part
 auraOtherScratch[otherCount] = pair
+if otherCount >= 10 then break end
+end
 end
 end
 end
@@ -3437,24 +3526,64 @@ pickedDir = computeFruitAimDir(hrp, pickedPos)
 end
 return pickedTarget, pickedDir, pickedPos
 end
+local function clearPoolEntries(pool)
+for i = 1, #pool do
+local e = pool[i]
+if e then
+e.model = nil
+e.part = nil
+e.hum = nil
+end
+end
+end
+local function pruneCombatPools()
+clearPoolEntries(auraCachePool)
+clearPoolEntries(auraQueryPool)
+for i = 1, #auraOtherPool do
+local p = auraOtherPool[i]
+if p then p[1] = nil; p[2] = nil end
+end
+table.clear(auraOtherScratch)
+table.clear(auraNearPool)
+table.clear(auraCacheScratch)
+table.clear(auraValidScratch)
+table.clear(auraQueryScratch)
+runtime.auraTargetCache = nil
+table.clear(fruitPoolScratch)
+table.clear(fruitDistinctScratch)
+table.clear(fruitClusterRef)
+for i = 1, #fruitDistinctPool do
+local e = fruitDistinctPool[i]
+if e then e.target = nil; e.dir = nil; e.pos = nil end
+end
+end
+Hub.pruneCombatPools = pruneCombatPools
 local function performFruitAuraBody(forceRun, now)
 local c = getChar()
 local hrp = getHRP(c)
 local hum = getHum(c)
 if not c or not hrp or not hum or hum.Health <= 0 then
-runtime.lastFruitDebug = "no_char"
+runtime.fruitClusterAnchor = nil
+if _G.J4F_DEBUG then runtime.lastFruitDebug = "no_char" end
 return
 end
 local targets = getAuraTargetsCached(cfg.auraFruitRadius, cfg.auraTargetMobs, cfg.auraTargetPlayers)
 if #targets == 0 then
-runtime.lastFruitDebug = "no_target"
+runtime.fruitClusterAnchor = nil
+if _G.J4F_DEBUG then runtime.lastFruitDebug = "no_target" end
+return
+end
+if not forceRun and (now - lastMissingFruitTry) < 0.6 then
 return
 end
 local tool, leftClickRemote = findFruitTool(forceRun or cfg.autoEquipFruit)
 if not tool then
-runtime.lastFruitDebug = "no_fruit_tool"
+lastMissingFruitTry = now
+runtime.fruitClusterAnchor = nil
+if _G.J4F_DEBUG then runtime.lastFruitDebug = "no_fruit_tool" end
 return
 end
+lastMissingFruitTry = 0
 runtime.lastFruitAttack = now
 local skillIdx = math.clamp(tonumber(cfg.fruitSelectedSkill) or 1, 1, 5)
 local isMovesetV2Tap = (tool:GetAttribute("MovesetV2") == true)
@@ -3466,7 +3595,10 @@ local onGround
 if state.tweenVelocity ~= nil then
 onGround = true
 else
-groundRayParams.FilterDescendantsInstances = { c }
+if groundFilterTbl[1] ~= c then
+groundFilterTbl[1] = c
+groundRayParams.FilterDescendantsInstances = groundFilterTbl
+end
 local rayDist = hum.HipHeight + hrp.Size.Y * 0.5 + 4
 onGround = workspace:Raycast(hrp.Position, Vector3.new(0, -rayDist, 0), groundRayParams) ~= nil
 end
@@ -3475,14 +3607,16 @@ if pickedDir then
 leftClickRemote:FireServer(pickedDir, skillIdx, onGround)
 end
 runtime.fruitFires = (runtime.fruitFires or 0) + 1
+if _G.J4F_DEBUG then
 runtime.lastFruitDebug = string.format("fired_lcr(s%d):%s->%s", skillIdx, tostring(tool.Name), tostring(pickedTarget and pickedTarget.model.Name or "?"))
+end
 elseif v2Event and v2Event:IsA("RemoteEvent") and v2Func and v2Func:IsA("RemoteFunction") then
 if tool.Parent ~= c then
 if forceRun or cfg.autoEquipFruit then
 pcall(hum.EquipTool, hum, tool)
-runtime.lastFruitDebug = "equipping_v2:" .. tostring(tool.Name)
+if _G.J4F_DEBUG then runtime.lastFruitDebug = "equipping_v2:" .. tostring(tool.Name) end
 else
-runtime.lastFruitDebug = "need_equip_v2:" .. tostring(tool.Name)
+if _G.J4F_DEBUG then runtime.lastFruitDebug = "need_equip_v2:" .. tostring(tool.Name) end
 end
 return
 end
@@ -3526,11 +3660,15 @@ runtime.fruitTapInFlight = math.max((runtime.fruitTapInFlight or 1) - 1, 0)
 end)
 end
 runtime.fruitFires = (runtime.fruitFires or 0) + 1
+if _G.J4F_DEBUG then
 runtime.lastFruitDebug = string.format("fired_v2:%s->%s", tostring(tool.Name), tostring(pickedTarget.model.Name))
+end
 else
 fireCombatControllerHit(targets, tool)
 runtime.fruitFires = (runtime.fruitFires or 0) + 1
+if _G.J4F_DEBUG then
 runtime.lastFruitDebug = "fired_cc:" .. tostring(tool.Name) .. "->" .. tostring(targets[1].model.Name)
+end
 end
 end
 local function performFruitAura(forceRun)
@@ -3544,7 +3682,8 @@ local now = os.clock()
 if now - runtime.lastFruitAttack < math.max(cfg.auraFruitDelay, 0.035) then return end
 local ok, err = pcall(performFruitAuraBody, forceRun, now)
 if not ok then
-runtime.lastFruitDebug = "err:" .. tostring(err)
+table.clear(fruitClusterRef)
+if _G.J4F_DEBUG then runtime.lastFruitDebug = "err:" .. tostring(err) end
 end
 end
 Hub.performFruitAura = performFruitAura
@@ -3655,25 +3794,20 @@ end
 _G.J4F_GUN_SILENT_HOOKED = true
 state.gunTargetHooked = true
 end
-if not _G.J4F_GUN_SHOOTTYPES_HOOKED and type(hookfunction) == "function" then
-pcall(function()
-local netMod = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
-local Net = netMod and require(netMod) or nil
-local shootTypes = ReplicatedStorage:FindFirstChild("Modules")
-and ReplicatedStorage.Modules:FindFirstChild("CombatUtil")
-and ReplicatedStorage.Modules.CombatUtil:FindFirstChild("ShootTypes")
-if not Net or not shootTypes then return end
-local shootGunEv = Net:RemoteEvent("ShootGunEvent")
-if not shootGunEv then return end
-local wrapFn = (type(newcclosure) == "function") and newcclosure or function(f) return f end
 local cachedEffectMod = nil
+local function invokeGunEffectPlay(effObj, a1)
+effObj:play(a1)
+end
 local function playGunM1Effect(a1)
 if cachedEffectMod == nil then
-local okE, eff = pcall(function() return require(ReplicatedStorage.Effect) end)
+local okE, eff = pcall(require, ReplicatedStorage.Effect)
 cachedEffectMod = (okE and eff) or false
 end
 if cachedEffectMod and type(cachedEffectMod.new) == "function" then
-pcall(function() cachedEffectMod.new("Gun_M1.RequestM1"):play(a1) end)
+local okNew, effObj = pcall(cachedEffectMod.new, "Gun_M1.RequestM1")
+if okNew and effObj then
+pcall(invokeGunEffectPlay, effObj, a1)
+end
 end
 end
 local function getStyle2Target(a1, a2)
@@ -3695,35 +3829,28 @@ return nil, nil
 end
 return targetPart, targetRig
 end
-local singleMod = shootTypes:FindFirstChild("HitscanSingleShot")
-if singleMod then
-local singleFn = require(singleMod)
-if type(singleFn) == "function" then
-local oldSingle
-oldSingle = hookfunction(singleFn, wrapFn(function(a1, a2)
+local netMod = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
+local Net = netMod and require(netMod) or nil
+local shootGunEv = Net and Net:RemoteEvent("ShootGunEvent") or nil
+if shootGunEv then
+_G.J4F_GUN_SHOOT_DISPATCH = {
+single = function(a1, a2)
 local targetPart, targetRig = getStyle2Target(a1, a2)
 if targetPart and targetRig then
 a1.TargetPosition = targetPart.Position
 a1.HitLimb = targetPart
-shootGunEv:FireServer(targetPart.Position, { targetPart })
+singleHitScratch[1] = targetPart
+shootGunEv:FireServer(targetPart.Position, singleHitScratch)
+singleHitScratch[1] = nil
 if okCU and cu and type(cu.ApplyDamageHighlight) == "function" then
-pcall(function()
-cu:ApplyDamageHighlight(targetRig, a1.AttackerCharacter or player.Character, (type(a2) == "table" and a2.Name) or "Gun", "Gun")
-end)
+pcall(cu.ApplyDamageHighlight, cu, targetRig, a1.AttackerCharacter or player.Character, (type(a2) == "table" and a2.Name) or "Gun", "Gun")
 end
 task.spawn(playGunM1Effect, a1)
-return
+return true
 end
-return oldSingle(a1, a2)
-end))
-end
-end
-local shotgunMod = shootTypes:FindFirstChild("HitscanShotgun")
-if shotgunMod then
-local shotgunFn = require(shotgunMod)
-if type(shotgunFn) == "function" then
-local oldShotgun
-oldShotgun = hookfunction(shotgunFn, wrapFn(function(a1, a2)
+return false
+end,
+shotgun = function(a1, a2)
 local targetPart, targetRig = getStyle2Target(a1, a2)
 if targetPart and targetRig then
 a1.TargetPosition = targetPart.Position
@@ -3736,13 +3863,42 @@ items[i] = targetPart
 end
 shootGunEv:FireServer(targetPart.Position, items, a1.Seed)
 if okCU and cu and type(cu.ApplyDamageHighlight) == "function" then
-pcall(function()
-cu:ApplyDamageHighlight(targetRig, a1.AttackerCharacter or player.Character, (type(a2) == "table" and a2.Name) or "Gun", "Gun")
-end)
+pcall(cu.ApplyDamageHighlight, cu, targetRig, a1.AttackerCharacter or player.Character, (type(a2) == "table" and a2.Name) or "Gun", "Gun")
 end
 task.spawn(playGunM1Effect, a1)
-return
+return true
 end
+return false
+end,
+}
+end
+if not _G.J4F_GUN_SHOOTTYPES_HOOKED and type(hookfunction) == "function" then
+pcall(function()
+local shootTypes = ReplicatedStorage:FindFirstChild("Modules")
+and ReplicatedStorage.Modules:FindFirstChild("CombatUtil")
+and ReplicatedStorage.Modules.CombatUtil:FindFirstChild("ShootTypes")
+if not shootTypes then return end
+local wrapFn = (type(newcclosure) == "function") and newcclosure or function(f) return f end
+local singleMod = shootTypes:FindFirstChild("HitscanSingleShot")
+if singleMod then
+local singleFn = require(singleMod)
+if type(singleFn) == "function" then
+local oldSingle
+oldSingle = hookfunction(singleFn, wrapFn(function(a1, a2)
+local disp = _G.J4F_GUN_SHOOT_DISPATCH
+if disp and disp.single and disp.single(a1, a2) then return end
+return oldSingle(a1, a2)
+end))
+end
+end
+local shotgunMod = shootTypes:FindFirstChild("HitscanShotgun")
+if shotgunMod then
+local shotgunFn = require(shotgunMod)
+if type(shotgunFn) == "function" then
+local oldShotgun
+oldShotgun = hookfunction(shotgunFn, wrapFn(function(a1, a2)
+local disp = _G.J4F_GUN_SHOOT_DISPATCH
+if disp and disp.shotgun and disp.shotgun(a1, a2) then return end
 return oldShotgun(a1, a2)
 end))
 end
@@ -3752,6 +3908,22 @@ end)
 end
 end
 Hub.ensureGunTargetHook = ensureGunTargetHook
+function Hub.cleanupCombatHooks()
+_G.J4F_GUN_SHOOT_DISPATCH = nil
+local okCU, cu = pcall(function()
+local mod = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("CombatUtil")
+return mod and require(mod) or nil
+end)
+if okCU and type(cu) == "table" then
+if _G.J4F_ORIG_GET_TARGET_POS then
+cu.GetTargetPosition = _G.J4F_ORIG_GET_TARGET_POS
+end
+if _G.J4F_ORIG_CREATE_SHOOT_ANGLES then
+cu.CreateShootAngles = _G.J4F_ORIG_CREATE_SHOOT_ANGLES
+end
+end
+state.gunTargetHooked = false
+end
 local function findNearestGunMob(myPos, maxRange)
 local enemies = workspace:FindFirstChild("Enemies")
 if not enemies then return nil, nil end
@@ -3805,11 +3977,13 @@ local gunTool = getEquippedGun(c)
 if not gunTool then
 if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
 clearGunFarmSilent()
-if forceRun or cfg.autoEquipGun then
-equipToolByType("Gun")
+if (forceRun or cfg.autoEquipGun) and (forceRun or (now - lastMissingGunTry) >= 0.6) then
+local equipped = equipToolByType("Gun")
+lastMissingGunTry = equipped and 0 or now
 end
 return
 end
+lastMissingGunTry = 0
 local mob, mobHRP = findNearestGunMob(hrp.Position, cfg.autoShootGunRange or 300)
 if not mob or not mobHRP then
 if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
@@ -3976,14 +4150,7 @@ if runtime.auraConnection then pcall(function() runtime.auraConnection:Disconnec
 if runtime.auraRenderConnection then pcall(function() runtime.auraRenderConnection:Disconnect() end); runtime.auraRenderConnection = nil end
 if runtime.auraSteppedConnection then pcall(function() runtime.auraSteppedConnection:Disconnect() end); runtime.auraSteppedConnection = nil end
 if cfg.auraEnabled then
-local style = tostring(cfg.auraSpeedStyle or "Thuong (Heartbeat)")
 runtime.auraConnection = RunService.Heartbeat:Connect(function() performMeleeAura(false) end)
-if style:find("Nhanh") or style:find("Super") then
-runtime.auraRenderConnection = RunService.RenderStepped:Connect(function() performMeleeAura(false) end)
-end
-if style:find("Super") then
-runtime.auraSteppedConnection = RunService.Stepped:Connect(function() performMeleeAura(false) end)
-end
 end
 if cfg.auraFruitEnabled and not runtime.fruitConnection then
 runtime.fruitConnection = RunService.Heartbeat:Connect(function() performFruitAura(false) end)
@@ -3993,6 +4160,9 @@ pcall(function() runtime.fruitConnection:Disconnect() end)
 runtime.fruitConnection = nil
 runtime.fruitClusterAnchor = nil
 applyFastM1()
+end
+if not cfg.auraEnabled and not cfg.auraFruitEnabled then
+pruneCombatPools()
 end
 if cfg.autoShootGunEnabled and not runtime.gunShootConnection then
 runtime.gunShootConnection = RunService.Heartbeat:Connect(function() performAutoShootGun(false) end)
@@ -4049,14 +4219,18 @@ Material = p.Material,
 }
 end
 end
+local HITBOX_COL_SELF = Color3.fromRGB(0, 255, 100)
+local HITBOX_COL_OTHERS = Color3.fromRGB(255, 60, 60)
+local HITBOX_COL_MOB = Color3.fromRGB(255, 165, 0)
 local function applyHitboxPart(p, size, show, color)
 local targetSize = Vector3.new(size, size, size)
 if p.Size ~= targetSize then p.Size = targetSize end
-p.Transparency = show and 0.55 or 1
-p.CanCollide = false
+local targetTrans = show and 0.55 or 1
+if p.Transparency ~= targetTrans then p.Transparency = targetTrans end
+if p.CanCollide then p.CanCollide = false end
 if show then
-p.Color = color
-p.Material = Enum.Material.ForceField
+if p.Color ~= color then p.Color = color end
+if p.Material ~= Enum.Material.ForceField then p.Material = Enum.Material.ForceField end
 end
 end
 local function restoreHitboxPart(p)
@@ -4104,6 +4278,7 @@ state.originalHitbox[p] = nil
 end
 end
 for _, p in ipairs(toRestore) do restoreHitboxPart(p) end
+table.clear(runtime.mobHitboxCache.list)
 end
 end
 Hub.disableHitbox = disableHitbox
@@ -4115,7 +4290,7 @@ if e then
 local p = c:FindFirstChild(n)
 if p and p:IsA("BasePart") then
 saveOrigPart(p)
-applyHitboxPart(p, cfg.hitboxSize.self, cfg.showHitbox.self, Color3.fromRGB(0, 255, 100))
+applyHitboxPart(p, cfg.hitboxSize.self, cfg.showHitbox.self, HITBOX_COL_SELF)
 end
 end
 end
@@ -4127,7 +4302,7 @@ if e then
 local pt = p.Character:FindFirstChild(n)
 if pt and pt:IsA("BasePart") then
 saveOrigPart(pt)
-applyHitboxPart(pt, cfg.hitboxSize.others, cfg.showHitbox.others, Color3.fromRGB(255, 60, 60))
+applyHitboxPart(pt, cfg.hitboxSize.others, cfg.showHitbox.others, HITBOX_COL_OTHERS)
 end
 end
 end
@@ -4167,7 +4342,7 @@ if e then
 local pt = m:FindFirstChild(n)
 if pt and pt:IsA("BasePart") then
 saveOrigPart(pt)
-applyHitboxPart(pt, cfg.hitboxSize.mob, cfg.showHitbox.mob, Color3.fromRGB(255, 165, 0))
+applyHitboxPart(pt, cfg.hitboxSize.mob, cfg.showHitbox.mob, HITBOX_COL_MOB)
 end
 end
 end
@@ -4177,24 +4352,29 @@ end
 end
 Hub.expandHitbox = expandHitbox
 local islandPatterns = {
-["Mirage Island"] = { "MysticIsland", "Mirage Island", "MirageIsland" },
-["Kitsune Island"] = { "KitsuneIsland", "Kitsune Island" },
-["Prehistoric Island"] = { "PrehistoricIsland", "Prehistoric Island" },
+["Mirage Island"] = { "mysticisland", "mirage island", "mirageisland" },
+["Kitsune Island"] = { "kitsuneisland", "kitsune island" },
+["Prehistoric Island"] = { "prehistoricisland", "prehistoric island" },
 }
 local function findIsland(islandName)
 local pats = islandPatterns[islandName]
 if not pats then return nil end
-local locs = {
-workspace:FindFirstChild("Map"),
-workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("Locations"),
-}
-for _, folder in ipairs(locs) do
-if folder then
-for _, v in ipairs(folder:GetChildren()) do
+local mapFolder = workspace:FindFirstChild("Map")
+if mapFolder then
+for _, v in ipairs(mapFolder:GetChildren()) do
 local lower = v.Name:lower()
-for _, p in ipairs(pats) do
-if lower:find(p:lower(), 1, true) then return v end
+for i = 1, #pats do
+if lower:find(pats[i], 1, true) then return v end
 end
+end
+end
+local wo = workspace:FindFirstChild("_WorldOrigin")
+local locs = wo and wo:FindFirstChild("Locations")
+if locs then
+for _, v in ipairs(locs:GetChildren()) do
+local lower = v.Name:lower()
+for i = 1, #pats do
+if lower:find(pats[i], 1, true) then return v end
 end
 end
 end
@@ -4562,11 +4742,14 @@ state.berryEspBillboards[k] = nil
 end
 end
 Hub.clearBerryESP = clearBerryESP
-local function updateBerryESP()
+local function updateBerryESP(force)
 if not cfg.berryEspEnabled then
 if next(state.berryEspBillboards) ~= nil then clearBerryESP() end
 return
 end
+local now = os.clock()
+if not force and (now - (runtime.lastBerryEspScanAt or 0)) < 2.5 then return end
+runtime.lastBerryEspScanAt = now
 local hrp = getHRP()
 local terrain = workspace.Terrain
 if not terrain then return end
@@ -4731,7 +4914,12 @@ if torso == nil or (torso ~= false and torso.Parent ~= model) then
 torso = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or false
 entry.torso = torso
 end
-return hrp, hum, (head or nil), (torso or nil)
+if entry.isInvalidMob == nil then
+local lower = model.Name:lower()
+entry.lowerName = lower
+entry.isInvalidMob = (lower:find("shadow", 1, true) ~= nil) or (lower:find("blank", 1, true) ~= nil)
+end
+return hrp, hum, (head or nil), (torso or nil), entry.isInvalidMob
 end
 local function syncPvpModeFlags()
 local prioMode = tostring(cfg.pvpTargetPriority or "Gan Chuot (FOV)")
@@ -4841,10 +5029,8 @@ local enemies = workspace:FindFirstChild("Enemies")
 if enemies then
 for _, e in ipairs(enemies:GetChildren()) do
 if e:IsA("Model") then
-local lower = e.Name:lower()
-if not (lower:find("shadow") or lower:find("blank")) then
-local eHRP, eHum, eHead, eTorso = getCachedRigParts(e)
-if eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
+local eHRP, eHum, eHead, eTorso, isInvalidMob = getCachedRigParts(e)
+if not isInvalidMob and eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
 local worldDist = (myHRP.Position - eHRP.Position).Magnitude
 if worldDist <= 1200 then
 local distSq = getTargetFovDistSq(eHRP, eHead, eTorso, cam, refX, refY, fovSq)
@@ -4852,7 +5038,6 @@ if distSq then
 local score = useLowestHp and eHum.Health or (useNearest and worldDist or distSq)
 if score < bestScore then
 bestScore = score; bestP, bestHRP, bestHum = e, eHRP, eHum
-end
 end
 end
 end
@@ -5165,12 +5350,20 @@ pcall(function() VirtualInputManager:SendKeyEvent(false, keyEnum, false, game) e
 end)
 end)
 end
-local function castSkillNative(keyEnum, holdSec)
+local cachedGlobalMod = nil
+local function getGlobalMod()
+if cachedGlobalMod == nil then
 local okG, g = pcall(function()
 local mod = ReplicatedStorage:FindFirstChild("Global")
 return mod and require(mod) or nil
 end)
-if okG and g and type(g.casFunc) == "function" then
+cachedGlobalMod = (okG and g) or false
+end
+return cachedGlobalMod or nil
+end
+local function castSkillNative(keyEnum, holdSec)
+local g = getGlobalMod()
+if g and type(g.casFunc) == "function" then
 local changedCbs = {}
 local fakeInput = {
 KeyCode = keyEnum,
@@ -5223,23 +5416,24 @@ return fn and fn:Invoke() or false
 end)
 if okActive and isActive then return end
 runtime.lastKenAttempt = now
-pcall(function()
-local globalMod = ReplicatedStorage:FindFirstChild("Global")
-local g = globalMod and require(globalMod)
+local g = getGlobalMod()
 if g and g.OM then
+pcall(function()
 g.OM.radius = 0
 g.OM:setActive(true)
-end
 end)
+end
 local commE = getCommE()
 if commE then
-pcall(function() commE:FireServer("Ken", true) end)
+pcall(commE.FireServer, commE, "Ken", true)
 end
-pcall(function()
+local btn = runtime.cachedKenBtn
+if not (btn and btn.Parent) then
 local hud = player.PlayerGui:FindFirstChild("Main")
-local btn = hud and hud:FindFirstChild("BoundActionKen", true)
-if btn then btn:SetAttribute("Selected", true) end
-end)
+btn = hud and hud:FindFirstChild("BoundActionKen", true) or nil
+runtime.cachedKenBtn = btn
+end
+if btn then pcall(btn.SetAttribute, btn, "Selected", true) end
 end
 local function tryActivateRaceV4(c)
 if not cfg.autoActiveV4Enabled then return end
@@ -5450,6 +5644,8 @@ state.applyingCharAttr = false
 end
 local function attachCharacter(c)
 clearCharConns()
+state.charAttachToken = (state.charAttachToken or 0) + 1
+local myTok = state.charAttachToken
 Hub.setCachedChar(c)
 local charParts = Hub.charParts
 trackCharConn(c.DescendantAdded:Connect(function(inst)
@@ -5473,9 +5669,9 @@ elseif ch == state.hum then state.hum = nil end
 end))
 Hub.refreshCharParts(c)
 local hum = c:WaitForChild("Humanoid", 10)
-if not state.alive or player.Character ~= c then return end
+if not state.alive or player.Character ~= c or state.charAttachToken ~= myTok then return end
 local hrp = c:WaitForChild("HumanoidRootPart", 5)
-if not state.alive or player.Character ~= c then return end
+if not state.alive or player.Character ~= c or state.charAttachToken ~= myTok then return end
 state.hum = hum
 state.hrp = hrp
 Hub.refreshCharParts(c)
@@ -5510,7 +5706,7 @@ end))
 end
 task.spawn(function()
 local energy = c:WaitForChild("RaceEnergy", 10)
-if not state.alive or player.Character ~= c then return end
+if not state.alive or player.Character ~= c or state.charAttachToken ~= myTok then return end
 if energy and energy:IsA("NumberValue") then
 trackCharConn(energy.Changed:Connect(function(val)
 if val >= 1 and cfg.autoActiveV4Enabled then tryActivateRaceV4(c) end
@@ -5640,6 +5836,7 @@ end
 runtime.lastSpawnCacheAt = now
 local entries = runtime.cachedSpawnEntries
 table.clear(entries)
+local gridSeen = {}
 local function ingestFolder(folder)
 if not folder then return end
 for _, s in ipairs(folder:GetChildren()) do
@@ -5654,16 +5851,37 @@ runtime.masterBossList[clean] = n
 end
 end
 local pos = s.Position
+local gx, gy, gz = math.floor(pos.X * 0.125), math.floor(pos.Y * 0.125), math.floor(pos.Z * 0.125)
 local dup = false
-for i = 1, #entries do
-local ex = entries[i]
-if (ex.pos - pos).Magnitude < 8 then
+for dx = -1, 1 do
+for dy = -1, 1 do
+for dz = -1, 1 do
+local key = (gx + dx) .. "," .. (gy + dy) .. "," .. (gz + dz)
+local bucket = gridSeen[key]
+if bucket then
+for b = 1, #bucket do
+local ex = bucket[b]
+if (ex - pos).Magnitude < 8 then
 dup = true
 break
 end
 end
+end
+if dup then break end
+end
+if dup then break end
+end
+if dup then break end
+end
 if not dup then
-table.insert(entries, { name = n, pos = pos, part = s })
+local gKey = gx .. "," .. gy .. "," .. gz
+local bucket = gridSeen[gKey]
+if not bucket then
+bucket = {}
+gridSeen[gKey] = bucket
+end
+table.insert(bucket, pos)
+table.insert(entries, { name = n, pos = pos })
 end
 end
 end
@@ -6014,6 +6232,9 @@ end)
 if ok and rem then return rem end
 return features.getNetRemote((kind == "RF" and "RF/" or "RE/") .. name)
 end
+local RANGED_SKILL_KEYMAP = {
+Z = Enum.KeyCode.Z, X = Enum.KeyCode.X, C = Enum.KeyCode.C, V = Enum.KeyCode.V, F = Enum.KeyCode.F,
+}
 function features.castRangedSkillsOn(tPart)
 if not tPart or not tPart.Parent then return end
 local now = os.clock()
@@ -6035,11 +6256,8 @@ _G.J4F_SKILL_FARM_SILENT.pos = nil
 _G.J4F_SKILL_FARM_SILENT.part = nil
 end
 end)
-local keyMap = {
-Z = Enum.KeyCode.Z, X = Enum.KeyCode.X, C = Enum.KeyCode.C, V = Enum.KeyCode.V, F = Enum.KeyCode.F,
-}
 local anyKey = false
-for kName, kEnum in pairs(keyMap) do
+for kName, kEnum in pairs(RANGED_SKILL_KEYMAP) do
 if cfg.autoSkillKeys[kName] then
 anyKey = true
 Hub.castSkillNative(kEnum, 0.06)
@@ -6222,6 +6440,18 @@ runtime.lastBossDeadTime = 0
 runtime.raidIslandEmptySince = 0
 runtime.raidLaneX = nil
 table.clear(runtime.clearedRaidIslands)
+table.clear(runtime.cachedSpawnEntries)
+runtime.lastSpawnCacheAt = 0
+runtime.cachedKitsuneIsland = nil
+runtime.cachedKitsuneShrine = nil
+table.clear(runtime.cachedKitsuneEmbers)
+runtime.cachedPrehistoricIsland = nil
+table.clear(runtime.cachedPrehistoricEggs)
+table.clear(runtime.cachedPrehistoricPrompts)
+runtime.cachedBlueGearIsland = nil
+runtime.cachedBlueGearPart = nil
+runtime.cachedMirageHighPart = nil
+runtime.autoCandyActiveMob = nil
 releaseAllBroughtMobs()
 local prevSync = uiRefs.syncing
 uiRefs.syncing = true
@@ -6819,19 +7049,20 @@ end
 return nil, nil, "Mirage Gear | Dang quet Mirage..."
 end
 function features.syncBlazeEmberConn()
-local want = (cfg.autoBlazeEmberEnabled == true) or (cfg.autoDragonHunterEnabled == true)
+local want = (cfg.autoBlazeEmberEnabled == true)
 if want and not runtime.blazeEmberConn then
 local rem = features.getNetRemote("RE/DragonDojoEmber")
 if rem and rem:IsA("RemoteEvent") then
 runtime.blazeEmberConn = rem.OnClientEvent:Connect(function(payload)
 if not state.alive then return end
 if type(payload) == "table" and payload.Context == "SpawnEmber" and type(payload.Embers) == "table" then
+local q = runtime.blazeEmberQueue
 local exp = os.clock() + 35
 for _, cf in ipairs(payload.Embers) do
-if typeof(cf) == "CFrame" then
-table.insert(runtime.blazeEmberQueue, { pos = cf.Position, expires = exp })
-elseif typeof(cf) == "Vector3" then
-table.insert(runtime.blazeEmberQueue, { pos = cf, expires = exp })
+local pos = (typeof(cf) == "CFrame") and cf.Position or ((typeof(cf) == "Vector3") and cf or nil)
+if pos then
+if #q >= 64 then table.remove(q, 1) end
+table.insert(q, { pos = pos, expires = exp })
 end
 end
 end
@@ -6979,10 +7210,12 @@ if activeRace == "Cyborg" then
 return nil, activeCenter + Vector3.new(0, 130, 0), "Trial V4 (Cyborg) | Bay cao ne bom an toan"
 end
 local now = os.clock()
-if runtime.cachedTrialGoalRace == activeRace and runtime.cachedTrialGoalPos
-and (now - (runtime.lastTrialGoalScanAt or 0)) < 3.0
-and (myHRP.Position - runtime.cachedTrialGoalPos).Magnitude > 12 then
+if runtime.cachedTrialGoalRace == activeRace and (now - (runtime.lastTrialGoalScanAt or 0)) < 3.0 then
+if runtime.cachedTrialGoalPos and (myHRP.Position - runtime.cachedTrialGoalPos).Magnitude > 12 then
 return nil, runtime.cachedTrialGoalPos + Vector3.new(0, 3, 0), "Trial V4 (" .. activeRace .. ") | Bay ve dich!"
+elseif not runtime.cachedTrialGoalPos then
+return nil, activeCenter + Vector3.new(0, 35, 0), "Trial V4 (" .. activeRace .. ") | Dang trong phong Trial"
+end
 end
 local bestGoalPos = nil
 local bestGoalY = -math.huge
@@ -7240,6 +7473,20 @@ runtime.autoCandyActiveMob = nil
 runtime.autoCandyActiveMobPos = nil
 end
 end
+local function checkCandyTravelStall(key, dist, curNow)
+if runtime.autoCandyStallKey ~= key then
+runtime.autoCandyStallKey = key
+runtime.autoCandyStallBestDist = dist
+runtime.autoCandyStallAt = curNow
+return false
+end
+if dist < (runtime.autoCandyStallBestDist or math.huge) - 2 then
+runtime.autoCandyStallBestDist = dist
+runtime.autoCandyStallAt = curNow
+return false
+end
+return (curNow - (runtime.autoCandyStallAt or curNow)) >= 5.0
+end
 local curLockBox = runtime.autoCandyTargetBox
 if curLockBox and curLockBox.Parent and curLockBox:GetAttribute("GiftBoxState") ~= "Broken" then
 local skipUntil = runtime.autoCandySkipBoxes[curLockBox]
@@ -7253,6 +7500,8 @@ runtime.autoCandyBoxLastPos = lPos
 if lHits ~= runtime.autoCandyBoxLastHits then
 runtime.autoCandyBoxLastHits = lHits
 runtime.autoCandyBoxArrivedAt = now
+runtime.autoCandyStallAt = now
+runtime.autoCandyStallBestDist = lDist
 elseif lDist <= 20 then
 if (runtime.autoCandyBoxArrivedAt or 0) == 0 then
 runtime.autoCandyBoxArrivedAt = now
@@ -7262,10 +7511,19 @@ runtime.autoCandyTargetBox = nil
 runtime.autoCandyBoxSince = 0
 runtime.autoCandyBoxArrivedAt = 0
 runtime.autoCandyBoxLastPos = nil
+runtime.autoCandyStallKey = nil
 return nil, lPos + Vector3.new(0, 6, 0), "Auto Candy | Bo qua hop qua bi ket..."
 end
-elseif lDist > 28 then
+else
 runtime.autoCandyBoxArrivedAt = 0
+if checkCandyTravelStall(curLockBox, lDist, now) then
+runtime.autoCandySkipBoxes[curLockBox] = now + 25
+runtime.autoCandyTargetBox = nil
+runtime.autoCandyBoxSince = 0
+runtime.autoCandyBoxLastPos = nil
+runtime.autoCandyStallKey = nil
+return nil, lPos + Vector3.new(0, 6, 0), "Auto Candy | Bo qua hop qua khong bay toi duoc..."
+end
 end
 if lDist <= 16 then
 features.hitGiftBox(curLockBox)
@@ -7305,7 +7563,7 @@ local firstNearMap = runtime.autoCandySpillFirstNear
 local lastClaimMap = runtime.autoCandySpillLastClaim
 local skipSpills = runtime.autoCandySkipSpills
 local cacheCount = 0
-local nearestSpillPos, nearestSpillDist = nil, math.huge
+local nearestSpillPos, nearestSpillDist, nearestSpillKey = nil, math.huge, nil
 for _, tagName in ipairs({ "HolidayRewardSpill", "HalloweenCandySpill" }) do
 for _, folder in ipairs(CollectionService:GetTagged(tagName)) do
 local owner = folder:GetAttribute("SpillOwner")
@@ -7356,6 +7614,7 @@ end
 if d <= 350 and d < nearestSpillDist then
 nearestSpillDist = d
 nearestSpillPos = attrVal
+nearestSpillKey = spillKey
 end
 end
 end
@@ -7372,8 +7631,13 @@ table.clear(firstNearMap)
 table.clear(lastClaimMap)
 end
 if nearestSpillPos then
+if nearestSpillKey and nearestSpillDist > 6.8 and checkCandyTravelStall(nearestSpillKey, nearestSpillDist, now) then
+skipSpills[nearestSpillKey] = now + 25
+runtime.autoCandyStallKey = nil
+else
 runtime.autoCandyPostBreakUntil = 0
 return nil, nearestSpillPos + Vector3.new(0, 1.2, 0), string.format("Auto Candy | Nhat keo roi (%dm)", math.floor(nearestSpillDist))
+end
 end
 if now < (runtime.autoCandyPostBreakUntil or 0) and runtime.autoCandyPostBreakPos then
 return nil, runtime.autoCandyPostBreakPos + Vector3.new(0, 8, 0), "Auto Candy | Cho quai / keo roi..."
@@ -7482,6 +7746,11 @@ features.hitGiftBox(chosenBox)
 end
 return nil, chosenPos + Vector3.new(0, 4, 0), string.format("Auto Candy | Hop qua (%dm | %d/3 hit | Da pha: %d)", math.floor(chosenDist), curHits, runtime.autoCandyBoxesBroken or 0)
 end
+local candyEspCandidates = {}
+local candyEspPool = {}
+local candyEspActive = {}
+local CANDY_ESP_COLOR = Color3.fromRGB(255, 210, 90)
+local function sortCandyEsp(a, b) return a.dist < b.dist end
 function features.updateCandyBoxESP()
 if not cfg.candyGiftEspEnabled then
 clearBillboardMap(state.candyEspBillboards)
@@ -7493,26 +7762,31 @@ if not hrp or not boxFolder then
 clearBillboardMap(state.candyEspBillboards)
 return
 end
-local candidates = {}
+table.clear(candyEspCandidates)
+local cCount = 0
+local myPos = hrp.Position
 for _, box in ipairs(boxFolder:GetChildren()) do
 if box:IsA("Model") and box:GetAttribute("GiftBoxState") ~= "Broken" then
 local part, pos = getGiftBoxPartAndPos(box)
 if part and pos then
-table.insert(candidates, { box = box, part = part, dist = (hrp.Position - pos).Magnitude })
+cCount += 1
+local e = candyEspPool[cCount]
+if not e then e = {}; candyEspPool[cCount] = e end
+e.box = box; e.part = part; e.dist = (myPos - pos).Magnitude
+candyEspCandidates[cCount] = e
 end
 end
 end
-table.sort(candidates, function(a, b) return a.dist < b.dist end)
-local active = {}
-local limit = math.min(#candidates, 20)
-local espColor = Color3.fromRGB(255, 210, 90)
+if cCount > 1 then table.sort(candyEspCandidates, sortCandyEsp) end
+table.clear(candyEspActive)
+local limit = math.min(cCount, 20)
 for i = 1, limit do
-local entry = candidates[i]
+local entry = candyEspCandidates[i]
 local obj = entry.box
-active[obj] = true
+candyEspActive[obj] = true
 local bb = state.candyEspBillboards[obj]
 if not bb or not bb.Parent then
-local newBB = createLabelBillboard("J4F_CandyBoxESP", entry.part, espColor)
+local newBB = createLabelBillboard("J4F_CandyBoxESP", entry.part, CANDY_ESP_COLOR)
 newBB.Parent = obj
 state.candyEspBillboards[obj] = newBB
 bb = newBB
@@ -7528,10 +7802,16 @@ end
 end
 end
 for obj, bb in pairs(state.candyEspBillboards) do
-if not active[obj] then
+if not candyEspActive[obj] then
 if bb then pcall(function() bb:Destroy() end) end
 state.candyEspBillboards[obj] = nil
 end
+end
+table.clear(candyEspCandidates)
+table.clear(candyEspActive)
+for i = 1, #candyEspPool do
+local e = candyEspPool[i]
+if e then e.box = nil; e.part = nil end
 end
 end
 local NORTH_POLE_POS = Vector3.new(-1132, 65, -14500)
@@ -7648,8 +7928,8 @@ local now = os.clock()
 if not ignoreCooldown and (now - (runtime.presentDropLastStoreAt or 0)) < 0.75 then return false end
 if isHolidayGiftTool(tool) then
 local key = tostring(tool:GetAttribute("ItemId") or tool.Name)
-local lastFail = runtime.giftStoreFailAt[key]
-if not ignoreCooldown and lastFail and (now - lastFail) < 60 then return false end
+local failUntil = runtime.giftStoreFailAt[key]
+if not ignoreCooldown and failUntil and now < failUntil then return false end
 runtime.presentDropLastStoreAt = now
 local c, hum = getChar(), getHum()
 local bp = player:FindFirstChild("Backpack")
@@ -7664,6 +7944,8 @@ task.wait(0.05)
 end
 end
 if tool.Parent ~= c or not c:FindFirstChild("ConsumeEvent", true) then
+runtime.giftStoreFailAt[key] = os.clock() + 10
+if tool.Parent == c then pcall(function() hum:UnequipTools() end) end
 return false
 end
 local commF = getCommF()
@@ -7678,7 +7960,7 @@ if not tool.Parent then stored = true end
 if stored then
 runtime.giftStoreFailAt[key] = nil
 else
-runtime.giftStoreFailAt[key] = os.clock()
+runtime.giftStoreFailAt[key] = os.clock() + 10
 end
 if prevTool and prevTool.Parent == bp then
 pcall(function() hum:EquipTool(prevTool) end)
@@ -7702,30 +7984,23 @@ end
 local now = os.clock()
 local c = getChar()
 local bp = player:FindFirstChild("Backpack")
-local list = {}
-if c then
-for _, t in ipairs(c:GetChildren()) do
+local list = nil
+local function pushGiftTools(container)
+if not container then return end
+for _, t in ipairs(container:GetChildren()) do
 if isHolidayGiftTool(t) then
 local key = tostring(t:GetAttribute("ItemId") or t.Name)
-local lastFail = runtime.giftStoreFailAt[key]
-if ignoreCooldown or not lastFail or (now - lastFail) >= 60 then
+local failUntil = runtime.giftStoreFailAt[key]
+if ignoreCooldown or not failUntil or now >= failUntil then
+if not list then list = {} end
 table.insert(list, t)
 end
 end
 end
 end
-if bp then
-for _, t in ipairs(bp:GetChildren()) do
-if isHolidayGiftTool(t) then
-local key = tostring(t:GetAttribute("ItemId") or t.Name)
-local lastFail = runtime.giftStoreFailAt[key]
-if ignoreCooldown or not lastFail or (now - lastFail) >= 60 then
-table.insert(list, t)
-end
-end
-end
-end
-if #list == 0 then
+pushGiftTools(c)
+pushGiftTools(bp)
+if not list or #list == 0 then
 if ignoreCooldown then notify("Gift Store", "Khong co Holiday Gift nao trong balo de cat.", "gift", 2.5) end
 return 0
 end
@@ -7785,15 +8060,23 @@ if runtime.presentHighlightCache then
 table.clear(runtime.presentHighlightCache)
 end
 end
+local function isAdornmentActive(d)
+if not d then return false end
+if d:IsA("Highlight") then return d.Enabled ~= false end
+if d:IsA("SelectionBox") then return d.Visible ~= false end
+return false
+end
 local function ensurePresentHighlightWatchers()
 if #runtime.presentHighlightConns > 0 then return end
 local cache = runtime.presentHighlightCache
+local charsFolder = workspace:FindFirstChild("Characters")
 local function trackInst(d)
-if d:IsA("Highlight") or d:IsA("SelectionBox") then
+if not (d:IsA("Highlight") or d:IsA("SelectionBox")) then return end
+local myChar = player.Character
+if (myChar and d:IsDescendantOf(myChar)) or (charsFolder and d:IsDescendantOf(charsFolder)) then return end
 cache[d] = true
 end
-end
-local roots = { workspace, Lighting, player:FindFirstChild("PlayerGui") }
+local roots = { workspace, Lighting }
 for _, r in ipairs(roots) do
 if r then
 local ok, conn = pcall(function() return r.DescendantAdded:Connect(trackInst) end)
@@ -7825,7 +8108,7 @@ if hlCache then
 for d in pairs(hlCache) do
 if not d or not d.Parent then
 hlCache[d] = nil
-elseif d.Enabled ~= false then
+elseif isAdornmentActive(d) then
 local target = d.Adornee or d.Parent
 if target then
 consider(target, 450)
@@ -7833,9 +8116,11 @@ end
 end
 end
 end
-if not bestObj then
+local nowClk = os.clock()
+if not bestObj and (nowClk - (runtime.lastPresentFallbackScanAt or 0)) >= 1.5 then
+runtime.lastPresentFallbackScanAt = nowClk
 for _, d in ipairs(Lighting:GetDescendants()) do
-if (d:IsA("Highlight") or d:IsA("SelectionBox")) and d.Enabled ~= false then
+if isAdornmentActive(d) then
 hlCache[d] = true
 local target = d.Adornee or d.Parent
 if target and target ~= Lighting then consider(target, 450) end
@@ -7844,7 +8129,7 @@ end
 local pad = workspace:FindFirstChild("PresentPad")
 if pad then
 for _, d in ipairs(pad:GetDescendants()) do
-if (d:IsA("Highlight") or d:IsA("SelectionBox")) and d.Enabled ~= false then
+if isAdornmentActive(d) then
 hlCache[d] = true
 local target = d.Adornee or d.Parent
 if target then consider(target, 450) end
@@ -7853,7 +8138,7 @@ end
 end
 for _, ch in ipairs(workspace:GetChildren()) do
 local hl = ch:FindFirstChildOfClass("Highlight") or ch:FindFirstChildOfClass("SelectionBox")
-if hl and hl.Enabled ~= false then
+if isAdornmentActive(hl) then
 hlCache[hl] = true
 consider(hl.Adornee or ch, 450)
 end
@@ -7863,7 +8148,7 @@ local f = workspace:FindFirstChild(fName)
 if f then
 for _, ch in ipairs(f:GetChildren()) do
 local hl = ch:FindFirstChildOfClass("Highlight") or ch:FindFirstChildOfClass("SelectionBox")
-if hl and hl.Enabled ~= false then
+if isAdornmentActive(hl) then
 hlCache[hl] = true
 consider(hl.Adornee or ch, 450)
 end
@@ -7915,7 +8200,9 @@ if runtime.presentDropOverrideActive then features.resetPresentDropState() end
 return false
 end
 runtime.presentDropOverrideActive = true
+if inDropWindow or (remSec ~= nil and remSec <= 15) then
 ensurePresentHighlightWatchers()
+end
 local c, hum = getChar(), getHum()
 if c and hum and Hub.isCharacterSeated and Hub.isCharacterSeated(c, hum) and Hub.standFromBoat then
 Hub.standFromBoat(hum)
@@ -8071,6 +8358,8 @@ runtime.winterGachaOneShot = false
 runtime.winterGachaMovePos = nil
 runtime.winterGachaStatus = nil
 runtime.winterGachaStartedAt = 0
+runtime.winterGachaBusy = false
+runtime.winterGachaBusySince = 0
 end
 local function closeSpinnerSafe()
 if cfg.winterGachaAutoCloseSpinner == false then return end
@@ -8118,8 +8407,13 @@ end
 local now = os.clock()
 local serverNow = workspace:GetServerTimeNow()
 if runtime.winterGachaBusy then
+if (now - (runtime.winterGachaBusySince or 0)) > 20 then
+runtime.winterGachaBusy = false
+runtime.winterGachaBusySince = 0
+else
 runtime.winterGachaOverrideActive = true
 return true
+end
 end
 if now < (runtime.winterGachaBackoffUntil or 0) then
 if runtime.winterGachaOverrideActive then
@@ -8194,6 +8488,7 @@ runtime.winterGachaStatus = string.format("Winter Gacha (Uu Tien) | Bay toi NPC 
 return true
 end
 runtime.winterGachaBusy = true
+runtime.winterGachaBusySince = os.clock()
 runtime.winterGachaStatus = "Winter Gacha | Dang kiem tra & quay..."
 task.spawn(function()
 local okRun = pcall(function()
@@ -8374,11 +8669,20 @@ end
 function features.updateChristmasStatuses(force)
 features.renderChristmasStatuses()
 local now = os.clock()
-if xmasStatusPolling or (not force and (now - (runtime.xmasStatusLastPoll or 0)) < 8) then
+if xmasStatusPolling then
+if (now - (runtime.xmasStatusPollingSince or 0)) > 20 then
+xmasStatusPolling = false
+runtime.xmasStatusPollingSince = 0
+else
+return
+end
+end
+if not force and (now - (runtime.xmasStatusLastPoll or 0)) < 8 then
 return
 end
 runtime.xmasStatusLastPoll = now
 xmasStatusPolling = true
+runtime.xmasStatusPollingSince = now
 task.spawn(function()
 local rem = ReplicatedStorage:FindFirstChild("Remotes")
 if rem then
@@ -8532,7 +8836,11 @@ if cfg.dodgeKrampusSkillsEnabled then
 local map = workspace:FindFirstChild("Map")
 local arena = map and map:FindFirstChild("KrampusArena")
 if arena and arena:GetAttribute("KrampusArenaState") == "Blizzard" then
-local crystals = arena:FindFirstChild("BlizzardCrystals") or workspace:FindFirstChild("BlizzardCrystals", true)
+local crystals = runtime.cachedBlizzardCrystals
+if not (crystals and crystals.Parent) then
+crystals = arena:FindFirstChild("BlizzardCrystals") or workspace:FindFirstChild("BlizzardCrystals", true)
+runtime.cachedBlizzardCrystals = crystals
+end
 local bestCPos, bestCDist = nil, math.huge
 if crystals then
 for _, ch in ipairs(crystals:GetChildren()) do
@@ -8602,11 +8910,16 @@ end
 local function isServerBoat(boat)
 return boat ~= nil and boat:IsA("Model") and boat:GetAttribute("ServerSim") == true
 end
+local boatSeatCache = setmetatable({}, { __mode = "k" })
 local function getBoatSeat(boat)
 if not boat or not boat.Parent then return nil end
-return boat:FindFirstChildOfClass("VehicleSeat")
+local cached = boatSeatCache[boat]
+if cached and cached.Parent and cached:IsDescendantOf(boat) then return cached end
+local seat = boat:FindFirstChildOfClass("VehicleSeat")
 or boat:FindFirstChild("VehicleSeat")
 or boat:FindFirstChild("VehicleSeat", true)
+if seat then boatSeatCache[boat] = seat end
+return seat
 end
 local function isSeatedOnBoatSeat(seat, hum)
 if not seat or not seat.Parent then return false end
@@ -8701,12 +9014,30 @@ end
 end
 end
 end
+local boatMoverCache = setmetatable({}, { __mode = "k" })
 local function getBoatMovers(seat)
 if not seat or not seat.Parent then return nil, nil, nil end
-local bp = seat:FindFirstChildOfClass("BodyPosition")
-local bv = seat:FindFirstChildOfClass("BodyVelocity")
-local bg = seat:FindFirstChildOfClass("BodyGyro")
-return bp, bv, bg
+local entry = boatMoverCache[seat]
+if not entry then
+entry = {}
+boatMoverCache[seat] = entry
+end
+local bp = entry.bp
+if not (bp and bp.Parent == seat) then
+bp = seat:FindFirstChildOfClass("BodyPosition") or false
+entry.bp = bp
+end
+local bv = entry.bv
+if not (bv and bv.Parent == seat) then
+bv = seat:FindFirstChildOfClass("BodyVelocity") or false
+entry.bv = bv
+end
+local bg = entry.bg
+if not (bg and bg.Parent == seat) then
+bg = seat:FindFirstChildOfClass("BodyGyro") or false
+entry.bg = bg
+end
+return bp or nil, bv or nil, bg or nil
 end
 local function ensureBoatPhysics(seat, enabled, settleToWater)
 if not seat or not seat.Parent then
@@ -8915,13 +9246,25 @@ end
 if model then return model, sp end
 end
 end
+local myBoat, mySeat = nil, nil
 if boats then
 local uid = player.UserId
+local myName = player.Name
+local needOwned = not (runtime.currentBoat and runtime.currentBoat.Parent == boats) and (hrp ~= nil)
 for _, b in ipairs(boats:GetChildren()) do
-if b:IsA("Model") and isServerBoat(b) then
+if b:IsA("Model") then
+if isServerBoat(b) then
 local seat = getBoatSeat(b)
 if seat and seat:GetAttribute("ServerSeatOccupant") == uid then
 return b, seat
+end
+end
+if needOwned and not myBoat then
+local owner = b:FindFirstChild("Owner")
+if owner and tostring(owner.Value) == myName then
+myBoat = b
+mySeat = getBoatSeat(b)
+end
 end
 end
 end
@@ -8933,14 +9276,8 @@ seat = getBoatSeat(runtime.currentBoat)
 end
 return runtime.currentBoat, seat
 end
-if boats and hrp then
-local myBoat, mySeat = findOwnedBoat()
-if myBoat and mySeat then
-local d = (mySeat.Position - hrp.Position).Magnitude
-if d <= 200 then
+if myBoat and mySeat and hrp and (mySeat.Position - hrp.Position).Magnitude <= 200 then
 return myBoat, mySeat
-end
-end
 end
 return nil, nil
 end
@@ -8970,8 +9307,14 @@ local hum = getHum()
 if hum and hum.Health > 0 then
 hum.Health = 0
 end
-local newChar = player.CharacterAdded:Wait()
-if not state.alive or not runtime.boatReturnActive then return abort() end
+local newChar = nil
+local charConn = player.CharacterAdded:Connect(function(ch) newChar = ch end)
+local waitStart = os.clock()
+while not newChar and state.alive and runtime.boatReturnActive and (os.clock() - waitStart) < 15 do
+task.wait(0.1)
+end
+if charConn then pcall(function() charConn:Disconnect() end) end
+if not newChar or not state.alive or not runtime.boatReturnActive then return abort() end
 newChar:WaitForChild("HumanoidRootPart", 10)
 newChar:WaitForChild("Humanoid", 10)
 task.wait(0.8)
@@ -9084,6 +9427,10 @@ end
 end
 end
 if not forceScan then
+local tabOpen = (uiRefs.activeTabIndex == 7) and not (Window and Window.Minimized)
+if not tabOpen and not cfg.flyBoatEnabled and not cfg.tpBoatEnabled and not cfg.autoSeaEventEnabled and not cfg.autoSharkAnchorEnabled then
+return
+end
 local hum = getHum()
 local boat, seat = findActiveBoat(hum, getHRP())
 if boat and isServerBoat(boat) then
@@ -9183,9 +9530,11 @@ end
 return nil
 end
 local function storeAllFruits(ignoreCooldown)
+if runtime.fruitStoreBusy then return 0, 0 end
 local commF = getCommF()
 local c = getChar()
 if not commF or not c then return 0, 0 end
+runtime.fruitStoreBusy = true
 local now = os.clock()
 local cap = getFruitStorageCap()
 local items, stored, skippedFull = {}, 0, 0
@@ -9196,32 +9545,41 @@ for _, v in ipairs(items) do
 if isPhysicalFruitTool(v) then
 local orig = tostring(v:GetAttribute("OriginalName") or v.Name)
 local owned = getOwnedFruitQty(v)
-local fullCap = runtime.fruitStoreFull[orig]
-local lastFail = runtime.fruitStoreFailAt[orig]
+local failUntil = runtime.fruitStoreFailAt[orig]
 if owned ~= nil and owned >= cap then
 runtime.fruitStoreFull[orig] = cap
+runtime.fruitStoreFailAt[orig] = now + 60
 skippedFull += 1
-elseif not ignoreCooldown and fullCap and fullCap >= cap then
-skippedFull += 1
-elseif ignoreCooldown or not lastFail or (now - lastFail) >= 60 then
+elseif not ignoreCooldown and failUntil and now < failUntil then
+if (runtime.fruitStoreFull[orig] or 0) >= cap then skippedFull += 1 end
+else
 local ok, res = pcall(function()
 return commF:InvokeServer("StoreFruit", orig, v)
 end)
 if ok and typeof(res) == "number" then
 runtime.fruitStoreFull[orig] = math.max(res, cap)
-runtime.fruitStoreFailAt[orig] = now
+runtime.fruitStoreFailAt[orig] = now + 60
 skippedFull += 1
 elseif ok and (res == true or not v.Parent) then
 runtime.fruitStoreFull[orig] = nil
 runtime.fruitStoreFailAt[orig] = nil
 stored += 1
 else
-runtime.fruitStoreFailAt[orig] = now
+runtime.fruitStoreFailAt[orig] = now + 10
 end
 end
 end
 end
+runtime.fruitStoreBusy = false
 return stored, skippedFull
+end
+function Hub.scheduleAutoStoreFruit()
+if runtime.fruitStoreBusy or runtime.fruitStorePending then return end
+runtime.fruitStorePending = true
+task.delay(0.35, function()
+runtime.fruitStorePending = false
+if state.alive then storeAllFruits(false) end
+end)
 end
 local cachedBoatDriving, cachedBoatInput, cachedBoatSim
 local origBoatInputSample = nil
@@ -9354,7 +9712,9 @@ end
 end
 end
 end
-if uiRefs.boatStatusPara and st and not (Window and Window.Minimized) and uiRefs.activeTabIndex == 7 then
+local nowClk = os.clock()
+if uiRefs.boatStatusPara and st and not (Window and Window.Minimized) and uiRefs.activeTabIndex == 7 and (nowClk - (runtime.lastBoatStatusAt or 0)) >= 0.3 then
+runtime.lastBoatStatusAt = nowClk
 local windDeg = nil
 if d.world and type(d.world.wind) == "function" and Sim and type(Sim.wrapAngle) == "function" then
 local okW, wx, wz = pcall(d.world.wind, st.position.X, st.position.Z, st.tick)
@@ -9525,9 +9885,7 @@ firetouchinterest(myHRP, bestPart, 1)
 end)
 end
 if cfg.autoStoreGrabbedFruit then
-task.delay(0.35, function()
-if state.alive then storeAllFruits(true) end
-end)
+Hub.scheduleAutoStoreFruit()
 end
 end
 return nil, bestPart.Position + Vector3.new(0, 2, 0), string.format("Auto Fruit | Nhat %s (%dm)", fname, math.floor(bestDist))
@@ -9544,6 +9902,32 @@ else
 runtime.fruitMissingSince = 0
 end
 return nil, nil, nil
+end
+local fruitTouchCache = setmetatable({}, { __mode = "k" })
+local function getFruitTouchParts(obj)
+local cached = fruitTouchCache[obj]
+if cached then
+local valid = false
+for i = #cached, 1, -1 do
+local p = cached[i]
+if p and p.Parent and p:IsDescendantOf(obj) then
+valid = true
+else
+table.remove(cached, i)
+end
+end
+if valid then return cached end
+fruitTouchCache[obj] = nil
+end
+local list = nil
+for _, tt in ipairs(obj:GetDescendants()) do
+if tt:IsA("TouchTransmitter") and tt.Parent and tt.Parent:IsA("BasePart") then
+if not list then list = {} end
+table.insert(list, tt.Parent)
+end
+end
+if list then fruitTouchCache[obj] = list end
+return list
 end
 function features.bringDroppedFruits(myHRP, forceNotify)
 local c = getChar()
@@ -9586,7 +9970,8 @@ handle.AssemblyAngularVelocity = Vector3.zero
 handle.CFrame = destCF
 end)
 end
-if type(firetouchinterest) == "function" then
+local hasFTI = type(firetouchinterest) == "function"
+if hasFTI then
 pcall(function()
 firetouchinterest(myHRP, part, 0)
 firetouchinterest(myHRP, part, 1)
@@ -9597,28 +9982,21 @@ firetouchinterest(myHRP, handle, 0)
 firetouchinterest(myHRP, handle, 1)
 end)
 end
-for _, tt in ipairs(obj:GetDescendants()) do
-if tt:IsA("TouchTransmitter") and tt.Parent and tt.Parent:IsA("BasePart") then
-local tp = tt.Parent
+end
+local touchParts = getFruitTouchParts(obj)
+if touchParts then
+for i = 1, #touchParts do
+local tp = touchParts[i]
+if tp and tp.Parent then
 pcall(function()
 tp.CanCollide = false
 tp.AssemblyLinearVelocity = Vector3.zero
 tp.AssemblyAngularVelocity = Vector3.zero
 tp.CFrame = destCF
+if hasFTI then
 firetouchinterest(myHRP, tp, 0)
 firetouchinterest(myHRP, tp, 1)
-end)
 end
-end
-else
-for _, tt in ipairs(obj:GetDescendants()) do
-if tt:IsA("TouchTransmitter") and tt.Parent and tt.Parent:IsA("BasePart") then
-local tp = tt.Parent
-pcall(function()
-tp.CanCollide = false
-tp.AssemblyLinearVelocity = Vector3.zero
-tp.AssemblyAngularVelocity = Vector3.zero
-tp.CFrame = destCF
 end)
 end
 end
@@ -9633,11 +10011,17 @@ if pulled == 0 and state.simRadiusOverridden
 and not runtime.boatFlyActive and not runtime.boatReturnActive and not runtime.seaEventBoatDriving
 and runtime.bringAnchorPos == nil and next(runtime.broughtMobs) == nil then
 Hub.releaseSimRadius()
+elseif pulled > 0 and forceNotify and not cfg.bringFruitEnabled then
+task.delay(3, function()
+if state.alive and not cfg.bringFruitEnabled and state.simRadiusOverridden
+and not runtime.boatFlyActive and not runtime.boatReturnActive and not runtime.seaEventBoatDriving
+and runtime.bringAnchorPos == nil and next(runtime.broughtMobs) == nil then
+Hub.releaseSimRadius()
+end
+end)
 end
 if pulled > 0 and (cfg.autoStoreFruitEnabled or cfg.autoStoreGrabbedFruit) then
-task.delay(0.35, function()
-if state.alive then storeAllFruits(true) end
-end)
+Hub.scheduleAutoStoreFruit()
 end
 if tostring(cfg.bringFruitMode or ""):find("Bay Nhanh", 1, true) and farObj and farPart and not runtime.bringFruitBlinkBusy then
 runtime.bringFruitBlinkBusy = true
@@ -9696,59 +10080,76 @@ features.BERRY_FILTER_VALUES = {
 "Yellow Star Berry",
 "Orange Berry",
 }
+local berryAttrCache = setmetatable({}, { __mode = "k" })
 function features.scanBerry(myHRP)
 local filter = cfg.berryCollectFilter or {}
 local acceptAll = (filter["Tat Ca (All)"] == true) or (next(filter) == nil)
+local now = os.clock()
+local refreshAttrs = (now - (runtime.lastBerryScanAttrAt or 0)) >= 2.5
+if refreshAttrs then runtime.lastBerryScanAttrAt = now end
 local bestBush, bestParentName, bestAttrKey, bestBerryName, bestPos, bestDist = nil, nil, nil, nil, nil, math.huge
 for _, bush in ipairs(CollectionService:GetTagged("BerryBush")) do
 if bush and bush.Parent then
 local parentModel = bush.Parent
+local cachedList = berryAttrCache[bush]
+if refreshAttrs or not cachedList then
+cachedList = nil
 local bushCF = parentModel:GetAttribute("CFrame")
 for attrKey, attrVal in pairs(bush:GetAttributes()) do
 if type(attrKey) == "string" and attrKey:sub(1, 12) == "_BerryCFrame"
-and type(attrVal) == "string" and attrVal:find("Berry", 1, true)
-and (acceptAll or filter[attrVal] == true) then
+and type(attrVal) == "string" and attrVal:find("Berry", 1, true) then
 local pos = nil
 if typeof(bushCF) == "CFrame" then
 local localOff = parentModel:GetAttribute(attrKey)
-if typeof(localOff) == "CFrame" then
-pos = bushCF:ToWorldSpace(localOff).Position
-else
-pos = bushCF.Position
-end
+pos = (typeof(localOff) == "CFrame") and bushCF:ToWorldSpace(localOff).Position or bushCF.Position
 end
 if not pos then pos = getInstancePos(parentModel) end
 if pos then
-local d = (myHRP.Position - pos).Magnitude
+if not cachedList then cachedList = {} end
+table.insert(cachedList, { key = attrKey, name = attrVal, pos = pos, parentName = parentModel.Name })
+end
+end
+end
+berryAttrCache[bush] = cachedList or false
+end
+if cachedList then
+for i = 1, #cachedList do
+local item = cachedList[i]
+if acceptAll or filter[item.name] == true then
+local d = (myHRP.Position - item.pos).Magnitude
 if d < bestDist then
 bestDist = d
 bestBush = bush
-bestParentName = parentModel.Name
-bestAttrKey = attrKey
-bestBerryName = attrVal
-bestPos = pos
+bestParentName = item.parentName
+bestAttrKey = item.key
+bestBerryName = item.name
+bestPos = item.pos
 end
 end
 end
 end
 end
 end
-local now = os.clock()
 if bestBush and bestPos then
 runtime.berryEmptySince = 0
 if cfg.berryCollectStyle == "TP" and bestDist <= 380 and (now - (runtime.lastBerryClaim or 0) >= 0.85) then
 myHRP.CFrame = CFrame.new(bestPos + Vector3.new(0, 2.5, 0))
 bestDist = 0
 end
-if bestDist <= 14 and (now - (runtime.lastBerryClaim or 0) >= 0.38) then
+if bestDist <= 14 and not runtime.berryClaimBusy and (now - (runtime.lastBerryClaim or 0) >= 0.38) then
 runtime.lastBerryClaim = now
+runtime.berryClaimBusy = true
 local pName, aKey, bInst = bestParentName, bestAttrKey, bestBush
 task.spawn(function()
+pcall(function()
 local claimRF = features.getNetWrapper("RF", "ClaimBerry")
 if claimRF then
 pcall(function() claimRF:InvokeServer(pName, aKey) end)
 end
 features.triggerPromptOn(bInst)
+end)
+berryAttrCache[bInst] = nil
+runtime.berryClaimBusy = false
 end)
 end
 return nil, bestPos + Vector3.new(0, 2.5, 0), string.format("Auto Berry | %s (%dm)", tostring(bestBerryName), math.floor(bestDist))
@@ -9967,6 +10368,11 @@ runtime.lastFishStatusText = full
 pcall(function() uiRefs.fishStatusPara:SetDesc(full) end)
 end
 end
+local FISH_WATER_ANGLES = { 0, 35, -35, 70, -70, 120, -120, 180 }
+local FISH_WATER_SCALES = { 0.78, 0.55, 0.92 }
+local fishRayParams = RaycastParams.new()
+fishRayParams.FilterType = Enum.RaycastFilterType.Exclude
+local fishIgnoreScratch = {}
 function features.findFishWaterPos(c, hrp, rod)
 if runtime.cachedFishWaterFn == nil then
 local ok, fn = pcall(function()
@@ -9983,25 +10389,23 @@ end
 local waterY = runtime.cachedFishWaterFn and runtime.cachedFishWaterFn(hrp.Position) or -4
 local maxLaunch = math.min(tonumber(rod and rod:GetAttribute("MaxLaunchDistance")) or 32.5, 32.5)
 local head = c:FindFirstChild("Head") or hrp
-local ignoreList = { c, workspace:FindFirstChild("Characters"), workspace:FindFirstChild("Enemies"), workspace:FindFirstChild("_WorldOrigin") }
-local rp = RaycastParams.new()
-rp.FilterType = Enum.RaycastFilterType.Exclude
-local cleaned = {}
-for _, inst in ipairs(ignoreList) do
-if inst then table.insert(cleaned, inst) end
-end
-rp.FilterDescendantsInstances = cleaned
+table.clear(fishIgnoreScratch)
+local n = 1
+fishIgnoreScratch[n] = c
+local charsF = workspace:FindFirstChild("Characters"); if charsF then n += 1; fishIgnoreScratch[n] = charsF end
+local enemF = workspace:FindFirstChild("Enemies"); if enemF then n += 1; fishIgnoreScratch[n] = enemF end
+local woF = workspace:FindFirstChild("_WorldOrigin"); if woF then n += 1; fishIgnoreScratch[n] = woF end
+fishRayParams.FilterDescendantsInstances = fishIgnoreScratch
+local rp = fishRayParams
 local baseLook = hrp.CFrame.LookVector
 local flatBase = Vector3.new(baseLook.X, 0, baseLook.Z)
 if flatBase.Magnitude < 0.01 then flatBase = Vector3.new(0, 0, -1) end
 flatBase = flatBase.Unit
-local angles = { 0, 35, -35, 70, -70, 120, -120, 180 }
-local scales = { 0.78, 0.55, 0.92 }
 local foundPos = nil
-for _, deg in ipairs(angles) do
-local dir = (CFrame.Angles(0, math.rad(deg), 0) * flatBase)
-for _, sc in ipairs(scales) do
-local launchVec = dir * (maxLaunch * sc)
+for i = 1, #FISH_WATER_ANGLES do
+local dir = (CFrame.Angles(0, math.rad(FISH_WATER_ANGLES[i]), 0) * flatBase)
+for j = 1, #FISH_WATER_SCALES do
+local launchVec = dir * (maxLaunch * FISH_WATER_SCALES[j])
 local fwdHit = workspace:Raycast(head.Position, launchVec, rp)
 local endPt = fwdHit and fwdHit.Position or (head.Position + launchVec)
 local downHit = workspace:Raycast(endPt + Vector3.new(0, 4, 0), Vector3.new(0, -500, 0), rp)
@@ -10282,6 +10686,7 @@ runtime.fishCatchBusy = false
 runtime.fishCastBusy = false
 runtime.fishCastAt = 0
 runtime.fishNoBaitNotified = false
+runtime.fishLastRod = nil
 features.updateFishStatus("Dang nghi (Chua bat)")
 end
 end
@@ -10404,10 +10809,162 @@ runtime.lastFishChestTry = now
 features.openAllSunkenChests(false)
 end
 end
+features.BAIT_LIST = { "Basic Bait", "Kelp Bait", "Good Bait", "Abyssal Bait", "Frozen Bait", "Epic Bait", "Carnivore Bait" }
+features.BAIT_VENDOR = {
+["Basic Bait"] = "Fisherman",
+["Kelp Bait"] = "Angler",
+["Good Bait"] = "Angler",
+["Abyssal Bait"] = "Angler",
+["Frozen Bait"] = "Angler",
+["Epic Bait"] = "Angler",
+["Carnivore Bait"] = "Angler",
+}
+local cachedIdMapMod, cachedItemRepMod = nil, nil
+function features.getBaitQty(baitName)
+if cachedIdMapMod == nil then
+local ok1, m1 = pcall(function() return require(ReplicatedStorage.IdMap) end)
+cachedIdMapMod = (ok1 and type(m1) == "table") and m1 or false
+end
+if cachedItemRepMod == nil then
+local ok2, m2 = pcall(function() return require(ReplicatedStorage.Util.ItemReplication) end)
+cachedItemRepMod = (ok2 and type(m2) == "table") and m2 or false
+end
+local id = cachedIdMapMod and cachedIdMapMod.Bait and cachedIdMapMod.Bait[baitName]
+if id and cachedItemRepMod and cachedItemRepMod.Quantity and type(cachedItemRepMod.Quantity.readClient) == "function" then
+local okQ, q = pcall(cachedItemRepMod.Quantity.readClient, id)
+if okQ then return tonumber(q) or 0 end
+end
+return nil
+end
+function features.findBaitNpcPos(npcName)
+for _, folderName in ipairs({ "NPCs" }) do
+local wsNpcs = workspace:FindFirstChild(folderName)
+local rsNpcs = ReplicatedStorage:FindFirstChild(folderName)
+local npc = (wsNpcs and wsNpcs:FindFirstChild(npcName)) or (rsNpcs and rsNpcs:FindFirstChild(npcName))
+if npc then
+local p = getInstancePos(npc)
+if p then return p end
+end
+end
+if npcName == "Angler" then
+return Vector3.new(4902.27, 973.80, 520.23)
+end
+return Vector3.new(25.45, 9.96, 5346.39)
+end
+function features.equipBait(baitName)
+local commF = getCommF()
+if not commF then return false end
+local ok, res = pcall(function()
+return commF:InvokeServer("LoadItem", baitName, { "Usables" })
+end)
+return ok and res ~= false
+end
+function features.updateFishLockStatus()
+if not uiRefs or not uiRefs.fishLockStatusPara or (Window and Window.Minimized) or uiRefs.activeTabIndex ~= 7 then return end
+local lp = cfg.fishLockedPos
+local desc
+if type(lp) == "table" and lp.x and lp.y and lp.z then
+local st = cfg.fishLockPosEnabled and "BAT" or "TAT"
+desc = string.format("[%s] %s | (%.0f, %.0f, %.0f)", st, tostring(lp.sea or "?"), lp.x, lp.y, lp.z)
+else
+desc = "Chua khoa vi tri nao. Bam nut 'Khoa Vi Tri Dung Cau Hien Tai' truoc khi bat."
+end
+if desc ~= runtime.lastFishLockStatusText then
+runtime.lastFishLockStatusText = desc
+pcall(function() uiRefs.fishLockStatusPara:SetDesc(desc) end)
+end
+end
+function features.stepAutoBuyBait()
+if not cfg.autoBuyBaitEnabled or runtime.fishBuyBaitActive or runtime.presentDropOverrideActive or runtime.winterGachaOverrideActive then
+return
+end
+local c, hum, hrp = getChar(), getHum(), getHRP()
+if not c or not hum or not hrp or hum.Health <= 0 then return end
+local now = os.clock()
+local targetBait = tostring(cfg.autoFishBaitName or "Basic Bait")
+local fData = player:FindFirstChild("Data") and player.Data:FindFirstChild("FishingData")
+local selectedBait = fData and fData:GetAttribute("SelectedBait")
+local qty = features.getBaitQty(targetBait)
+if qty ~= nil and qty > 2 and selectedBait == targetBait then
+return
+end
+if qty ~= nil and qty > 0 and selectedBait ~= targetBait then
+if (now - (runtime.fishBuyBaitLastTry or 0)) < 3 then return end
+runtime.fishBuyBaitLastTry = now
+task.spawn(function()
+features.equipBait(targetBait)
+end)
+return
+end
+if qty ~= nil and qty > 2 then return end
+if qty == nil and selectedBait ~= nil and selectedBait ~= "None" then return end
+if (now - (runtime.fishBuyBaitLastTry or 0)) < 8 then return end
+runtime.fishBuyBaitLastTry = now
+local npcName = features.BAIT_VENDOR[targetBait] or "Fisherman"
+local npcPos = features.findBaitNpcPos(npcName)
+local npcGoal = npcPos + Vector3.new(0, 4, 0)
+local lp = cfg.fishLockedPos
+local returnPos, returnYaw
+if cfg.fishLockPosEnabled and type(lp) == "table" and lp.x and lp.y and lp.z and (not lp.sea or lp.sea == features.getCurrentSeaName()) then
+returnPos = Vector3.new(lp.x, lp.y, lp.z)
+returnYaw = tonumber(lp.yaw) or 0
+else
+returnPos = hrp.Position
+local _, y = hrp.CFrame:ToEulerAnglesYXZ()
+returnYaw = y
+end
+runtime.fishBuyBaitActive = true
+runtime.fishBuyBaitPos = npcGoal
+runtime.fishBuyBaitReturnPos = returnPos
+features.updateFishStatus("Auto Bait: Bay toi " .. npcName .. " mua " .. targetBait .. "...")
+task.spawn(function()
+pcall(function()
+local t0 = os.clock()
+while state.alive and cfg.autoBuyBaitEnabled and (os.clock() - t0) < 25 do
+local curHrp = getHRP()
+if curHrp and (curHrp.Position - npcGoal).Magnitude <= 14 then break end
+task.wait(0.15)
+end
+if not state.alive or not cfg.autoBuyBaitEnabled then return end
+local craftRF = features.getNetWrapper("RF", "Craft")
+local bought = false
+if craftRF then
+local ok1, r1 = pcall(function() return craftRF:InvokeServer("Craft", targetBait, 5, {}) end)
+bought = ok1 and r1 ~= false and r1 ~= nil
+if not bought then
+local ok2, r2 = pcall(function() return craftRF:InvokeServer("Craft", targetBait, 1, {}) end)
+bought = ok2 and r2 ~= false and r2 ~= nil
+end
+end
+task.wait(0.25)
+features.equipBait(targetBait)
+runtime.fishBuyBaitPos = returnPos
+features.updateFishStatus(bought and ("Auto Bait: Da mua " .. targetBait .. ", quay ve cho cu...") or "Auto Bait: Quay ve cho cu...")
+local t1 = os.clock()
+while state.alive and cfg.autoBuyBaitEnabled and (os.clock() - t1) < 25 do
+local curHrp = getHRP()
+if curHrp and (curHrp.Position - returnPos).Magnitude <= 4 then break end
+task.wait(0.15)
+end
+local finalHrp = getHRP()
+if state.alive and finalHrp then
+finalHrp.CFrame = CFrame.new(returnPos) * CFrame.Angles(0, returnYaw, 0)
+ensureAntiGravity(finalHrp, false)
+setNoClip(false)
+end
+runtime.fishNoBaitNotified = false
+end)
+runtime.fishBuyBaitActive = false
+runtime.fishBuyBaitPos = nil
+runtime.fishBuyBaitReturnPos = nil
+end)
+end
 function features.stepFishingPoll()
 if not cfg.autoFishingEnabled or runtime.presentDropOverrideActive or runtime.winterGachaOverrideActive then return end
-if runtime.fishOpenChestBusy then return end
+if runtime.fishOpenChestBusy or runtime.fishBuyBaitActive then return end
+if not runtime.fishingConn and not runtime.fishingRemoteConn then
 features.syncFishingConn()
+end
 local c = getChar()
 local hum = getHum(c)
 local hrp = getHRP(c)
@@ -10431,11 +10988,15 @@ end
 end
 end
 end
+if cfg.autoBuyBaitEnabled then
+features.stepAutoBuyBait()
+if runtime.fishBuyBaitActive then return end
+end
 local fData = player:FindFirstChild("Data") and player.Data:FindFirstChild("FishingData")
 local bait = fData and fData:GetAttribute("SelectedBait")
 if bait == nil or bait == "None" then
-features.updateFishStatus("Het moi cau (Bait)! Hay chon lai moi cau.")
-if not runtime.fishNoBaitNotified then
+features.updateFishStatus(cfg.autoBuyBaitEnabled and "Het moi -> Dang tu mua/trang bi bait..." or "Het moi cau (Bait)! Hay chon lai moi cau.")
+if not runtime.fishNoBaitNotified and not cfg.autoBuyBaitEnabled then
 runtime.fishNoBaitNotified = true
 notify("Auto Fishing", "Ban chua chon hoac da het moi cau (SelectedBait = None)!", nil, 4)
 end
@@ -10445,7 +11006,7 @@ runtime.fishNoBaitNotified = false
 end
 local isRemoteMode = tostring(cfg.autoFishMode or "Instant Minigame (Chay -> Instant)"):find("Remote", 1, true) ~= nil
 local fState, fCtrl = features.getFishingState()
-if cfg.autoFishGotoSpot and (not runtime.fishWaitingBite and not runtime.fishCatchBusy) and (not fState or not fState.playing) then
+if cfg.autoFishGotoSpot and not cfg.fishLockPosEnabled and (not runtime.fishWaitingBite and not runtime.fishCatchBusy) and (not fState or not fState.playing) then
 local spots = workspace:FindFirstChild("ActiveFishingSpots")
 if spots then
 local bestPos, bestDist = nil, math.huge
@@ -10494,8 +11055,11 @@ if cfg.autoOpenFishChest and (not fState or (not fState.bobber and not fState.ho
 features.openAllSunkenChests(false)
 return
 end
+if (now - (runtime.lastFishWaterFailAt or 0)) < 1.0 then return end
 local waterPos, boatModel, boatLocalPos = features.findFishWaterPos(c, hrp, rodTool)
 if not waterPos then
+runtime.lastFishWaterFailAt = now
+runtime.lastFishActionAt = now
 features.updateFishStatus("Khong thay mat nuoc quanh day! Hay dung gan nuoc.")
 return
 end
@@ -10574,8 +11138,11 @@ if cfg.autoOpenFishChest and findUnopenedSunkenChest(c) then
 features.openAllSunkenChests(false)
 return
 end
+if (now - (runtime.lastFishWaterFailAt or 0)) < 1.0 then return end
 local waterPos = features.findFishWaterPos(c, hrp, rodTool)
 if not waterPos then
+runtime.lastFishWaterFailAt = now
+runtime.lastFishActionAt = now
 features.updateFishStatus("Khong thay mat nuoc quanh day! Hay dung gan nuoc.")
 return
 end
@@ -10739,6 +11306,8 @@ while runtime.hopScanning and state.alive do task.wait(0.05) end
 return runtime.hopScannedServers, runtime.hopLastRegionCount or 0
 end
 runtime.hopScanning = true
+runtime.hopScanToken = (runtime.hopScanToken or 0) + 1
+local myScanTok = runtime.hopScanToken
 local sb = ReplicatedStorage:FindFirstChild("__ServerBrowser")
 local maxP = Players.MaxPlayers or 12
 local merged = {}
@@ -10788,26 +11357,37 @@ local countBuckets = bucketsToScan or 100
 local done = 0
 for i = 1, countBuckets do
 task.delay((i - 1) * 0.015, function()
-if not state.alive then
+if not state.alive or runtime.hopScanToken ~= myScanTok then
 done += 1
 return
 end
 local ok, res = pcall(function() return sb:InvokeServer(i) end)
+if not state.alive or runtime.hopScanToken ~= myScanTok then
+done += 1
+return
+end
 if not ok then
 task.wait(0.25)
+if not state.alive or runtime.hopScanToken ~= myScanTok then
+done += 1
+return
+end
 ok, res = pcall(function() return sb:InvokeServer(i) end)
 end
-if ok then
+if ok and state.alive and runtime.hopScanToken == myScanTok then
 ingestBucket(i, res)
 end
 done += 1
 end)
 end
 local t0 = os.clock()
-while state.alive and done < countBuckets and os.clock() - t0 < 12 do
+while state.alive and runtime.hopScanToken == myScanTok and done < countBuckets and os.clock() - t0 < 12 do
 task.wait(0.05)
 end
 end
+end
+if runtime.hopScanToken ~= myScanTok then
+return list, 0
 end
 runtime.hopScannedServers = list
 runtime.hopLastScanTime = os.clock()
@@ -10931,7 +11511,11 @@ task.spawn(function()
 local ok = invokeServerTeleport(target.id)
 if not ok and runtime.hopInProgress and runtime.hopAttemptToken == myAttempt then
 setHopStatus("Loi goi teleport #" .. runtime.hopQueueIndex .. ", chuyen server ke...")
-task.delay(0.7, tryNextHopCandidate)
+task.delay(0.7, function()
+if state.alive and runtime.hopInProgress and runtime.hopAttemptToken == myAttempt then
+tryNextHopCandidate()
+end
+end)
 end
 end)
 task.delay(7, function()
@@ -10943,13 +11527,18 @@ end)
 end
 trackConn(TeleportService.TeleportInitFailed:Connect(function(failedPlayer, teleportResult)
 if not state.alive or failedPlayer ~= player or not runtime.hopInProgress then return end
-runtime.hopAttemptToken = (runtime.hopAttemptToken or 0) + 1
+local nextTok = (runtime.hopAttemptToken or 0) + 1
+runtime.hopAttemptToken = nextTok
 setHopStatus(string.format(
 "Server #%d that bai (%s) -> dang thu server ke...",
 runtime.hopQueueIndex,
 tostring(teleportResult and teleportResult.Name or "Fail")
 ))
-task.delay(0.7, tryNextHopCandidate)
+task.delay(0.7, function()
+if state.alive and runtime.hopInProgress and runtime.hopAttemptToken == nextTok then
+tryNextHopCandidate()
+end
+end)
 end))
 local function triggerScanRegions()
 setHopStatus("Dang quet danh sach server & Region (1..100) tu __ServerBrowser...")
@@ -11046,19 +11635,40 @@ for k, exp in pairs(runtime.autoCandySkipSpills) do
 if type(exp) ~= "number" or now >= exp then runtime.autoCandySkipSpills[k] = nil end
 end
 end
+if runtime.autoCandySpillFirstNear then
+for k, ts in pairs(runtime.autoCandySpillFirstNear) do
+if type(ts) ~= "number" or (now - ts) > 120 then runtime.autoCandySpillFirstNear[k] = nil end
+end
+end
+if runtime.autoCandySpillLastClaim then
+for k, ts in pairs(runtime.autoCandySpillLastClaim) do
+if type(ts) ~= "number" or (now - ts) > 120 then runtime.autoCandySpillLastClaim[k] = nil end
+end
+end
+if runtime.blazeEmberQueue then
+for i = #runtime.blazeEmberQueue, 1, -1 do
+local entry = runtime.blazeEmberQueue[i]
+if not entry or now > (entry.expires or 0) then
+table.remove(runtime.blazeEmberQueue, i)
+end
+end
+end
 if runtime.webhookSentCache then
 for k, ts in pairs(runtime.webhookSentCache) do
 if type(ts) ~= "number" or (now - ts) > 1200 then runtime.webhookSentCache[k] = nil end
 end
 end
 if runtime.fruitStoreFailAt then
-for k, ts in pairs(runtime.fruitStoreFailAt) do
-if type(ts) ~= "number" or (now - ts) > 180 then runtime.fruitStoreFailAt[k] = nil end
+for k, exp in pairs(runtime.fruitStoreFailAt) do
+if type(exp) ~= "number" or now >= exp then
+runtime.fruitStoreFailAt[k] = nil
+if runtime.fruitStoreFull then runtime.fruitStoreFull[k] = nil end
+end
 end
 end
 if runtime.giftStoreFailAt then
-for k, ts in pairs(runtime.giftStoreFailAt) do
-if type(ts) ~= "number" or (now - ts) > 180 then runtime.giftStoreFailAt[k] = nil end
+for k, exp in pairs(runtime.giftStoreFailAt) do
+if type(exp) ~= "number" or now >= exp then runtime.giftStoreFailAt[k] = nil end
 end
 end
 if runtime.patrolState then
@@ -11068,16 +11678,43 @@ runtime.patrolState[k] = nil
 end
 end
 end
+if runtime.cachedKitsuneIsland and not runtime.cachedKitsuneIsland.Parent then
+runtime.cachedKitsuneIsland = nil; runtime.cachedKitsuneShrine = nil; table.clear(runtime.cachedKitsuneEmbers)
+end
+if runtime.cachedPrehistoricIsland and not runtime.cachedPrehistoricIsland.Parent then
+runtime.cachedPrehistoricIsland = nil; table.clear(runtime.cachedPrehistoricEggs); table.clear(runtime.cachedPrehistoricPrompts)
+end
+if runtime.cachedBlueGearIsland and not runtime.cachedBlueGearIsland.Parent then
+runtime.cachedBlueGearIsland = nil; runtime.cachedBlueGearPart = nil
+end
+if runtime.cachedBlueGearPart and not runtime.cachedBlueGearPart.Parent then runtime.cachedBlueGearPart = nil end
+if runtime.cachedMirageHighPart and not runtime.cachedMirageHighPart.Parent then runtime.cachedMirageHighPart = nil end
+if runtime.cachedBlizzardCrystals and not runtime.cachedBlizzardCrystals.Parent then runtime.cachedBlizzardCrystals = nil end
+if runtime.cachedKenBtn and not runtime.cachedKenBtn.Parent then runtime.cachedKenBtn = nil end
 local fb = state.fpsBoost
 if fb and fb.origSurfaceApps then
 for sa, origParent in pairs(fb.origSurfaceApps) do
-if not sa or not sa.Parent or not origParent or not origParent.Parent then
+if not sa or not sa.Parent or not origParent or not origParent:IsDescendantOf(workspace) then
 fb.origSurfaceApps[sa] = nil
 if sa and sa.Parent and sa.Parent == fb.saStorage then
 pcall(function() sa:Destroy() end)
 end
 end
 end
+end
+local fogState = state.origFog
+if fogState and fogState.partConns then
+for part, conn in pairs(fogState.partConns) do
+if not part or not part:IsDescendantOf(workspace) then
+pcall(function() conn:Disconnect() end)
+fogState.partConns[part] = nil
+end
+end
+end
+if Hub.pruneCombatPools then Hub.pruneCombatPools() end
+if (now - (runtime.lastHopPruneAt or 0)) >= 300 then
+runtime.lastHopPruneAt = now
+pruneHopHistory()
 end
 end
 Hub.pruneHopHistory = pruneHopHistory
@@ -11263,6 +11900,16 @@ sourceTag = "uoc tinh theo uptime server"
 end
 return false, string.format("Con ~%s (%s | Chu ky 1h30p)", features.formatDurationHMS(rem), sourceTag)
 end
+local RARE_BOSS_KEYS = {
+{ pat = "rip_indra", label = "rip_indra" },
+{ pat = "dough king", label = "Dough King" },
+{ pat = "cake prince", label = "Cake Prince" },
+{ pat = "soul reaper", label = "Soul Reaper" },
+{ pat = "tyrant of the skies", label = "Tyrant of the Skies" },
+{ pat = "cursed captain", label = "Cursed Captain" },
+{ pat = "darkbeard", label = "Darkbeard" },
+{ pat = "leviathan", label = "Leviathan" },
+}
 function features.getServerEventsSnapshot()
 local hrp = getHRP()
 local myPos = hrp and hrp.Position or nil
@@ -11297,16 +11944,6 @@ end
 local islLine = (#islParts > 0) and ("Dao: " .. table.concat(islParts, ", ")) or "Dao hiem: Khong co"
 local fruitLine = (#fruitNames > 0) and ("Trai roi: " .. table.concat(fruitNames, ", ")) or "Trai roi: Khong co"
 local islandsDesc = islLine .. "\n" .. fruitLine
-local rareBossKeys = {
-{ pat = "rip_indra", label = "rip_indra" },
-{ pat = "dough king", label = "Dough King" },
-{ pat = "cake prince", label = "Cake Prince" },
-{ pat = "soul reaper", label = "Soul Reaper" },
-{ pat = "tyrant of the skies", label = "Tyrant of the Skies" },
-{ pat = "cursed captain", label = "Cursed Captain" },
-{ pat = "darkbeard", label = "Darkbeard" },
-{ pat = "leviathan", label = "Leviathan" },
-}
 local foundRare, seenRare = {}, {}
 local eliteFound = nil
 local totalBosses, seenBoss = 0, {}
@@ -11325,7 +11962,8 @@ if e.Name:find("%[Boss%]") or e.Name:find("Raid Boss") then
 seenBoss[e.Name] = true
 totalBosses += 1
 end
-for _, rb in ipairs(rareBossKeys) do
+for i = 1, #RARE_BOSS_KEYS do
+local rb = RARE_BOSS_KEYS[i]
 if not seenRare[rb.label] and low:find(rb.pat, 1, true) then
 seenRare[rb.label] = true
 table.insert(foundRare, rb.label)
@@ -11529,6 +12167,7 @@ end
 return could == true, summary
 end
 function features.craftRecipeKey(labelOrKey, qty, silent)
+if runtime.commBusy.craft then return false end
 local key = features.resolveRecipeKey(labelOrKey or cfg.selectedCraftRecipe)
 local amount = math.clamp(math.floor(tonumber(qty) or tonumber(cfg.craftQuantity) or 1), 1, 10)
 local craftRF = features.getNetWrapper("RF", "Craft")
@@ -11536,9 +12175,11 @@ if not craftRF then
 if not silent then notify("Remote Craft", "Khong tim thay RF/Craft!", nil, 3) end
 return false
 end
+runtime.commBusy.craft = true
 local ok, res = pcall(function()
 return craftRF:InvokeServer("Craft", key, amount, {})
 end)
+runtime.commBusy.craft = false
 if ok and res then
 if not silent then
 notify("Remote Craft", "Da craft thanh cong: " .. tostring(labelOrKey or key) .. " x" .. tostring(amount), nil, 3.5)
@@ -11772,9 +12413,12 @@ features.BOSS_SWORD_MAP = {
 ["Dark Dagger"]    = { boss = "rip_indra", special = "Indra" },
 }
 function features.checkLegendarySwordDealer(silent)
+if runtime.commBusy.swordDealer then return end
 local commF = getCommF()
 if not commF then return end
+runtime.commBusy.swordDealer = true
 task.spawn(function()
+pcall(function()
 local boughtAny = false
 for _, slot in ipairs({ "1", "2", "3" }) do
 local ok, res = pcall(function() return commF:InvokeServer("LegendarySwordDealer", slot) end)
@@ -11793,6 +12437,8 @@ end
 if not silent and not boughtAny then
 notify("Legendary Sword Dealer", "Da kiem tra Dealer (chua spawn hoac da mua kiem nay).", nil, 3)
 end
+end)
+runtime.commBusy.swordDealer = false
 end)
 end
 function features.scanBossSword(myHRP)
@@ -11822,9 +12468,12 @@ end
 return nil, nil, "San " .. sword .. " | Dang cho Boss spawn..."
 end
 function features.checkHakiColorDealer(silent)
+if runtime.commBusy.hakiDealer then return end
 local commF = getCommF()
 if not commF then return end
+runtime.commBusy.hakiDealer = true
 task.spawn(function()
+pcall(function()
 local ok1, r1 = pcall(function() return commF:InvokeServer("ColorsDealer", "1") end)
 local ok2, r2 = pcall(function() return commF:InvokeServer("ColorsDealer", "2") end)
 local msg = tostring(r2 or r1 or "")
@@ -11836,6 +12485,8 @@ end
 elseif not silent then
 notify("Haki Color Dealer", msg ~= "" and ("Barista: " .. msg) or "Da kiem tra Barista Cousin.", nil, 3)
 end
+end)
+runtime.commBusy.hakiDealer = false
 end)
 end
 features.SEA3_PORTALS = {
@@ -12296,11 +12947,12 @@ if inst.Enabled then inst.Enabled = false end
 end
 return
 end
-if stripTextures and (cn == "Decal" or cn == "Texture" or cn == "SurfaceAppearance") and isUnderMap(inst) then
-disableEffect(inst, true, true)
+local isTex = stripTextures and (cn == "Decal" or cn == "Texture" or cn == "SurfaceAppearance")
+if not isTex and not FPS_BOOST_CLASSES[cn] then return end
+if isTex then
+if isUnderMap(inst) then disableEffect(inst, true, true) end
 return
 end
-if not FPS_BOOST_CLASSES[cn] then return end
 if not disableWeather and isWeatherInst(inst) then return end
 if inst.Enabled then
 if not isTransientDesc(inst) and fb.origEffects[inst] == nil then
@@ -12315,17 +12967,18 @@ local scanned = 0
 local mapFolder = cachedMapFolder or workspace:FindFirstChild("Map")
 for _, top in ipairs(workspace:GetChildren()) do
 if not fb.active or not state.alive or fb.token ~= myToken then return end
-local trackOrig = not FPS_TRANSIENT_FOLDERS[top.Name]
+local isTransient = (FPS_TRANSIENT_FOLDERS[top.Name] == true)
 local inMap = (mapFolder ~= nil and top == mapFolder)
-disableEffect(top, trackOrig, inMap)
+if not isTransient then
+disableEffect(top, true, inMap)
 if inMap then
 for _, islandChild in ipairs(top:GetChildren()) do
 if not fb.active or not state.alive or fb.token ~= myToken then return end
-disableEffect(islandChild, trackOrig, true)
+disableEffect(islandChild, true, true)
 local sub = islandChild:GetDescendants()
 for i = 1, #sub do
 if not fb.active or not state.alive or fb.token ~= myToken then return end
-disableEffect(sub[i], trackOrig, true)
+disableEffect(sub[i], true, true)
 scanned += 1
 if scanned % 800 == 0 then task.wait() end
 end
@@ -12335,11 +12988,12 @@ else
 local sub = top:GetDescendants()
 for i = 1, #sub do
 if not fb.active or not state.alive or fb.token ~= myToken then return end
-disableEffect(sub[i], trackOrig, false)
+disableEffect(sub[i], true, false)
 scanned += 1
 if scanned % 800 == 0 then task.wait() end
 end
 sub = nil
+end
 end
 end
 end)
@@ -12404,13 +13058,13 @@ end
 function uiRefs.setRemoveFog(enabled)
 if enabled then
 if not state.origFog then
-local atmosMap = {}
+local atmosMap = setmetatable({}, { __mode = "k" })
 for _, v in ipairs(Lighting:GetChildren()) do
 if v:IsA("Atmosphere") then
 atmosMap[v] = { density = v.Density, haze = v.Haze, glare = v.Glare }
 end
 end
-local postFX = {}
+local postFX = setmetatable({}, { __mode = "k" })
 for _, fxName in ipairs({ "EnvironmentBlurEffect", "EnvironmentDepthOfFieldEffect" }) do
 local fx = Lighting:FindFirstChild(fxName)
 if fx and fx:IsA("PostEffect") then
@@ -12437,7 +13091,9 @@ postFX = postFX,
 vtMod = vtMod,
 fogBanksWasOn = fogBanksWasOn,
 childConn = nil,
-conns = {},
+folderConns = {},
+partConns = setmetatable({}, { __mode = "k" }),
+loopToken = 0,
 hiddenParts = setmetatable({}, { __mode = "k" }),
 watchedFolders = setmetatable({}, { __mode = "k" }),
 }
@@ -12453,14 +13109,13 @@ if not (part and part:IsA("BasePart")) then return end
 if part.LocalTransparencyModifier ~= 1 then
 part.LocalTransparencyModifier = 1
 end
-if not fogState.hiddenParts[part] then
+if not fogState.partConns[part] then
 fogState.hiddenParts[part] = true
-local c = part:GetPropertyChangedSignal("LocalTransparencyModifier"):Connect(function()
+fogState.partConns[part] = part:GetPropertyChangedSignal("LocalTransparencyModifier"):Connect(function()
 if state.origFog and state.alive and part.Parent and part.LocalTransparencyModifier ~= 1 then
 part.LocalTransparencyModifier = 1
 end
 end)
-table.insert(fogState.conns, c)
 end
 end
 local function watchFogFolder(folder)
@@ -12472,7 +13127,7 @@ end
 local c = folder.DescendantAdded:Connect(function(inst)
 if state.origFog and state.alive then hideFogPart(inst) end
 end)
-table.insert(fogState.conns, c)
+table.insert(fogState.folderConns, c)
 end
 watchFogFolder(workspace:FindFirstChild("Fog"))
 watchFogFolder(workspace:FindFirstChild("FogBanks"))
@@ -12484,7 +13139,7 @@ if ch.Name == "Fog" or ch.Name == "FogBanks" then
 watchFogFolder(ch)
 end
 end)
-table.insert(fogState.conns, wc)
+table.insert(fogState.folderConns, wc)
 end
 local function applyFogNow()
 if Lighting.FogEnd < 1e8 then Lighting.FogEnd = 1e9 end
@@ -12517,21 +13172,31 @@ end)
 end
 pcall(applyFogNow)
 pcall(function() RunService:UnbindFromRenderStep("J4F_RemoveFog") end)
-pcall(function()
-RunService:BindToRenderStep("J4F_RemoveFog", Enum.RenderPriority.Last.Value + 2500, function()
-if not state.alive or not state.origFog then return end
-applyFogNow()
-end)
+fogState.loopToken = (fogState.loopToken or 0) + 1
+local myFogTok = fogState.loopToken
+task.spawn(function()
+while state.alive and state.origFog == fogState and fogState.loopToken == myFogTok do
+task.wait(0.25)
+if not state.alive or state.origFog ~= fogState or fogState.loopToken ~= myFogTok then break end
+pcall(applyFogNow)
+end
 end)
 elseif state.origFog then
 local fogState = state.origFog
+fogState.loopToken = (fogState.loopToken or 0) + 1
 pcall(function() RunService:UnbindFromRenderStep("J4F_RemoveFog") end)
 if fogState.childConn then pcall(function() fogState.childConn:Disconnect() end); fogState.childConn = nil end
-if fogState.conns then
-for i = 1, #fogState.conns do
-pcall(function() fogState.conns[i]:Disconnect() end)
+if fogState.folderConns then
+for i = 1, #fogState.folderConns do
+pcall(function() fogState.folderConns[i]:Disconnect() end)
 end
-table.clear(fogState.conns)
+table.clear(fogState.folderConns)
+end
+if fogState.partConns then
+for p, c in pairs(fogState.partConns) do
+pcall(function() c:Disconnect() end)
+fogState.partConns[p] = nil
+end
 end
 pcall(function()
 if fogState.vtMod and type(fogState.vtMod.set) == "function" then
@@ -12604,11 +13269,11 @@ end
 end
 end)
 end
-function uiRefs.setRemoveKenEffect(enabled)
-pcall(function()
+local KEN_FX_NAMES = { "KenColor", "ColorCorrection", "Blur" }
+local function applyRemoveKenEffect(enabled)
 local wantOn = (enabled == true)
-for _, name in ipairs({ "KenColor", "ColorCorrection", "Blur" }) do
-local obj = Lighting:FindFirstChild(name)
+for i = 1, #KEN_FX_NAMES do
+local obj = Lighting:FindFirstChild(KEN_FX_NAMES[i])
 if obj and obj:IsA("PostEffect") then
 if wantOn then
 if obj.Name == "KenColor" or (obj:IsA("BlurEffect") and obj.Size > 0) then
@@ -12630,7 +13295,9 @@ elseif kenGui:IsA("GuiObject") then
 kenGui.Visible = not wantOn
 end
 end
-end)
+end
+function uiRefs.setRemoveKenEffect(enabled)
+pcall(applyRemoveKenEffect, enabled)
 end
 function uiRefs.setAfkRenderMode(mode)
 if state.afkOverlayGui then
@@ -12866,6 +13533,11 @@ if not state.alive or (Window and Window.Minimized) then return end
 local idx = uiRefs.activeTabIndex
 if idx == 1 then
 uiRefs.updateStatusTab(true)
+elseif idx == 3 then
+if runtime.pvpDropdownDirty and uiRefs.refreshPvpDropdowns then
+runtime.pvpDropdownDirty = false
+uiRefs.refreshPvpDropdowns()
+end
 elseif idx == 4 then
 if uiRefs.updateFarmStatus then uiRefs.updateFarmStatus() end
 if Hub.updateEliteStatus then Hub.updateEliteStatus() end
@@ -12880,6 +13552,7 @@ pcall(function() uiRefs.moonStatusPara:SetDesc(mDesc) end)
 elseif idx == 7 then
 if Hub.updateBoatSpeeds then Hub.updateBoatSpeeds(false) end
 if features.updateFishStatus then features.updateFishStatus(nil) end
+if features.updateFishLockStatus then features.updateFishLockStatus() end
 elseif idx == 10 then
 uiRefs.updateServerStatus()
 elseif idx == 11 then
@@ -13125,7 +13798,7 @@ runtime.pvpTweenCachedHum = nil
 end
 local function onServerPlayerListChanged()
 if not state.alive then return end
-if Window and Window.Minimized then
+if (Window and Window.Minimized) or uiRefs.activeTabIndex ~= 3 then
 runtime.pvpDropdownDirty = true
 elseif uiRefs.refreshPvpDropdowns then
 task.defer(uiRefs.refreshPvpDropdowns)
@@ -13657,6 +14330,39 @@ if fi then fi.Enabled = not fi.Enabled
 else notify("Fish Index", "Khong tim thay PlayerGui.FishIndex.", nil, 2.5) end
 end,
 })
+SecFish:CfgDropdown("autoFishBaitName", "Chon Loai Moi De Auto Mua", features.BAIT_LIST)
+SecFish:CfgToggle("autoBuyBaitEnabled", "Auto Mua Moi Cau (Tu Di Mua + Quay Ve)", "Het/sap het moi se tu bay toi Fisherman/Angler mua moi, tu trang bi va quay ve dung vi tri cu/vi tri khoa", function(v)
+if not v then
+runtime.fishBuyBaitActive = false
+runtime.fishBuyBaitPos = nil
+runtime.fishBuyBaitReturnPos = nil
+end
+end)
+uiRefs.fishLockStatusPara = SecFish:Paragraph({ Title = "Vi Tri Khoa Cau Ca (Lock Pos)", Desc = "Chua khoa vi tri nao. Bam nut 'Khoa Vi Tri Dung Cau Hien Tai' truoc khi bat." })
+SecFish:Button({
+Title = "Khoa Vi Tri Dung Cau Hien Tai (Lock Pos)",
+Desc = "Luu toa do + huong nhin hien tai de chong bi pha/giet khi treo cau ca",
+Callback = function()
+local hrp = getHRP()
+if not hrp then notify("Lock Fish Pos", "Khong tim thay nhan vat!", "alert-circle", 2.5); return end
+local pos = hrp.Position
+local _, yaw = hrp.CFrame:ToEulerAnglesYXZ()
+cfg.fishLockedPos = { x = pos.X, y = pos.Y, z = pos.Z, yaw = yaw, sea = features.getCurrentSeaName() }
+if cfgMgr and cfgMgr.scheduleSave then cfgMgr.scheduleSave() end
+if features.updateFishLockStatus then features.updateFishLockStatus() end
+notify("Lock Fish Pos", string.format("Da khoa vi tri %s (%.0f, %.0f, %.0f)!", tostring(cfg.fishLockedPos.sea), pos.X, pos.Y, pos.Z), "map-pin", 3)
+end,
+})
+SecFish:CfgToggle("fishLockPosEnabled", "Bat Khoa Vi Tri Dung Cau (Tu Bay Ve Khi Bi Pha)", "Chi bay ve khi bi day lech > 3 studs hoac hoi sinh (dung yen = 0% CPU); uu tien cao nhat khong bi farm khac pha", function(v)
+if not v then
+runtime.fishLockReturning = false
+ensureAntiGravity(getHRP(), false)
+setNoClip(false)
+elseif type(cfg.fishLockedPos) ~= "table" then
+notify("Lock Fish Pos", "Hay bam 'Khoa Vi Tri Dung Cau Hien Tai' truoc!", "alert-circle", 3)
+end
+if features.updateFishLockStatus then features.updateFishLockStatus() end
+end)
 local SecSea = TabFruit:Section("Auto Sea Events & Shark Anchor (S1 / S3)")
 SecSea:CfgMultiDropdown("seaEventTargets", "Chon Muc Tieu Sea Event Can Danh", features.SEA_EVENT_TARGET_LIST, nil, "Tich chon rieng tung loai quai bien muon tu dong tieu diet")
 local function onSeaToggleOff()
@@ -13681,7 +14387,7 @@ SecBoat:CfgSlider("boatSpeed", "Toc Do Thuyen (Boat MaxSpeed)", 150, 700, 10, "C
 SecBoat:CfgDropdown("boatSpeedStyle", "Kieu Tang Toc Thuyen / Di Bien", {
 "ServerSim Turbo Assist (Boost + Boiler + Gio + Khong Da)",
 "Ocean Glide (Luot Bien Sieu Toc W/A/S/D)",
-}, "ServerSim Turbo toi uu toc do thuyen moi (Boost + Boiler + Huong Gio + Xoa Da); Ocean Glide luot bien W/A/S/D (bam Space roi ghe)", function()
+}, "ServerSim Turbo toi uu toc do thuyen moi (Boost + Boiler + Huong Gio); Ocean Glide luot bien W/A/S/D (bam Space roi ghe)", function()
 if Hub.releaseServerBoatTurboAssist then Hub.releaseServerBoatTurboAssist() end
 runtime.oceanGlideActive = false
 end)
@@ -13702,54 +14408,6 @@ SecBoat:CfgSlider("flyBoatSpeed", "Toc Do Fly Boat", 100, 1000, 10)
 SecBoat:CfgSlider("flyBoatHeight", "Do Cao Fly Boat", 20, 600, 5)
 SecBoat:CfgDropdown("flyBoatStyle", "Kieu Bay Thuyen", { "Smooth Level", "Follow Camera Look" })
 SecBoat:CfgDropdown("flyBoatOffSeatMode", "Khi Roi Ghe Thuyen", { "Lo Lung Tai Cho (Server)", "Bay Theo Minh", "Ha Xuong Bien" }, "Giu Anchored=false + LinearVelocity de ben Server & nguoi khac thay thuyen van bay")
-SecBoat:Button({
-Title = "Xoa Sach Da Tren Bien (1 Click)",
-Desc = "Xoa toan bo da trong Workspace.Rocks / SeaEvents va chan RockGenerator sinh da moi",
-Callback = function()
-local removed = 0
-local function wipeRock(inst)
-if not inst or not inst.Parent then return end
-pcall(function()
-if inst:IsA("BasePart") then
-inst.CanCollide = false; inst.CanTouch = false; inst.CanQuery = false; inst.Transparency = 1
-else
-for _, p in ipairs(inst:GetDescendants()) do
-if p:IsA("BasePart") then p.CanCollide = false; p.CanTouch = false; p.CanQuery = false; p.Transparency = 1 end
-end
-end
-inst:Destroy()
-end)
-end
-if not runtime.seaRockExcludeZone then
-pcall(function()
-local rgMod = ReplicatedStorage:FindFirstChild("RockGenerator")
-local rg = rgMod and require(rgMod)
-if type(rg) == "table" and type(rg.ExcludeSphere) == "function" then
-runtime.seaRockExcludeZone = rg.ExcludeSphere(Vector3.zero, 1e9)
-end
-end)
-end
-local rocksFolder = workspace:FindFirstChild("Rocks")
-if rocksFolder then
-for _, ch in ipairs(rocksFolder:GetChildren()) do wipeRock(ch); removed += 1 end
-if not runtime.seaRockConn then
-runtime.seaRockConn = rocksFolder.ChildAdded:Connect(function(ch) if state.alive then task.defer(wipeRock, ch) end end)
-end
-end
-local seaForm = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("SeaScenery") and workspace.Map.SeaScenery:FindFirstChild("SeaFormationRocks")
-if seaForm then
-for _, ch in ipairs(seaForm:GetChildren()) do wipeRock(ch); removed += 1 end
-end
-local seaEvents = workspace:FindFirstChild("SeaEvents")
-if seaEvents then
-for _, ch in ipairs(seaEvents:GetChildren()) do
-local low = ch.Name:lower()
-if low:find("rock") or low:find("boulder") or low:find("spike") then wipeRock(ch); removed += 1 end
-end
-end
-notify("Xoa Da Bien", "Da xoa sach " .. tostring(removed) .. " tang da tren bien & chan sinh da moi!", "trash-2", 3)
-end,
-})
 SecBoat:CfgDropdown("selectedBoatName", "Chon Thuyen De Mua Lai", { "Guardian", "MarineGrandBrigade", "GrandBrigade", "Miracle", "The Sentinel", "Lantern", "Beast Hunter", "Sleigh" })
 SecBoat:Button({
 Title = "Reset -> Mua Thuyen (Tiki) -> Bay Ve Cho Cu",
@@ -13767,15 +14425,22 @@ local boatName = tostring(cfg.selectedBoatName or "Guardian")
 local dealerCF = CFrame.new(-16930, 9, 439)
 if hum and Hub.isCharacterSeated(getChar(), hum) then Hub.standFromBoat(hum) end
 local pinning = true
-local pinConn = RunService.Heartbeat:Connect(function()
-if not pinning or not state.alive then return end
+local pinStart = os.clock()
+local pinConn
+pinConn = RunService.Heartbeat:Connect(function()
+if not pinning or not state.alive or (os.clock() - pinStart) >= 15 then
+pinning = false
+if pinConn then pcall(function() pinConn:Disconnect() end); pinConn = nil end
+return
+end
 local curHrp = getHRP()
 if curHrp then curHrp.CFrame = dealerCF; curHrp.AssemblyLinearVelocity = Vector3.zero; curHrp.AssemblyAngularVelocity = Vector3.zero end
 end)
+trackConn(pinConn)
 local bought, lastRes = false, nil
 pcall(function()
 for attempt = 1, 3 do
-if not state.alive then break end
+if not state.alive or not pinning then break end
 local curHrp = getHRP()
 if curHrp then curHrp.CFrame = dealerCF; curHrp.AssemblyLinearVelocity = Vector3.zero; curHrp.AssemblyAngularVelocity = Vector3.zero end
 local okBuy, res = pcall(function() return commF:InvokeServer("BuyBoat", boatName) end)
@@ -13785,7 +14450,7 @@ if attempt < 3 then RunService.Heartbeat:Wait() end
 end
 end)
 pinning = false
-if pinConn then pcall(function() pinConn:Disconnect() end) end
+if pinConn then pcall(function() pinConn:Disconnect() end); pinConn = nil end
 if bought then
 notify("Mua Thuyen", "Da mua thuyen: " .. boatName, "check-circle")
 else
@@ -13819,7 +14484,11 @@ end,
 })
 local SecFruitBerry = TabFruit:Section("Trai Ac Quy, Bring Fruit & Berry")
 SecFruitBerry:CfgToggle("fruitEspEnabled", "Fruit ESP (Trai Roi Tren Map)")
-SecFruitBerry:CfgToggle("bringFruitEnabled", "Bring Fruit (Gom Trai Roi - Khong Gioi Han Tam)", "Dung SimulationRadius toi da (1e9) gom moi trai dang roi/spawn tren toan map thang vao nguoi de cham & nhat ngay")
+SecFruitBerry:CfgToggle("bringFruitEnabled", "Bring Fruit (Gom Trai Roi - Khong Gioi Han Tam)", "Dung SimulationRadius toi da (1e9) gom moi trai dang roi/spawn tren toan map thang vao nguoi de cham & nhat ngay", function(v)
+if not v and not runtime.boatFlyActive and not runtime.boatReturnActive and not runtime.seaEventBoatDriving and not cfg.bringMobEnabled then
+Hub.releaseSimRadius()
+end
+end)
 SecFruitBerry:CfgDropdown("bringFruitMode", "Kieu Bring Fruit (Khong Gioi Han Tam)", {
 "Gom Tai Cho (Max Radius - Khong Di Chuyen)",
 "Gom + Bay Nhanh Trai Xa (Quay Ve Cho Cu)",
@@ -14189,6 +14858,7 @@ or (runtime.extMovePos ~= nil)
 or (runtime.farmPatrolPos ~= nil)
 local hasIslandMove = cfg.islandTweenEnabled["Mirage Island"] or cfg.islandTweenEnabled["Kitsune Island"] or cfg.islandTweenEnabled["Prehistoric Island"]
 local needWork = cfg.tpEnabled or cfg.tpBoatEnabled or cfg.bringFruitEnabled or cfg.pvpSkyEvadeEnabled or runtime.pvpEvading or cfg.pvpTweenEnabled
+or cfg.fishLockPosEnabled or runtime.fishBuyBaitActive
 or hasIslandMove or cfg.autoChestMirage or cfg.flyBoatEnabled or cfg.autoFarmCandyEnabled or runtime.winterGachaOverrideActive or runtime.presentDropOverrideActive
 or hasFarmTarget or runtime.manualTrialGlide or runtime.boatReturnActive or state.gliding
 or state.noclipActive or state.tweenVelocity ~= nil or runtime.bringAnchorPos ~= nil
@@ -14229,6 +14899,42 @@ hrp.AssemblyLinearVelocity = Vector3.new(hrp.AssemblyLinearVelocity.X, 0, hrp.As
 hrp.CFrame = CFrame.new(hrp.Position.X, 1, hrp.Position.Z) * hrp.CFrame.Rotation
 end
 local movedByHub = (runtime.manualTrialGlide == true) or (runtime.boatReturnActive == true) or (state.gliding == true)
+if not movedByHub and runtime.fishBuyBaitActive and runtime.fishBuyBaitPos then
+if (hum.Sit or hum.SeatPart ~= nil) and Hub.standFromBoat then
+Hub.standFromBoat(hum)
+end
+if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
+Hub.releaseAllBroughtMobs()
+end
+Hub.stepFollowTarget(hrp, runtime.fishBuyBaitPos, cfg.tweenSpeed, dt)
+movedByHub = true
+end
+if not movedByHub and cfg.fishLockPosEnabled and type(cfg.fishLockedPos) == "table" then
+local lp = cfg.fishLockedPos
+if lp.x and lp.y and lp.z and (not lp.sea or lp.sea == features.getCurrentSeaName()) then
+local curPos = hrp.Position
+local dx, dy, dz = curPos.X - lp.x, curPos.Y - lp.y, curPos.Z - lp.z
+local distSq = dx * dx + dy * dy + dz * dz
+if distSq > 9 then
+if (hum.Sit or hum.SeatPart ~= nil) and Hub.standFromBoat then
+Hub.standFromBoat(hum)
+end
+if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
+Hub.releaseAllBroughtMobs()
+end
+Hub.stepFollowTarget(hrp, Vector3.new(lp.x, lp.y, lp.z), cfg.tweenSpeed, dt)
+runtime.fishLockReturning = true
+elseif runtime.fishLockReturning then
+hrp.CFrame = CFrame.new(lp.x, lp.y, lp.z) * CFrame.Angles(0, tonumber(lp.yaw) or 0, 0)
+ensureAntiGravity(hrp, false)
+setNoClip(false)
+runtime.fishLockReturning = false
+end
+movedByHub = true
+end
+elseif runtime.fishLockReturning then
+runtime.fishLockReturning = false
+end
 if not movedByHub and cfg.pvpSkyEvadeEnabled and hum.Health > 0 and hum.MaxHealth > 0 then
 local hpPct = (hum.Health / hum.MaxHealth) * 100
 if not runtime.pvpEvading and hpPct <= cfg.pvpEvadeHpPct then
@@ -14499,15 +15205,6 @@ movedByHub = true
 end
 else
 runtime.oceanGlideActive = false
-if not runtime.seaRockExcludeZone then
-pcall(function()
-local rgMod = ReplicatedStorage:FindFirstChild("RockGenerator")
-local rg = rgMod and require(rgMod)
-if type(rg) == "table" and type(rg.ExcludeSphere) == "function" then
-runtime.seaRockExcludeZone = rg.ExcludeSphere(Vector3.zero, 1e9)
-end
-end)
-end
 local boat, seat = Hub.findActiveBoat(hum, hrp)
 if Hub.stepServerBoatTurboAssist then
 Hub.stepServerBoatTurboAssist(boat, seat, hum, hrp)
@@ -14628,7 +15325,7 @@ local function isCakeMobName(n)
 for i = 1, #cakeMobs do if n:find(cakeMobs[i], 1, true) then return true end end
 return false
 end
-local function findExactMobInList(name, list)
+local function findExactMobInList(name, list, rsList)
 if list then
 for i = 1, #list do
 local e = list[i]
@@ -14638,7 +15335,9 @@ if hum and hum.Health > 0 and e:FindFirstChild("HumanoidRootPart") then return e
 end
 end
 end
-for _, e in ipairs(ReplicatedStorage:GetChildren()) do
+local rList = rsList or ReplicatedStorage:GetChildren()
+for i = 1, #rList do
+local e = rList[i]
 if e:IsA("Model") and e.Name:find(name, 1, true) then
 local hum = e:FindFirstChildOfClass("Humanoid")
 if hum and hum.Health > 0 and e:FindFirstChild("HumanoidRootPart") then return e end
@@ -14756,10 +15455,11 @@ local enemiesList = nil
 if enemiesFolder and (cfg.autoBossEnabled or cfg.autoFarmBonesEnabled or cfg.autoKatakuriEnabled or cfg.autoRaidEnabled) then
 enemiesList = enemiesFolder:GetChildren()
 end
+local rsChildren = (cfg.autoBossEnabled or cfg.autoKatakuriEnabled) and ReplicatedStorage:GetChildren() or nil
 if cfg.autoBossEnabled then
 features.refreshSpawnCache(false)
 local found = scanBossList(enemiesList, myHRP.Position)
-if not found then found = scanBossList(ReplicatedStorage:GetChildren(), myHRP.Position) end
+if not found then found = scanBossList(rsChildren, myHRP.Position) end
 if found then
 runtime.autoBossTarget = found; runtime.lastBossDeadTime = 0
 else
@@ -14817,7 +15517,7 @@ end
 if cfg.autoKatakuriEnabled then
 local map = workspace:FindFirstChild("Map")
 local mirror = map and map:FindFirstChild("MirrorDimension")
-local found = findExactMobInList("Cake Prince", enemiesList) or findExactMobInList("Dough King", enemiesList)
+local found = findExactMobInList("Cake Prince", enemiesList, rsChildren) or findExactMobInList("Dough King", enemiesList, rsChildren)
 if not found and mirror then
 local mPart = resolvePart(mirror)
 runtime.autoKatakuriTarget = nil
@@ -15059,6 +15759,16 @@ end
 if cfg.espEnabled or next(state.espBillboards) ~= nil then Hub.updatePlayerESP() end
 uiRefs.updateFarmStatus()
 end)
+local function spawnCommAction(key, fn)
+local busyMap = runtime.commBusy
+if not busyMap then busyMap = {}; runtime.commBusy = busyMap end
+if busyMap[key] then return end
+busyMap[key] = true
+task.spawn(function()
+pcall(fn)
+busyMap[key] = false
+end)
+end
 spawnLoop(0.5, function()
 local c = getChar()
 local hrp = getHRP(c)
@@ -15069,8 +15779,10 @@ if cfg.autoBusoEnabled and c and not c:FindFirstChild("HasBuso") then
 local now = os.clock()
 if (now - (runtime.lastBusoTry or 0)) >= 2.5 then
 runtime.lastBusoTry = now
+spawnCommAction("buso", function()
 local commF = getCommF()
-if commF then pcall(function() commF:InvokeServer("Buso") end) end
+if commF then commF:InvokeServer("Buso") end
+end)
 end
 end
 if cfg.autoObservationEnabled and c then Hub.tryActivateObservation(c) end
@@ -15079,6 +15791,7 @@ for tt, en in pairs(cfg.hitboxEnabled) do
 if en then Hub.expandHitbox(tt) end
 end
 Hub.updateBoatSpeeds()
+if cfg.autoBuyBaitEnabled and features.stepAutoBuyBait then features.stepAutoBuyBait() end
 if cfg.autoFishingEnabled then features.stepFishingPoll() end
 local needIslands = cfg.autoChestMirage or cfg.autoMirageGearEnabled or cfg.mirageGearEspEnabled or cfg.islandTweenEnabled["Mirage Island"] or cfg.islandEspList["Mirage Island"]
 local needKitsune = cfg.autoKitsuneEmberEnabled or cfg.islandTweenEnabled["Kitsune Island"] or cfg.islandEspList["Kitsune Island"]
@@ -15122,7 +15835,7 @@ if cleanupSelf then pcall(cleanupSelf) end
 return
 end
 local now = os.clock()
-if runtime.pvpDropdownDirty and not (Window and Window.Minimized) and uiRefs.refreshPvpDropdowns then
+if runtime.pvpDropdownDirty and not (Window and Window.Minimized) and uiRefs.activeTabIndex == 3 and uiRefs.refreshPvpDropdowns then
 runtime.pvpDropdownDirty = false
 pcall(uiRefs.refreshPvpDropdowns)
 end
@@ -15142,7 +15855,7 @@ pcall(function() uiRefs.moonStatusPara:SetDesc(mDesc) end)
 end
 end
 end
-if cfg.autoStatEnabled and features.stepAutoStat then features.stepAutoStat() end
+if cfg.autoStatEnabled and features.stepAutoStat then spawnCommAction("stat", features.stepAutoStat) end
 if cfg.autoOpenFishChest and features.stepAutoOpenFishChest then features.stepAutoOpenFishChest() end
 if cfg.autoSetSpawnEnabled and (now - (runtime.lastSetSpawnAt or 0) >= 15) then
 runtime.lastSetSpawnAt = now
@@ -15157,37 +15870,45 @@ if cfg.berryEspEnabled or next(state.berryEspBillboards) ~= nil then Hub.updateB
 if cfg.flowerEspEnabled or next(state.flowerEspBillboards) ~= nil then features.updateFlowerESP() end
 if cfg.mirageGearEspEnabled or next(state.gearEspBillboards) ~= nil then features.updateMirageGearESP() end
 if cfg.candyGiftEspEnabled or next(state.candyEspBillboards) ~= nil then features.updateCandyBoxESP() end
-if cfg.autoSpawnKatakuri then
+if cfg.autoSpawnKatakuri and (now - (runtime.lastKataSpawnTry or 0) >= 3) then
+runtime.lastKataSpawnTry = now
+spawnCommAction("kataSpawn", function()
 local commF = getCommF()
 if commF then
-pcall(function()
 commF:InvokeServer("CakePrinceSpawner", true)
 task.wait(0.1)
 commF:InvokeServer("CakePrinceSpawner")
-end)
 end
+end)
 end
 if cfg.autoRaceV3Enabled then
 local commE = getCommE()
-if commE then pcall(function() commE:FireServer("ActivateAbility") end) end
+if commE then pcall(commE.FireServer, commE, "ActivateAbility") end
 end
-if cfg.autoStoreFruitEnabled then Hub.storeAllFruits() end
+if cfg.autoStoreFruitEnabled then spawnCommAction("storeFruit", Hub.storeAllFruits) end
 if cfg.autoPresentStoreEnabled and features.storeAllHolidayGifts then
-features.storeAllHolidayGifts(false)
+spawnCommAction("storeGift", function() features.storeAllHolidayGifts(false) end)
 end
-if cfg.autoUpgradeRaceEnabled then
+if cfg.autoUpgradeRaceEnabled and (now - (runtime.lastRaceUpgradeTry or 0) >= 3) then
+runtime.lastRaceUpgradeTry = now
+spawnCommAction("upgradeRace", function()
 local commF = getCommF()
-if commF then pcall(function() commF:InvokeServer("UpgradeRace", "Buy") end) end
+if commF then commF:InvokeServer("UpgradeRace", "Buy") end
+end)
 end
 if cfg.autoTradeBonesEnabled and now - last2s >= 2 then
 last2s = now
+spawnCommAction("tradeBones", function()
 local commF = getCommF()
-if commF then pcall(function() commF:InvokeServer("Bones", "Buy", 1, 1) end) end
+if commF then commF:InvokeServer("Bones", "Buy", 1, 1) end
+end)
 end
 if cfg.autoRandomFruitEnabled and now - last10s >= 10 then
 last10s = now
+spawnCommAction("randomFruit", function()
 local commF = getCommF()
-if commF then pcall(function() commF:InvokeServer("Cousin", "Buy", "DLCBoxData") end) end
+if commF then commF:InvokeServer("Cousin", "Buy", "DLCBoxData") end
+end)
 end
 if cfg.autoQuestEliteEnabled or cfg.autoEliteBossEnabled then
 Hub.refreshEliteProgress(false); Hub.updateEliteStatus()
@@ -15216,8 +15937,10 @@ local pvpDis = (bottom and bottom:FindFirstChild("PvpDisabled")) or (main and ma
 local guiDis = (pvpDis ~= nil and pvpDis:IsA("GuiObject") and pvpDis.Visible == true)
 if attrDis or guiDis then
 runtime.pvpLastEnableTry = now
+spawnCommAction("enablePvp", function()
 local commF = getCommF()
-if commF then pcall(function() commF:InvokeServer("EnablePvp") end) end
+if commF then commF:InvokeServer("EnablePvp") end
+end)
 end
 end
 Hub.clearHopCacheIfIdle()
@@ -15225,7 +15948,6 @@ if (now - (runtime.lastCachePruneAt or 0)) >= 60 then
 runtime.lastCachePruneAt = now
 if Hub.pruneRuntimeCaches then Hub.pruneRuntimeCaches() end
 end
-if now % 300 < 1.2 then Hub.pruneHopHistory() end
 end)
 trackConn(RunService.RenderStepped:Connect(function()
 if not state.alive then return end
@@ -15268,9 +15990,18 @@ end
 end
 local tPlayer, tHRP, tHum = nil, nil, nil
 if needTarget then
+local nowRs = os.clock()
+local cachedT = runtime.pvpCachedTarget
+local cachedHRP = runtime.pvpCachedHRP
+local cachedHum = runtime.pvpCachedHum
+local cachedValid = cachedT ~= nil and cachedHRP ~= nil and cachedHRP.Parent ~= nil and cachedHum ~= nil and cachedHum.Parent ~= nil and cachedHum.Health > 0
+if not cachedValid or (nowRs - (runtime.pvpLastTargetScan or 0)) >= 0.055 then
 tPlayer, tHRP, tHum = Hub.findPvpTarget(cam, refX, refY)
 runtime.pvpCachedTarget, runtime.pvpCachedHRP, runtime.pvpCachedHum = tPlayer, tHRP, tHum
-runtime.pvpLastTargetScan = os.clock()
+runtime.pvpLastTargetScan = nowRs
+else
+tPlayer, tHRP, tHum = cachedT, cachedHRP, cachedHum
+end
 else
 runtime.pvpCachedTarget = nil; runtime.pvpCachedHRP = nil; runtime.pvpCachedHum = nil; runtime.pvpLastTargetScan = 0
 end
@@ -15401,17 +16132,24 @@ runtime.farmMobBaseY = nil
 runtime.farmMobStableAt = 0
 if runtime.gunShootConnection then pcall(function() runtime.gunShootConnection:Disconnect() end); runtime.gunShootConnection = nil end
 if runtime.masteryConnection then pcall(function() runtime.masteryConnection:Disconnect() end); runtime.masteryConnection = nil end
-if runtime.seaRockConn then pcall(function() runtime.seaRockConn:Disconnect() end); runtime.seaRockConn = nil end
-if runtime.seaRockExcludeZone then pcall(function() runtime.seaRockExcludeZone:Destroy() end); runtime.seaRockExcludeZone = nil end
 if runtime.blazeEmberConn then pcall(function() runtime.blazeEmberConn:Disconnect() end); runtime.blazeEmberConn = nil end
 if runtime.fishingConn then pcall(function() runtime.fishingConn:Disconnect() end); runtime.fishingConn = nil end
 if runtime.fishingRemoteConn then pcall(function() runtime.fishingRemoteConn:Disconnect() end); runtime.fishingRemoteConn = nil end
+runtime.fishBuyBaitActive = false
+runtime.fishBuyBaitPos = nil
+runtime.fishBuyBaitReturnPos = nil
+runtime.fishLockReturning = false
+runtime.fishLastRod = nil
+if Hub.cleanupCombatHooks then Hub.cleanupCombatHooks() end
+if Hub.pruneCombatPools then Hub.pruneCombatPools() end
+if _G.J4F_RS_MOUSE_REAL then _G.J4F_RS_MOUSE_REAL.target = nil end
 if Hub.syncFishingNoDialogueTag then Hub.syncFishingNoDialogueTag(false) end
 if state.rejoinConn then pcall(function() state.rejoinConn:Disconnect() end); state.rejoinConn = nil end
 if state.rejoinErrConn then pcall(function() state.rejoinErrConn:Disconnect() end); state.rejoinErrConn = nil end
 runtime.autoRejoinBusy = false
 if state.adminHopConn then pcall(function() state.adminHopConn:Disconnect() end); state.adminHopConn = nil end
 if uiRefs.stopSliderDrag then uiRefs.stopSliderDrag() end
+if uiRefs.stopKeybindCapture then uiRefs.stopKeybindCapture() end
 if uiRefs.closeDropdownPopup then uiRefs.closeDropdownPopup() end
 Hub.syncNoClipConns(false)
 for _, conn in ipairs(state.connections) do pcall(function() conn:Disconnect() end) end
