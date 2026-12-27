@@ -1047,6 +1047,8 @@ fishBuyBaitPhase = nil,
 fishBuyBaitPos = nil,
 fishBuyBaitReturnPos = nil,
 fishBuyBaitLastTry = 0,
+fishEquipBaitBusy = false,
+fishEquipBaitLastTry = 0,
 fishLockReturning = false,
 lastFishWaterFailAt = 0,
 lastBoatStatusAt = 0,
@@ -10687,6 +10689,8 @@ runtime.fishCastBusy = false
 runtime.fishCastAt = 0
 runtime.fishNoBaitNotified = false
 runtime.fishLastRod = nil
+runtime.fishEquipBaitBusy = false
+runtime.fishEquipBaitLastTry = 0
 features.updateFishStatus("Dang nghi (Chua bat)")
 end
 end
@@ -10809,7 +10813,7 @@ runtime.lastFishChestTry = now
 features.openAllSunkenChests(false)
 end
 end
-features.BAIT_LIST = { "Basic Bait", "Kelp Bait", "Good Bait", "Abyssal Bait", "Frozen Bait", "Epic Bait", "Carnivore Bait" }
+features.BAIT_LIST = { "Basic Bait", "Kelp Bait", "Good Bait", "Abyssal Bait", "Frozen Bait", "Epic Bait", "Carnivore Bait", "Spicy Bait", "Sweet Bait" }
 features.BAIT_VENDOR = {
 ["Basic Bait"] = "Fisherman",
 ["Kelp Bait"] = "Angler",
@@ -10858,6 +10862,34 @@ local ok, res = pcall(function()
 return commF:InvokeServer("LoadItem", baitName, { "Usables" })
 end)
 return ok and res ~= false
+end
+function features.ensureSelectedBait(fState)
+local targetBait = tostring(cfg.autoFishBaitName or "Basic Bait")
+local fData = player:FindFirstChild("Data") and player.Data:FindFirstChild("FishingData")
+local selectedBait = fData and fData:GetAttribute("SelectedBait")
+if selectedBait == targetBait then
+return true
+end
+local hasAnyBait = (selectedBait ~= nil and selectedBait ~= "None")
+if hasAnyBait and (runtime.fishCastBusy or runtime.fishCatchBusy or runtime.fishWaitingBite
+or (fState and (fState.holding or fState.playing or fState.isThrowing or fState.isBiting or fState.bobber or fState.reelingIn))) then
+return true
+end
+local qty = features.getBaitQty(targetBait)
+if qty ~= nil and qty <= 0 then
+return false
+end
+local now = os.clock()
+if not runtime.fishEquipBaitBusy and (now - (runtime.fishEquipBaitLastTry or 0)) >= 2.0 then
+runtime.fishEquipBaitBusy = true
+runtime.fishEquipBaitLastTry = now
+features.updateFishStatus("Dang tu trang bi moi: " .. targetBait .. "...")
+task.spawn(function()
+pcall(features.equipBait, targetBait)
+runtime.fishEquipBaitBusy = false
+end)
+end
+return hasAnyBait
 end
 function features.updateFishLockStatus()
 if not uiRefs or not uiRefs.fishLockStatusPara or (Window and Window.Minimized) or uiRefs.activeTabIndex ~= 7 then return end
@@ -10988,24 +11020,32 @@ end
 end
 end
 end
+local fState, fCtrl = features.getFishingState()
 if cfg.autoBuyBaitEnabled then
 features.stepAutoBuyBait()
 if runtime.fishBuyBaitActive then return end
 end
+features.ensureSelectedBait(fState)
 local fData = player:FindFirstChild("Data") and player.Data:FindFirstChild("FishingData")
 local bait = fData and fData:GetAttribute("SelectedBait")
 if bait == nil or bait == "None" then
-features.updateFishStatus(cfg.autoBuyBaitEnabled and "Het moi -> Dang tu mua/trang bi bait..." or "Het moi cau (Bait)! Hay chon lai moi cau.")
+local targetBait = tostring(cfg.autoFishBaitName or "Basic Bait")
+if runtime.fishEquipBaitBusy then
+features.updateFishStatus("Dang tu trang bi moi: " .. targetBait .. "...")
+return
+end
+features.updateFishStatus(cfg.autoBuyBaitEnabled
+and ("Het " .. targetBait .. " -> Dang tu mua/trang bi bait...")
+or ("Het " .. targetBait .. " trong tui! Hay bat Auto Mua Moi hoac doi loai moi."))
 if not runtime.fishNoBaitNotified and not cfg.autoBuyBaitEnabled then
 runtime.fishNoBaitNotified = true
-notify("Auto Fishing", "Ban chua chon hoac da het moi cau (SelectedBait = None)!", nil, 4)
+notify("Auto Fishing", "Het " .. targetBait .. " trong tui hoac chua chon moi cau!", nil, 4)
 end
 return
 else
 runtime.fishNoBaitNotified = false
 end
 local isRemoteMode = tostring(cfg.autoFishMode or "Instant Minigame (Chay -> Instant)"):find("Remote", 1, true) ~= nil
-local fState, fCtrl = features.getFishingState()
 if cfg.autoFishGotoSpot and not cfg.fishLockPosEnabled and (not runtime.fishWaitingBite and not runtime.fishCatchBusy) and (not fState or not fState.playing) then
 local spots = workspace:FindFirstChild("ActiveFishingSpots")
 if spots then
@@ -14311,7 +14351,11 @@ uiRefs.registerTab(7, "Bien, Cau Ca & Thuyen", "anchor", function(TabFruit)
 local SecFish = TabFruit:Section("Auto Cau Ca (Instant Minigame & Remote)")
 uiRefs.fishStatusPara = SecFish:Paragraph({ Title = "Trang Thai Cau Ca", Desc = "Dang nghi (Chua bat) | Da cau: 0 | Ruong: 0" })
 SecFish:CfgDropdown("autoFishMode", "Che Do Cau Ca", { "Instant Minigame (Chay -> PERFECT! -> Instant)", "Minigame (Chay -> PERFECT! -> Giu Thanh)", "Remote (Nhanh + Tu Nhat Ruong)" }, "Tu tha can chay dung muc xanh PERFECT! (>=98), cho dau ! do giat can vao minigame roi instant ngay", features.syncFishingConn)
-uiRefs.autoFishingToggle = SecFish:CfgToggle("autoFishingEnabled", "Auto Cau Ca (Tha Chay -> PERFECT! -> ! -> Instant)", "Tu cam can, tha moi chay dung PERFECT!, doi dau ! do vao minigame roi instant ngay (hoac Remote)", features.syncFishingConn)
+uiRefs.autoFishingToggle = SecFish:CfgToggle("autoFishingEnabled", "Auto Cau Ca (Tha Chay -> PERFECT! -> ! -> Instant)", "Tu cam can + tu trang bi moi da chon, tha moi PERFECT!, doi ! do vao minigame roi instant", features.syncFishingConn)
+SecFish:CfgDropdown("autoFishBaitName", "Chon Loai Moi Cau (Auto Equip + Auto Mua)", features.BAIT_LIST, nil, "Auto Cau Ca se tu dong trang bi dung loai moi nay neu co trong tui (va tu di mua neu bat Auto Mua Moi)", function()
+runtime.fishEquipBaitLastTry = 0
+runtime.fishNoBaitNotified = false
+end)
 SecFish:CfgToggle("autoFishGrabTreasure", "Luon Lay Ruong Kho Bau Khi Co (Treasure Chest)", "Khi ca co TreasureData/Ruong se tu dong dat tien do ruong 100%")
 SecFish:CfgToggle("autoFishGotoSpot", "Tu Bay Toi Diem Cau Ca Gan Nhat (ActiveFishingSpots)")
 SecFish:CfgToggle("autoOpenFishChest", "Auto Mo Ruong Cau Ca (Sunken Chest)", "Tu dong cam & mo toan bo Sunken Chest trong balo giua cac luot cau (khong lam gian doan cau)")
@@ -14330,7 +14374,6 @@ if fi then fi.Enabled = not fi.Enabled
 else notify("Fish Index", "Khong tim thay PlayerGui.FishIndex.", nil, 2.5) end
 end,
 })
-SecFish:CfgDropdown("autoFishBaitName", "Chon Loai Moi De Auto Mua", features.BAIT_LIST)
 SecFish:CfgToggle("autoBuyBaitEnabled", "Auto Mua Moi Cau (Tu Di Mua + Quay Ve)", "Het/sap het moi se tu bay toi Fisherman/Angler mua moi, tu trang bi va quay ve dung vi tri cu/vi tri khoa", function(v)
 if not v then
 runtime.fishBuyBaitActive = false
