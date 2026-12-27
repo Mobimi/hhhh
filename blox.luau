@@ -387,7 +387,7 @@ if not state.tweenVelocity or state.tweenVelocity.Parent ~= hrp or not state.twe
 if state.tweenVelocity then pcall(function() state.tweenVelocity:Destroy() end) end
 local bv = Instance.new("BodyVelocity")
 bv.Name = "J4F_AntiGrav"
-bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+bv.MaxForce = Vector3.new(1e7, 1e7, 1e7)
 bv.Velocity = Vector3.zero
 bv.P = 1250
 bv.Parent = hrp
@@ -545,6 +545,7 @@ auraFruitDelay = 0.04,
 fruitAimMode = "Auto (Ngang + 3D)",
 fruitSelectedSkill = 1,
 fruitSweep360 = true,
+fruitClusterMode = true,
 autoShootGunEnabled = false,
 autoShootGunStyle = "Style 1: Thuong (Raycast)",
 autoEquipGun = false,
@@ -777,6 +778,10 @@ webhookEvents = {
 runtime = {
 lastHitTime = 0,
 lastFruitAttack = 0,
+fruitClusterAnchor = nil,
+farmMobBaseRef = nil,
+farmMobBaseY = nil,
+farmMobStableAt = 0,
 masteryFinishActive = false,
 masteryConnection = nil,
 lastMasterySkillCast = 0,
@@ -1124,7 +1129,7 @@ cfgMgr.PREF_KEYS = {
 "autoEquipEnabled", "autoEquipType",
 "auraTargetMobs", "auraTargetPlayers", "auraRadius", "auraDelay", "auraSpeedStyle", "auraMode",
 "clickFastAttackRange", "clickFastAttackBurst",
-"autoEquipFruit", "auraFruitRadius", "auraFruitDelay", "fruitAimMode", "fruitSelectedSkill", "fruitSweep360",
+"autoEquipFruit", "auraFruitRadius", "auraFruitDelay", "fruitAimMode", "fruitSelectedSkill", "fruitSweep360", "fruitClusterMode",
 "autoEquipGun", "autoShootGunRange", "autoShootGunStyle",
 "fastMeleeMultiplier", "fastFruitMultiplier",
 "autoSkillKeys", "autoSkillDelay",
@@ -3237,19 +3242,27 @@ if #targets == 0 then return end
 fireCombatControllerHit(targets, nil)
 end
 Hub.performMeleeAura = performMeleeAura
-local function computeFruitAimDir(hrp, targetPos)
-local offset = targetPos - hrp.Position
-local mode = tostring(cfg.fruitAimMode or "Auto")
-local use3D = mode:find("3D Aim") or (mode:find("Auto") and math.abs(offset.Y) > 6)
+local function computeFruitAimDirFrom(originPos, targetPos, fallbackLook)
+local offset = targetPos - originPos
+local rawMode = cfg.fruitAimMode
+local mode = (type(rawMode) == "string") and rawMode or "Auto"
+local use3D = (mode:find("3D Aim", 1, true) ~= nil) or (mode:find("Auto", 1, true) ~= nil and math.abs(offset.Y) > 6)
 local aimVec = use3D and offset or (offset * Vector3.new(1, 0, 1))
 if aimVec.Magnitude > 0.01 then
 return aimVec.Unit
 end
-return hrp.CFrame.LookVector
+return fallbackLook
+end
+local function computeFruitAimDir(hrp, targetPos)
+return computeFruitAimDirFrom(hrp.Position, targetPos, hrp.CFrame.LookVector)
 end
 local fruitPoolScratch = {}
 local fruitDistinctScratch = {}
 local fruitDistinctPool = {}
+local fruitClusterRef = {}
+local fruitClusterX = {}
+local fruitClusterY = {}
+local fruitClusterZ = {}
 local function pickFruitTargetAndDir(hrp, targets)
 table.clear(fruitPoolScratch)
 local poolCount = 0
@@ -3261,15 +3274,137 @@ fruitPoolScratch[poolCount] = t
 end
 end
 local pool = (poolCount > 0) and fruitPoolScratch or targets
+local poolLen = #pool
+if cfg.fruitClusterMode and poolLen >= 2 then
+local n = math.min(poolLen, 12)
+local vCount = 0
+for i = 1, n do
+local t = pool[i]
+local p = t and t.part
+if p and p.Parent then
+local pos = p.Position
+vCount += 1
+fruitClusterRef[vCount] = t
+fruitClusterX[vCount] = pos.X
+fruitClusterY[vCount] = pos.Y
+fruitClusterZ[vCount] = pos.Z
+end
+end
+if vCount >= 2 then
+local myPos = hrp.Position
+local lookVec = hrp.CFrame.LookVector
+local CLUSTER_LINK_SQ = 900
+local anchorIdx = 1
+local bestScore = -1e9
+for i = 1, vCount do
+local tI = fruitClusterRef[i]
+local ix, iy, iz = fruitClusterX[i], fruitClusterY[i], fruitClusterZ[i]
+local neighbors = 0
+for j = 1, vCount do
+if j ~= i then
+local dx = fruitClusterX[j] - ix
+local dy = fruitClusterY[j] - iy
+local dz = fruitClusterZ[j] - iz
+if (dx * dx + dy * dy + dz * dz) <= CLUSTER_LINK_SQ then
+neighbors += 1
+end
+end
+end
+local score = neighbors + ((tI.model == runtime.fruitClusterAnchor) and 0.5 or 0) - (tI.dist * 0.005)
+if score > bestScore then
+bestScore = score
+anchorIdx = i
+end
+end
+local anchor = fruitClusterRef[anchorIdx]
+local ancX, ancY, ancZ = fruitClusterX[anchorIdx], fruitClusterY[anchorIdx], fruitClusterZ[anchorIdx]
+runtime.fruitClusterAnchor = anchor.model
+local ax = ancX - myPos.X
+local az = ancZ - myPos.Z
+local aLen = math.sqrt(ax * ax + az * az)
+local adx, adz
+if aLen > 0.01 then
+adx, adz = ax / aLen, az / aLen
+else
+local lx, lz = lookVec.X, lookVec.Z
+local lLen = math.sqrt(lx * lx + lz * lz)
+if lLen > 0.01 then
+adx, adz = lx / lLen, lz / lLen
+else
+adx, adz = 0, -1
+end
+end
+local cx, cy, cz, coneCount = 0, 0, 0, 0
+for i = 1, vCount do
+local px, py, pz = fruitClusterX[i], fruitClusterY[i], fruitClusterZ[i]
+local include = (i == anchorIdx)
+if not include then
+local dx, dy, dz = px - ancX, py - ancY, pz - ancZ
+if (dx * dx + dy * dy + dz * dz) <= CLUSTER_LINK_SQ then
+local ox, oz = px - myPos.X, pz - myPos.Z
+local oLen = math.sqrt(ox * ox + oz * oz)
+if oLen > 0.01 and ((ox * adx + oz * adz) / oLen) >= 0.35 then
+include = true
+end
+end
+end
+if include then
+cx += px
+cy += py
+cz += pz
+coneCount += 1
+end
+end
+if coneCount >= 2 then
+table.clear(fruitClusterRef)
+local centroid = Vector3.new(cx / coneCount, cy / coneCount, cz / coneCount)
+return anchor, computeFruitAimDir(hrp, centroid), centroid
+end
+local first = fruitClusterRef[1]
+if first == pool[1] and first.dist <= 8 then
+local fx, fy, fz = fruitClusterX[1], fruitClusterY[1], fruitClusterZ[1]
+local bestJ = nil
+local bestOtherDistSq = 2025
+for j = 2, vCount do
+local dx = fruitClusterX[j] - fx
+local dy = fruitClusterY[j] - fy
+local dz = fruitClusterZ[j] - fz
+local dSq = dx * dx + dy * dy + dz * dz
+if dSq <= bestOtherDistSq then
+bestOtherDistSq = dSq
+bestJ = j
+end
+end
+if bestJ then
+local fPos = Vector3.new(fx, fy, fz)
+local otherPos = Vector3.new(fruitClusterX[bestJ], fruitClusterY[bestJ], fruitClusterZ[bestJ])
+table.clear(fruitClusterRef)
+return first, computeFruitAimDirFrom(fPos, otherPos, lookVec), otherPos
+end
+end
+local anchorPos = Vector3.new(ancX, ancY, ancZ)
+table.clear(fruitClusterRef)
+return anchor, computeFruitAimDir(hrp, anchorPos), anchorPos
+else
+table.clear(fruitClusterRef)
+runtime.fruitClusterAnchor = nil
+end
+else
+if poolLen < 2 then
+runtime.fruitClusterAnchor = nil
+end
+end
 local pickedTarget = pool[1]
 local pickedDir = nil
-if cfg.fruitSweep360 and #pool > 1 then
+local pickedPos = nil
+if cfg.fruitSweep360 and poolLen > 1 then
 table.clear(fruitDistinctScratch)
 local dCount = 0
-for i = 1, #pool do
+for i = 1, poolLen do
 local t = pool[i]
 if t.part and t.part.Parent then
-local dir = computeFruitAimDir(hrp, t.part.Position)
+local pos = t.part.Position
+local dir = computeFruitAimDir(hrp, pos)
 local dup = false
 for j = 1, dCount do
 if dir:Dot(fruitDistinctScratch[j].dir) > 0.85 then dup = true break end
@@ -3283,6 +3418,7 @@ fruitDistinctPool[dCount] = entry
 end
 entry.target = t
 entry.dir = dir
+entry.pos = pos
 fruitDistinctScratch[dCount] = entry
 if dCount >= 8 then break end
 end
@@ -3293,11 +3429,13 @@ runtime.fruitSweepCursor = ((runtime.fruitSweepCursor or 0) % dCount) + 1
 local entry = fruitDistinctScratch[runtime.fruitSweepCursor]
 pickedTarget = entry.target
 pickedDir = entry.dir
+pickedPos = entry.pos
 end
 elseif pickedTarget and pickedTarget.part and pickedTarget.part.Parent then
-pickedDir = computeFruitAimDir(hrp, pickedTarget.part.Position)
+pickedPos = pickedTarget.part.Position
+pickedDir = computeFruitAimDir(hrp, pickedPos)
 end
-return pickedTarget, pickedDir
+return pickedTarget, pickedDir, pickedPos
 end
 local function performFruitAuraBody(forceRun, now)
 local c = getChar()
@@ -3324,9 +3462,14 @@ and (tool:GetAttribute("CooldownTAP") ~= nil or tool.Name == "Light-Light" or to
 local v2Event = isMovesetV2Tap and tool:FindFirstChild("RemoteEvent") or nil
 local v2Func = isMovesetV2Tap and tool:FindFirstChild("RemoteFunction") or nil
 if leftClickRemote and leftClickRemote:IsA("RemoteEvent") then
+local onGround
+if state.tweenVelocity ~= nil then
+onGround = true
+else
 groundRayParams.FilterDescendantsInstances = { c }
 local rayDist = hum.HipHeight + hrp.Size.Y * 0.5 + 4
-local onGround = workspace:Raycast(hrp.Position, Vector3.new(0, -rayDist, 0), groundRayParams) ~= nil
+onGround = workspace:Raycast(hrp.Position, Vector3.new(0, -rayDist, 0), groundRayParams) ~= nil
+end
 local pickedTarget, pickedDir = pickFruitTargetAndDir(hrp, targets)
 if pickedDir then
 leftClickRemote:FireServer(pickedDir, skillIdx, onGround)
@@ -3344,9 +3487,9 @@ end
 return
 end
 if (runtime.fruitTapInFlight or 0) >= 2 then return end
-local pickedTarget, pickedDir = pickFruitTargetAndDir(hrp, targets)
+local pickedTarget, pickedDir, pickedPos = pickFruitTargetAndDir(hrp, targets)
 if not (pickedTarget and pickedTarget.part and pickedTarget.part.Parent and pickedDir) then return end
-local aimPos = pickedTarget.part.Position
+local aimPos = pickedPos or pickedTarget.part.Position
 runtime.fruitTapInFlight = (runtime.fruitTapInFlight or 0) + 1
 if tool.Name == "Light-Light" then
 local bowEnds = c:GetAttribute("LightBowEnds")
@@ -3848,6 +3991,7 @@ applyFastM1()
 elseif not cfg.auraFruitEnabled and runtime.fruitConnection then
 pcall(function() runtime.fruitConnection:Disconnect() end)
 runtime.fruitConnection = nil
+runtime.fruitClusterAnchor = nil
 applyFastM1()
 end
 if cfg.autoShootGunEnabled and not runtime.gunShootConnection then
@@ -12915,6 +13059,7 @@ SecFruit:CfgSlider("auraFruitRadius", "Aura Fruit Range", 20, 600, 10)
 SecFruit:CfgSlider("auraFruitDelay", "Aura Fruit Delay (giay)", 0.035, 2.0, 0.005, "Toi thieu 0.035s (thap hon server se drop don)", nil, { Float = true, MinClamp = 0.035 })
 SecFruit:CfgDropdown("fruitAimMode", "Huong Ban M1 Trai", { "Auto (Ngang + 3D)", "Horizontal (Ngang)", "3D Aim (Tren Cao)" })
 SecFruit:CfgToggle("fruitSweep360", "Danh Xung Quanh 360° (Truoc/Sau/2 Ben)", "Xoay vong tung nhip qua moi quai quanh nhan vat de khong bi server chan cooldown")
+SecFruit:CfgToggle("fruitClusterMode", "Gom Quai Bang Don M1 (Tam Cum / Neo)", "Ban M1 huong ve tam cum / con neo de don quai vao 1 cho (uu tien hon Xoay 360°)")
 bindSync(SecFruit:Dropdown({
 Title = "Chon Đon Danh M1",
 Values = { "Đòn 1", "Đòn 2", "Đòn 3", "Đòn 4", "Đòn 5" },
@@ -14405,9 +14550,49 @@ local isSeaEvt = runtime.seaEventTargetActive and (farmTarget == runtime.extMove
 local isRaidIsland = (farmTarget == runtime.autoRaidTarget) and not isMob
 local yOff = isSeaEvt and math.clamp(tonumber(cfg.seaEventSafeHeight) or 72, 40, 150)
 or (isMob and runtime.safeHeight or (isRaidIsland and 65 or 20))
-stepMoveTowards(hrp, tPart.Position + Vector3.new(0, yOff, 0), cfg.tweenSpeed, dt, isMob)
+local tPos = tPart.Position
+local baseY = tPos.Y
+if isMob and not isSeaEvt then
+local mobVy = tPart.AssemblyLinearVelocity.Y
+if runtime.farmMobBaseRef ~= farmTarget or runtime.farmMobBaseY == nil then
+local keepPrev = runtime.farmMobBaseY ~= nil
+and math.abs(mobVy) > 4
+and tPos.Y > runtime.farmMobBaseY + 6
+and ((tPos.X - hrp.Position.X) ^ 2 + (tPos.Z - hrp.Position.Z) ^ 2) <= 14400
+runtime.farmMobBaseRef = farmTarget
+if not keepPrev then
+runtime.farmMobBaseY = tPos.Y
+end
+runtime.farmMobStableAt = 0
+else
+if tPos.Y < runtime.farmMobBaseY then
+runtime.farmMobBaseY = tPos.Y
+runtime.farmMobStableAt = 0
+elseif tPos.Y > runtime.farmMobBaseY + 2 then
+if math.abs(mobVy) < 2.5 and (tPos.Y - runtime.farmMobBaseY) <= 18 then
+local nowClk = os.clock()
+if runtime.farmMobStableAt == 0 then
+runtime.farmMobStableAt = nowClk
+elseif (nowClk - runtime.farmMobStableAt) >= 0.45 then
+runtime.farmMobBaseY = tPos.Y
+runtime.farmMobStableAt = 0
+end
+else
+runtime.farmMobStableAt = 0
+end
+else
+runtime.farmMobStableAt = 0
+end
+end
+baseY = runtime.farmMobBaseY
+else
+runtime.farmMobBaseRef = nil
+runtime.farmMobBaseY = nil
+runtime.farmMobStableAt = 0
+end
+stepMoveTowards(hrp, Vector3.new(tPos.X, baseY + yOff, tPos.Z), cfg.tweenSpeed, dt, isMob)
 if isMob and not isSeaEvt and not Hub.isEliteBossName(farmTarget.Name) and not farmTarget.Name:find("%[Boss%]") and not CollectionService:HasTag(farmTarget, "ChristmasGiftMob") then
-Hub.bringNearbyMobs(tPart.Position)
+Hub.bringNearbyMobs(Vector3.new(tPos.X, baseY, tPos.Z))
 elseif runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
 Hub.releaseAllBroughtMobs()
 end
@@ -14423,6 +14608,9 @@ movedByHub = true
 end
 end
 if not movedByHub then
+runtime.farmMobBaseRef = nil
+runtime.farmMobBaseY = nil
+runtime.farmMobStableAt = 0
 if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
 Hub.releaseAllBroughtMobs()
 end
@@ -15207,6 +15395,10 @@ if runtime.auraRenderConnection then pcall(function() runtime.auraRenderConnecti
 if runtime.auraSteppedConnection then pcall(function() runtime.auraSteppedConnection:Disconnect() end); runtime.auraSteppedConnection = nil end
 if runtime.clickFastConn then pcall(function() runtime.clickFastConn:Disconnect() end); runtime.clickFastConn = nil end
 if runtime.fruitConnection then pcall(function() runtime.fruitConnection:Disconnect() end); runtime.fruitConnection = nil end
+runtime.fruitClusterAnchor = nil
+runtime.farmMobBaseRef = nil
+runtime.farmMobBaseY = nil
+runtime.farmMobStableAt = 0
 if runtime.gunShootConnection then pcall(function() runtime.gunShootConnection:Disconnect() end); runtime.gunShootConnection = nil end
 if runtime.masteryConnection then pcall(function() runtime.masteryConnection:Disconnect() end); runtime.masteryConnection = nil end
 if runtime.seaRockConn then pcall(function() runtime.seaRockConn:Disconnect() end); runtime.seaRockConn = nil end
