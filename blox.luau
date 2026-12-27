@@ -513,6 +513,19 @@ state.tweenLastPos = nextPos
 return false
 end
 Hub.stepFollowTarget = stepFollowTarget
+local function getSafeTransitGoal(curPos, destPos)
+local dx = destPos.X - curPos.X
+local dz = destPos.Z - curPos.Z
+if (dx * dx + dz * dz) > 6400 then
+local cruiseY = math.max(destPos.Y, 160)
+if curPos.Y < 140 then
+return Vector3.new(curPos.X, cruiseY, curPos.Z)
+end
+return Vector3.new(destPos.X, cruiseY, destPos.Z)
+end
+return destPos
+end
+Hub.getSafeTransitGoal = getSafeTransitGoal
 local function glideToPosition(targetPos, speedOverride, stopCheck)
 local hrp = getHRP()
 local hum = getHum()
@@ -945,6 +958,10 @@ autoCandyStallAt = 0,
 winterGachaLastPortalAt = 0,
 winterGachaBackoffUntil = 0,
 winterGachaStartedAt = 0,
+winterGachaBestDist = math.huge,
+winterGachaProgressAt = 0,
+winterGachaPortalFails = 0,
+winterGachaLastChar = nil,
 winterGachaRollsDone = 0,
 winterGachaLastResult = "",
 lastWinterGachaStatusText = "",
@@ -8362,6 +8379,10 @@ runtime.winterGachaOneShot = false
 runtime.winterGachaMovePos = nil
 runtime.winterGachaStatus = nil
 runtime.winterGachaStartedAt = 0
+runtime.winterGachaBestDist = math.huge
+runtime.winterGachaProgressAt = 0
+runtime.winterGachaPortalFails = 0
+runtime.winterGachaLastChar = nil
 runtime.winterGachaBusy = false
 runtime.winterGachaBusySince = 0
 end
@@ -8439,6 +8460,10 @@ runtime.winterGachaOverrideActive = false
 runtime.winterGachaMovePos = nil
 runtime.winterGachaStatus = nil
 runtime.winterGachaStartedAt = 0
+runtime.winterGachaBestDist = math.huge
+runtime.winterGachaProgressAt = 0
+runtime.winterGachaPortalFails = 0
+runtime.winterGachaLastChar = nil
 return false
 end
 if cdRem > 1 then
@@ -8454,43 +8479,65 @@ runtime.winterGachaOverrideActive = false
 runtime.winterGachaMovePos = nil
 runtime.winterGachaStatus = nil
 runtime.winterGachaStartedAt = 0
+runtime.winterGachaBestDist = math.huge
+runtime.winterGachaProgressAt = 0
+runtime.winterGachaPortalFails = 0
+runtime.winterGachaLastChar = nil
 return false
 end
 runtime.winterGachaOverrideActive = true
 if (runtime.winterGachaStartedAt or 0) == 0 then runtime.winterGachaStartedAt = now end
-if now - runtime.winterGachaStartedAt > 45 then
-runtime.winterGachaBackoffUntil = now + 20
-runtime.winterGachaOneShot = false
-runtime.winterGachaOverrideActive = false
+local c, hum = getChar(), getHum()
+if not c or not hum or hum.Health <= 0 then
 runtime.winterGachaMovePos = nil
-runtime.winterGachaStatus = nil
-runtime.winterGachaStartedAt = 0
-notify("Winter Gacha", "Qua gio bay toi NPC Gacha (tam nghi 20s roi thu lai).", nil, 3.5)
-return false
+runtime.winterGachaBestDist = math.huge
+runtime.winterGachaProgressAt = now
+runtime.winterGachaLastChar = nil
+runtime.winterGachaStatus = "Winter Gacha | Dang cho hoi sinh..."
+return true
 end
 if runtime.presentDropOverrideActive and features.resetPresentDropState then
 features.resetPresentDropState()
 end
-local c, hum = getChar(), getHum()
-if c and hum and Hub.isCharacterSeated and Hub.isCharacterSeated(c, hum) and Hub.standFromBoat then
+if Hub.isCharacterSeated and Hub.isCharacterSeated(c, hum) and Hub.standFromBoat then
 Hub.standFromBoat(hum)
 end
 local npcPos, isLiveNpc = getWinterGachaNpcPos()
 local dist = (myHRP.Position - npcPos).Magnitude
-if dist > 2500 and ((features.getCurrentSeaName and features.getCurrentSeaName()) == "Sea 3") and (now - (runtime.winterGachaLastPortalAt or 0)) >= 4.0 then
+local needTravel = (isLiveNpc and dist > 18) or (not isLiveNpc and dist > 12)
+if needTravel then
+if runtime.winterGachaLastChar ~= c or (runtime.winterGachaProgressAt or 0) == 0 then
+runtime.winterGachaLastChar = c
+runtime.winterGachaBestDist = dist
+runtime.winterGachaProgressAt = now
+runtime.winterGachaPortalFails = 0
+elseif dist < (runtime.winterGachaBestDist or math.huge) - 8 then
+runtime.winterGachaBestDist = dist
+runtime.winterGachaProgressAt = now
+elseif (now - runtime.winterGachaProgressAt) > 18 then
+runtime.winterGachaBackoffUntil = now + 10
+features.resetWinterGachaState()
+notify("Winter Gacha", "Bi ket khi bay toi NPC Gacha (thu lai sau 10s).", nil, 3.5)
+return false
+end
+if dist > 2500
+and ((features.getCurrentSeaName and features.getCurrentSeaName()) == "Sea 3")
+and (runtime.winterGachaPortalFails or 0) < 2
+and (now - (runtime.winterGachaLastPortalAt or 0)) >= 8.0 then
 local commF = getCommF()
 if commF then
 runtime.winterGachaLastPortalAt = now
+runtime.winterGachaPortalFails = (runtime.winterGachaPortalFails or 0) + 1
 task.spawn(function()
 pcall(function() commF:InvokeServer("requestEntrance", Vector3.new(-12465, 375, -7552)) end)
 end)
 end
 end
 runtime.winterGachaMovePos = npcPos
-if (isLiveNpc and dist > 18) or (not isLiveNpc and dist > 12) then
 runtime.winterGachaStatus = string.format("Winter Gacha (Uu Tien) | Bay toi NPC (%dm) | Candy: %d/%d", math.floor(dist), candy, cost)
 return true
 end
+runtime.winterGachaMovePos = npcPos
 runtime.winterGachaBusy = true
 runtime.winterGachaBusySince = os.clock()
 runtime.winterGachaStatus = "Winter Gacha | Dang kiem tra & quay..."
@@ -8580,6 +8627,10 @@ runtime.winterGachaBackoffUntil = os.clock() + 10
 end
 runtime.winterGachaOneShot = false
 runtime.winterGachaStartedAt = 0
+runtime.winterGachaBestDist = math.huge
+runtime.winterGachaProgressAt = 0
+runtime.winterGachaPortalFails = 0
+runtime.winterGachaLastChar = nil
 runtime.winterGachaBusy = false
 runtime.winterGachaOverrideActive = false
 runtime.winterGachaMovePos = nil
@@ -14971,6 +15022,10 @@ local c = getChar()
 local hrp = getHRP(c)
 local hum = getHum(c)
 if not c or not hrp or not hum then return end
+if hum.Health <= 0 then
+if state.activeTween then stopActiveTween() end
+return
+end
 if cfg.autoFarmCandyEnabled and not runtime.winterGachaOverrideActive and not runtime.presentDropOverrideActive and features.stepCandyFast then
 features.stepCandyFast(hrp)
 end
@@ -14992,18 +15047,24 @@ end
 local movedByHub = (runtime.manualTrialGlide == true) or (runtime.boatReturnActive == true) or (state.gliding == true)
 if not movedByHub and runtime.winterGachaOverrideActive and runtime.winterGachaMovePos then
 runtime.fishLockReturning = false
+if (hum.Sit or hum.SeatPart ~= nil) and Hub.standFromBoat then
+Hub.standFromBoat(hum)
+end
 if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
 Hub.releaseAllBroughtMobs()
 end
-stepMoveTowards(hrp, runtime.winterGachaMovePos, cfg.tweenSpeed, dt, false)
+Hub.stepFollowTarget(hrp, Hub.getSafeTransitGoal(hrp.Position, runtime.winterGachaMovePos), cfg.tweenSpeed, dt)
 movedByHub = true
 end
 if not movedByHub and runtime.presentDropOverrideActive and runtime.presentDropMovePos then
 runtime.fishLockReturning = false
+if (hum.Sit or hum.SeatPart ~= nil) and Hub.standFromBoat then
+Hub.standFromBoat(hum)
+end
 if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
 Hub.releaseAllBroughtMobs()
 end
-stepMoveTowards(hrp, runtime.presentDropMovePos, cfg.tweenSpeed, dt, false)
+Hub.stepFollowTarget(hrp, Hub.getSafeTransitGoal(hrp.Position, runtime.presentDropMovePos), cfg.tweenSpeed, dt)
 movedByHub = true
 end
 if not movedByHub and runtime.fishBuyBaitActive and runtime.fishBuyBaitPos then
@@ -15013,7 +15074,7 @@ end
 if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
 Hub.releaseAllBroughtMobs()
 end
-Hub.stepFollowTarget(hrp, runtime.fishBuyBaitPos, cfg.tweenSpeed, dt)
+Hub.stepFollowTarget(hrp, Hub.getSafeTransitGoal(hrp.Position, runtime.fishBuyBaitPos), cfg.tweenSpeed, dt)
 movedByHub = true
 end
 if not movedByHub and cfg.fishLockPosEnabled and type(cfg.fishLockedPos) == "table" then
@@ -15029,7 +15090,7 @@ end
 if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
 Hub.releaseAllBroughtMobs()
 end
-Hub.stepFollowTarget(hrp, Vector3.new(lp.x, lp.y, lp.z), cfg.tweenSpeed, dt)
+Hub.stepFollowTarget(hrp, Hub.getSafeTransitGoal(hrp.Position, Vector3.new(lp.x, lp.y, lp.z)), cfg.tweenSpeed, dt)
 runtime.fishLockReturning = true
 elseif runtime.fishLockReturning then
 hrp.CFrame = CFrame.new(lp.x, lp.y, lp.z) * CFrame.Angles(0, tonumber(lp.yaw) or 0, 0)
