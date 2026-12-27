@@ -10536,12 +10536,13 @@ if not CollectionService:HasTag(player, "NO_DIALOGUE") then
 pcall(function() CollectionService:AddTag(player, "NO_DIALOGUE") end)
 state.fishingNoDialogueAdded = true
 end
-closeFishDialogueIfOpen()
+return closeFishDialogueIfOpen()
 else
 if state.fishingNoDialogueAdded then
 state.fishingNoDialogueAdded = false
 pcall(function() CollectionService:RemoveTag(player, "NO_DIALOGUE") end)
 end
+return false
 end
 end
 Hub.syncFishingNoDialogueTag = syncFishingNoDialogueTag
@@ -10549,11 +10550,11 @@ local function dismissCaughtFish()
 local rf = features.getFishingRemotes()
 task.spawn(function()
 task.wait(0.15)
-closeFishDialogueIfOpen()
+syncFishingNoDialogueTag(true)
 if rf then pcall(function() rf:InvokeServer("RemoveBobberFish") end) end
 task.wait(0.65)
 if not state.alive or not cfg.autoFishingEnabled then return end
-closeFishDialogueIfOpen()
+syncFishingNoDialogueTag(true)
 if rf then pcall(function() rf:InvokeServer("RemoveBobberFish") end) end
 end)
 end
@@ -11035,6 +11036,10 @@ if runtime.fishOpenChestBusy or runtime.fishBuyBaitActive then return end
 if not runtime.fishingConn and not runtime.fishingRemoteConn then
 features.syncFishingConn()
 end
+if syncFishingNoDialogueTag(true) then
+local rf = features.getFishingRemotes()
+if rf then task.spawn(function() pcall(function() rf:InvokeServer("RemoveBobberFish") end) end) end
+end
 local c = getChar()
 local hum = getHum(c)
 local hrp = getHRP(c)
@@ -11183,10 +11188,6 @@ end
 end
 if not fState.bobber and fState.isBobbing and not fState.playing and not fState.isThrowing then
 fState.isBobbing = false
-end
-if not fState.playing and closeFishDialogueIfOpen() then
-local rf = features.getFishingRemotes()
-if rf then task.spawn(function() pcall(function() rf:InvokeServer("RemoveBobberFish") end) end) end
 end
 if fState.holding and not runtime.fishCastBusy and not fState.playing then
 local heldFor = tick() - (fState.StartedCastingAt or 0)
