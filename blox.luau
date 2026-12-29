@@ -1064,7 +1064,6 @@ lastFishStatusText = "",
 fishBuyBaitActive = false,
 fishBuyBaitPhase = nil,
 fishBuyBaitPos = nil,
-fishBuyBaitReturnPos = nil,
 fishBuyBaitLastTry = 0,
 fishEquipBaitBusy = false,
 fishEquipBaitLastTry = 0,
@@ -1073,7 +1072,6 @@ lastFishWaterFailAt = 0,
 lastBoatStatusAt = 0,
 lastBerryEspScanAt = 0,
 lastBerryScanAttrAt = 0,
-pvpDropdownDirty = false,
 cachedKenBtn = nil,
 cachedBlizzardCrystals = nil,
 fruitStoreBusy = false,
@@ -11011,21 +11009,52 @@ returnYaw = y
 end
 runtime.fishBuyBaitActive = true
 runtime.fishBuyBaitPos = npcGoal
-runtime.fishBuyBaitReturnPos = returnPos
 features.updateFishStatus(string.format("Auto Bait: Bay toi %s mua %s (x%d)...", npcName, buyBait, batches * 10))
 if manualNotify then
 notify("Auto Mua Moi", string.format("Dang bay toi %s mua %d %s...", npcName, batches * 10, buyBait), "shopping-cart", 3)
 end
 task.spawn(function()
 local boughtBatches = 0
-pcall(function()
-local t0 = os.clock()
-while state.alive and (manualNotify or cfg.autoBuyBaitEnabled) and not runtime.winterGachaOverrideActive and not runtime.presentDropOverrideActive and (os.clock() - t0) < 25 do
-local curHrp = getHRP()
-if curHrp and (curHrp.Position - npcGoal).Magnitude <= 14 then break end
+local stalledToNpc = false
+local function waitUntilNear(destPos, arriveDist)
+local bestDist = math.huge
+local progressAt = os.clock()
+local lastChar = getChar()
+while state.alive and runtime.fishBuyBaitActive and (manualNotify or cfg.autoBuyBaitEnabled)
+and not runtime.winterGachaOverrideActive and not runtime.presentDropOverrideActive do
+local curChar = getChar()
+local curHrp = getHRP(curChar)
+local curHum = getHum(curChar)
+local now = os.clock()
+if not curChar or not curHrp or not curHum or curHum.Health <= 0 then
+bestDist = math.huge
+progressAt = now
+lastChar = nil
+task.wait(0.2)
+else
+local d = (curHrp.Position - destPos).Magnitude
+if d <= arriveDist then return true end
+if curChar ~= lastChar then
+lastChar = curChar
+bestDist = d
+progressAt = now
+elseif d < bestDist - 8 then
+bestDist = d
+progressAt = now
+elseif (now - progressAt) > 18 then
+return false
+end
 task.wait(0.15)
 end
-if not state.alive or (not manualNotify and not cfg.autoBuyBaitEnabled) or runtime.winterGachaOverrideActive or runtime.presentDropOverrideActive then return end
+end
+return false
+end
+pcall(function()
+local arrivedNpc = waitUntilNear(npcGoal, 14)
+if not arrivedNpc then
+stalledToNpc = true
+return
+end
 local craftRF = features.getNetWrapper("RF", "Craft")
 if craftRF then
 local ok1, r1 = pcall(function() return craftRF:InvokeServer("Craft", buyBait, batches, {}) end)
@@ -11033,7 +11062,7 @@ if ok1 and r1 ~= false and r1 ~= nil then
 boughtBatches = batches
 elseif batches > 1 then
 for _ = 1, batches do
-if not state.alive or (not manualNotify and not cfg.autoBuyBaitEnabled) or runtime.winterGachaOverrideActive or runtime.presentDropOverrideActive then break end
+if not state.alive or not runtime.fishBuyBaitActive or (not manualNotify and not cfg.autoBuyBaitEnabled) or runtime.winterGachaOverrideActive or runtime.presentDropOverrideActive then break end
 local curQty = features.getBaitQty(buyBait)
 if curQty ~= nil and curQty >= 90 then break end
 local ok2, r2 = pcall(function() return craftRF:InvokeServer("Craft", buyBait, 1, {}) end)
@@ -11056,15 +11085,10 @@ runtime.fishBuyBaitPos = returnPos
 features.updateFishStatus(boughtBatches > 0
 and string.format("Auto Bait: Da mua %d %s, quay ve cho cu...", boughtBatches * 10, buyBait)
 or "Auto Bait: Quay ve cho cu...")
-local t1 = os.clock()
-while state.alive and (manualNotify or cfg.autoBuyBaitEnabled) and not runtime.winterGachaOverrideActive and not runtime.presentDropOverrideActive and (os.clock() - t1) < 25 do
-local curHrp = getHRP()
-if curHrp and (curHrp.Position - returnPos).Magnitude <= 4 then break end
-task.wait(0.15)
-end
+local arrivedBack = waitUntilNear(returnPos, 4)
 if runtime.winterGachaOverrideActive or runtime.presentDropOverrideActive then return end
 local finalHrp = getHRP()
-if state.alive and finalHrp then
+if state.alive and finalHrp and (arrivedBack or (finalHrp.Position - returnPos).Magnitude <= 12) then
 finalHrp.CFrame = CFrame.new(returnPos) * CFrame.Angles(0, returnYaw, 0)
 ensureAntiGravity(finalHrp, false)
 setNoClip(false)
@@ -11073,11 +11097,10 @@ runtime.fishNoBaitNotified = false
 end)
 runtime.fishBuyBaitActive = false
 runtime.fishBuyBaitPos = nil
-runtime.fishBuyBaitReturnPos = nil
 if manualNotify then
 notify("Auto Mua Moi", boughtBatches > 0
 and string.format("Da mua %d %s & quay ve cho cu!", boughtBatches * 10, buyBait)
-or ("Khong mua duoc " .. buyBait .. " (kiem tra Beli / nguyen lieu / Trust Angler)."), nil, 3.5)
+or (stalledToNpc and ("Chua toi duoc " .. npcName .. " (bi ket hoac bi gian doan).") or ("Khong mua duoc " .. buyBait .. " (kiem tra Beli / nguyen lieu / Trust Angler).")), nil, 3.5)
 end
 end)
 return true
@@ -14498,7 +14521,6 @@ SecFish:CfgToggle("autoBuyBaitEnabled", "Auto Mua Moi Cau (Tu Di Mua + Quay Ve)"
 if not v then
 runtime.fishBuyBaitActive = false
 runtime.fishBuyBaitPos = nil
-runtime.fishBuyBaitReturnPos = nil
 end
 end)
 SecFish:Button({
@@ -16321,7 +16343,6 @@ if runtime.fishingConn then pcall(function() runtime.fishingConn:Disconnect() en
 if runtime.fishingRemoteConn then pcall(function() runtime.fishingRemoteConn:Disconnect() end); runtime.fishingRemoteConn = nil end
 runtime.fishBuyBaitActive = false
 runtime.fishBuyBaitPos = nil
-runtime.fishBuyBaitReturnPos = nil
 runtime.fishLockReturning = false
 runtime.fishLastRod = nil
 if Hub.cleanupCombatHooks then Hub.cleanupCombatHooks() end
