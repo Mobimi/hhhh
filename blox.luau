@@ -602,6 +602,9 @@ autoRaceV3Enabled = false,
 autoActiveV4Enabled = false,
 farmHeight = 15,
 farmOffsetX = 0,
+farmTweenStyle = "Normal (Bay Co Dinh)",
+farmOrbitRadius = 16,
+farmOrbitSpeed = 4,
 tweenSpeed = 300,
 bringMobEnabled = false,
 bringMobStyle = "Normal Bring Mob (Chi Gom Khi Farm)",
@@ -1009,7 +1012,9 @@ lastBusoTry = 0,
 kenLockUntil = 0,
 bringAnchorPos = nil,
 broughtMobs = setmetatable({}, { __mode = "k" }),
+bringPendingMobs = setmetatable({}, { __mode = "k" }),
 bringMobRingAdorn = nil,
+farmOrbitAngle = 0,
 lastSimRadiusSet = 0,
 lastSimRadiusVal = 0,
 pvpLockedPlayer = nil,
@@ -1215,7 +1220,7 @@ cfgMgr.PREF_KEYS = {
 "autoSkillKeys", "autoSkillDelay",
 "masteryDrainWeapon", "masteryFinishWeapon", "masteryHpThreshold", "masteryUseM1", "masterySkillKeys",
 "autoBusoEnabled", "autoObservationEnabled", "autoRaceV3Enabled", "autoActiveV4Enabled",
-"farmHeight", "farmOffsetX", "tweenSpeed", "bringMobEnabled", "bringMobStyle", "bringMobRadius", "bringMobMobileRadius", "bringMobShowRing",
+"farmHeight", "farmOffsetX", "farmTweenStyle", "farmOrbitRadius", "farmOrbitSpeed", "tweenSpeed", "bringMobEnabled", "bringMobStyle", "bringMobRadius", "bringMobMobileRadius", "bringMobShowRing",
 "autoSpawnKatakuri", "autoTradeBonesEnabled", "autoBossHopEnabled", "customBossEnabled", "selectedBosses",
 "autoQuestEliteEnabled", "autoEliteHopEnabled",
 "selectedMaterial", "autoChestAllStyle", "autoChestStopSpecial",
@@ -1297,6 +1302,22 @@ return
 end
 if key == "farmOffsetX" and type(rawVal) == "number" then
 cfg.farmOffsetX = math.clamp(math.floor(rawVal + 0.5), -18, 18)
+return
+end
+if key == "farmOrbitRadius" and type(rawVal) == "number" then
+cfg.farmOrbitRadius = math.clamp(math.floor(rawVal + 0.5), 6, 45)
+return
+end
+if key == "farmOrbitSpeed" and type(rawVal) == "number" then
+cfg.farmOrbitSpeed = math.clamp(rawVal, 1, 12)
+return
+end
+if key == "farmTweenStyle" and type(rawVal) == "string" then
+if rawVal:find("Orbit", 1, true) then
+cfg.farmTweenStyle = "Orbit (Quay Vong Quanh Muc Tieu)"
+else
+cfg.farmTweenStyle = "Normal (Bay Co Dinh)"
+end
 return
 end
 if key == "auraDelay" and type(rawVal) == "number" then
@@ -5512,6 +5533,7 @@ end
 local function releaseAllBroughtMobs()
 runtime.bringAnchorPos = nil
 runtime.lastBringScanAt = 0
+table.clear(runtime.bringPendingMobs)
 local list = runtime.bringReleaseScratch
 table.clear(list)
 for model in pairs(runtime.broughtMobs) do
@@ -5565,8 +5587,10 @@ end
 end
 return true
 end
-local mobileBringCandUntil = 0
-local normalBringCandUntil = 0
+local function isFarmOrbitStyle()
+return type(cfg.farmTweenStyle) == "string" and cfg.farmTweenStyle:find("Orbit", 1, true) ~= nil
+end
+Hub.isFarmOrbitStyle = isFarmOrbitStyle
 local function isMobileBringMob()
 return type(cfg.bringMobStyle) == "string" and cfg.bringMobStyle:find("Di Dong", 1, true) ~= nil
 end
@@ -5623,6 +5647,7 @@ return
 end
 local enemies = workspace:FindFirstChild("Enemies")
 if not enemies then return end
+Hub.refreshSimRadius(1e9, true)
 local myPos = hrp.Position
 local radius = math.clamp(tonumber(cfg.bringMobMobileRadius) or 80, 20, 300)
 local lv = hrp.CFrame.LookVector
@@ -5633,17 +5658,21 @@ if lLen > 0.01 then fx, fz = lx / lLen, lz / lLen end
 local frontPos = Vector3.new(myPos.X + fx * 8, myPos.Y, myPos.Z + fz * 8)
 runtime.bringAnchorPos = myPos
 local now = os.clock()
-if now - (runtime.lastBringScanAt or 0) >= 0.12 then
+if now - (runtime.lastBringScanAt or 0) >= 0.10 then
 runtime.lastBringScanAt = now
-local hasCandidateInRange = false
 for _, e in ipairs(enemies:GetChildren()) do
 if e:IsA("Model") then
 local existing = runtime.broughtMobs[e]
-local eHRP = (existing and existing.hrp and existing.hrp.Parent == e) and existing.hrp or e:FindFirstChild("HumanoidRootPart")
-local eHum = (existing and existing.hum and existing.hum.Parent == e) and existing.hum or e:FindFirstChildOfClass("Humanoid")
+local pend = runtime.bringPendingMobs[e]
+local eHRP = (existing and existing.hrp and existing.hrp.Parent == e) and existing.hrp
+or (pend and pend.hrp and pend.hrp.Parent == e) and pend.hrp
+or e:FindFirstChild("HumanoidRootPart")
+local eHum = (existing and existing.hum and existing.hum.Parent == e) and existing.hum
+or (pend and pend.hum and pend.hum.Parent == e) and pend.hum
+or e:FindFirstChildOfClass("Humanoid")
 if canBringMobCandidate(e, eHRP, eHum) and (eHRP.Position - myPos).Magnitude <= radius then
-hasCandidateInRange = true
 if hasNetOwnership(eHRP) then
+runtime.bringPendingMobs[e] = nil
 if not existing then
 runtime.broughtMobs[e] = {
 walkSpeed = eHum.WalkSpeed,
@@ -5655,28 +5684,46 @@ else
 existing.hum = eHum
 existing.hrp = eHRP
 end
+elseif not existing then
+if pend then
+pend.hrp = eHRP
+pend.hum = eHum
+else
+runtime.bringPendingMobs[e] = { hrp = eHRP, hum = eHum }
 end
 end
 end
 end
-if hasCandidateInRange then
-mobileBringCandUntil = now + 0.5
 end
 end
-local hasBrought = next(runtime.broughtMobs) ~= nil
-if now < mobileBringCandUntil or hasBrought then
-Hub.refreshSimRadius(math.max(radius + 150, 350))
-end
-if not hasBrought then return end
-local toRelease = runtime.bringReleaseScratch
-table.clear(toRelease)
-local holdCF = CFrame.new(frontPos)
 local maxHoldDist = radius + 35
+local scratch = runtime.bringReleaseScratch
+table.clear(scratch)
+for model, pend in pairs(runtime.bringPendingMobs) do
+local eHRP, eHum = pend.hrp, pend.hum
+if not canBringMobCandidate(model, eHRP, eHum) or (eHRP.Position - myPos).Magnitude > maxHoldDist then
+table.insert(scratch, model)
+elseif hasNetOwnership(eHRP) then
+runtime.broughtMobs[model] = {
+walkSpeed = eHum.WalkSpeed,
+jumpPower = eHum.JumpPower,
+hum = eHum,
+hrp = eHRP,
+}
+table.insert(scratch, model)
+end
+end
+for _, model in ipairs(scratch) do
+runtime.bringPendingMobs[model] = nil
+end
+table.clear(scratch)
+if next(runtime.broughtMobs) == nil then return end
+local holdCF = CFrame.new(frontPos)
 for model, saved in pairs(runtime.broughtMobs) do
 local eHRP = saved.hrp
 local eHum = saved.hum
-if canBringMobCandidate(model, eHRP, eHum) and hasNetOwnership(eHRP)
-and (eHRP.Position - myPos).Magnitude <= maxHoldDist then
+if canBringMobCandidate(model, eHRP, eHum) and (eHRP.Position - myPos).Magnitude <= maxHoldDist then
+if hasNetOwnership(eHRP) then
 if eHum.WalkSpeed ~= 0 then eHum.WalkSpeed = 0 end
 if eHum.JumpPower ~= 0 then eHum.JumpPower = 0 end
 if eHRP.CanCollide then eHRP.CanCollide = false end
@@ -5684,13 +5731,17 @@ eHRP.AssemblyLinearVelocity = Vector3.zero
 eHRP.AssemblyAngularVelocity = Vector3.zero
 eHRP.CFrame = holdCF
 else
-table.insert(toRelease, model)
+runtime.bringPendingMobs[model] = { hrp = eHRP, hum = eHum }
+table.insert(scratch, model)
+end
+else
+table.insert(scratch, model)
 end
 end
-for _, model in ipairs(toRelease) do
+for _, model in ipairs(scratch) do
 releaseMob(model)
 end
-table.clear(toRelease)
+table.clear(scratch)
 end
 local function bringNearbyMobs(targetPos)
 if not cfg.bringMobEnabled or not targetPos then
@@ -5701,6 +5752,7 @@ return
 end
 local enemies = workspace:FindFirstChild("Enemies")
 if not enemies then return end
+Hub.refreshSimRadius(1e9, true)
 if not runtime.bringAnchorPos or (targetPos - runtime.bringAnchorPos).Magnitude > 40 then
 runtime.bringAnchorPos = targetPos
 runtime.lastBringScanAt = 0
@@ -5708,17 +5760,21 @@ end
 local anchorPos = runtime.bringAnchorPos
 local radius = cfg.bringMobRadius or 400
 local now = os.clock()
-if now - (runtime.lastBringScanAt or 0) >= 0.15 then
+if now - (runtime.lastBringScanAt or 0) >= 0.10 then
 runtime.lastBringScanAt = now
-local hasCandidateInRange = false
 for _, e in ipairs(enemies:GetChildren()) do
 if e:IsA("Model") then
 local existing = runtime.broughtMobs[e]
-local eHRP = (existing and existing.hrp and existing.hrp.Parent == e) and existing.hrp or e:FindFirstChild("HumanoidRootPart")
-local eHum = (existing and existing.hum and existing.hum.Parent == e) and existing.hum or e:FindFirstChildOfClass("Humanoid")
+local pend = runtime.bringPendingMobs[e]
+local eHRP = (existing and existing.hrp and existing.hrp.Parent == e) and existing.hrp
+or (pend and pend.hrp and pend.hrp.Parent == e) and pend.hrp
+or e:FindFirstChild("HumanoidRootPart")
+local eHum = (existing and existing.hum and existing.hum.Parent == e) and existing.hum
+or (pend and pend.hum and pend.hum.Parent == e) and pend.hum
+or e:FindFirstChildOfClass("Humanoid")
 if canBringMobCandidate(e, eHRP, eHum) and (eHRP.Position - anchorPos).Magnitude <= radius then
-hasCandidateInRange = true
 if hasNetOwnership(eHRP) then
+runtime.bringPendingMobs[e] = nil
 if not existing then
 runtime.broughtMobs[e] = {
 walkSpeed = eHum.WalkSpeed,
@@ -5730,28 +5786,46 @@ else
 existing.hum = eHum
 existing.hrp = eHRP
 end
+elseif not existing then
+if pend then
+pend.hrp = eHRP
+pend.hum = eHum
+else
+runtime.bringPendingMobs[e] = { hrp = eHRP, hum = eHum }
 end
 end
 end
 end
-if hasCandidateInRange then
-normalBringCandUntil = now + 0.5
 end
 end
-local hasBrought = next(runtime.broughtMobs) ~= nil
-if now < normalBringCandUntil or hasBrought then
-Hub.refreshSimRadius(math.max((cfg.bringMobRadius or 400) + 150, 550))
-end
-if not hasBrought then return end
-local toRelease = runtime.bringReleaseScratch
-table.clear(toRelease)
-local holdCF = CFrame.new(anchorPos)
 local maxHoldDist = radius + 35
+local scratch = runtime.bringReleaseScratch
+table.clear(scratch)
+for model, pend in pairs(runtime.bringPendingMobs) do
+local eHRP, eHum = pend.hrp, pend.hum
+if not canBringMobCandidate(model, eHRP, eHum) or (eHRP.Position - anchorPos).Magnitude > maxHoldDist then
+table.insert(scratch, model)
+elseif hasNetOwnership(eHRP) then
+runtime.broughtMobs[model] = {
+walkSpeed = eHum.WalkSpeed,
+jumpPower = eHum.JumpPower,
+hum = eHum,
+hrp = eHRP,
+}
+table.insert(scratch, model)
+end
+end
+for _, model in ipairs(scratch) do
+runtime.bringPendingMobs[model] = nil
+end
+table.clear(scratch)
+if next(runtime.broughtMobs) == nil then return end
+local holdCF = CFrame.new(anchorPos)
 for model, saved in pairs(runtime.broughtMobs) do
 local eHRP = saved.hrp
 local eHum = saved.hum
-if canBringMobCandidate(model, eHRP, eHum) and hasNetOwnership(eHRP)
-and (eHRP.Position - anchorPos).Magnitude <= maxHoldDist then
+if canBringMobCandidate(model, eHRP, eHum) and (eHRP.Position - anchorPos).Magnitude <= maxHoldDist then
+if hasNetOwnership(eHRP) then
 if eHum.WalkSpeed ~= 0 then eHum.WalkSpeed = 0 end
 if eHum.JumpPower ~= 0 then eHum.JumpPower = 0 end
 if eHRP.CanCollide then eHRP.CanCollide = false end
@@ -5759,13 +5833,17 @@ eHRP.AssemblyLinearVelocity = Vector3.zero
 eHRP.AssemblyAngularVelocity = Vector3.zero
 eHRP.CFrame = holdCF
 else
-table.insert(toRelease, model)
+runtime.bringPendingMobs[model] = { hrp = eHRP, hum = eHum }
+table.insert(scratch, model)
+end
+else
+table.insert(scratch, model)
 end
 end
-for _, model in ipairs(toRelease) do
+for _, model in ipairs(scratch) do
 releaseMob(model)
 end
-table.clear(toRelease)
+table.clear(scratch)
 end
 local function pressKeyHold(keyEnum, holdSec)
 pcall(function()
@@ -14341,6 +14419,7 @@ if Hub.syncWaterWalkFoam then Hub.syncWaterWalkFoam() end
 if Hub.updateBoatSpeeds then Hub.updateBoatSpeeds(true) end
 if not cfg.bringMobEnabled and Hub.releaseAllBroughtMobs then Hub.releaseAllBroughtMobs() end
 if uiRefs.updateBringMobStyleUi then uiRefs.updateBringMobStyleUi() end
+if uiRefs.updateFarmTweenStyleUi then uiRefs.updateFarmTweenStyleUi() end
 if Hub.syncBringMobRing then Hub.syncBringMobRing() end
 if not cfg.flyBoatEnabled and Hub.releaseBoat then Hub.releaseBoat() end
 if not cfg.pvpSpectateEnabled and Hub.restoreSpectateCamera then Hub.restoreSpectateCamera() end
@@ -14756,13 +14835,34 @@ Title = "Dung Moi Auto Farm",
 Desc = "Tat nhanh Elite, Boss, Bones, Katakuri, Raid, Dungeon, Chest Mirage va Tween Dao",
 Callback = uiRefs.stopAllFarm,
 })
+SecCore:CfgDropdown("farmTweenStyle", "Kieu Tween Farm (Style)", {
+"Normal (Bay Co Dinh)",
+"Orbit (Quay Vong Quanh Muc Tieu)",
+}, "Normal: bay co dinh tren/duoi/lech X | Orbit: luot quay vong tron quanh muc tieu (boss & quai de ne don)", function()
+if uiRefs.updateFarmTweenStyleUi then uiRefs.updateFarmTweenStyleUi() end
+end)
 SecCore:CfgSlider("farmHeight", "Dieu Chinh Truc Y Khi Farm (-18 den +18)", -18, 18, 1, "Do lech truc Y so voi quai (am = duoi quai, duong = tren dau quai)", function(v)
 local hrp = getHRP()
 if not (hrp and (hrp:FindFirstChild("Buddha") or hrp:FindFirstChild("Buddha2"))) then
 runtime.safeHeight = v
 end
 end)
-SecCore:CfgSlider("farmOffsetX", "Dieu Chinh Truc X Khi Farm (-18 den +18)", -18, 18, 1, "Do lech truc X so voi quai (am = lech am X, duong = lech duong X)")
+uiRefs.farmOffsetXSlider = SecCore:CfgSlider("farmOffsetX", "Dieu Chinh Truc X Khi Farm (-18 den +18)", -18, 18, 1, "Do lech truc X so voi quai (am = lech am X, duong = lech duong X)")
+uiRefs.farmOrbitRadiusSlider = SecCore:CfgSlider("farmOrbitRadius", "Ban Kinh Orbit (studs)", 6, 45, 1, "Khoang cach vong quay quanh quai / boss")
+uiRefs.farmOrbitSpeedSlider = SecCore:CfgSlider("farmOrbitSpeed", "Toc Do Quay Orbit", 1, 12, 0.5, "Toc do luot quanh muc tieu (rad/s)", nil, { Float = true })
+function uiRefs.updateFarmTweenStyleUi()
+local isOrbit = Hub.isFarmOrbitStyle and Hub.isFarmOrbitStyle() or false
+if uiRefs.farmOffsetXSlider and uiRefs.farmOffsetXSlider.Raw and uiRefs.farmOffsetXSlider.Raw.Frame then
+uiRefs.farmOffsetXSlider.Raw.Frame.Visible = not isOrbit
+end
+if uiRefs.farmOrbitRadiusSlider and uiRefs.farmOrbitRadiusSlider.Raw and uiRefs.farmOrbitRadiusSlider.Raw.Frame then
+uiRefs.farmOrbitRadiusSlider.Raw.Frame.Visible = isOrbit
+end
+if uiRefs.farmOrbitSpeedSlider and uiRefs.farmOrbitSpeedSlider.Raw and uiRefs.farmOrbitSpeedSlider.Raw.Frame then
+uiRefs.farmOrbitSpeedSlider.Raw.Frame.Visible = isOrbit
+end
+end
+uiRefs.updateFarmTweenStyleUi()
 uiRefs.farmTweenSlider = bindSync(SecCore:Slider({
 Title = "Toc Do Tween (Dung Chung Toan Hub)",
 Value = { Min = 100, Max = 600, Default = cfg.tweenSpeed },
@@ -16106,8 +16206,26 @@ runtime.farmMobBaseRef = nil
 runtime.farmMobBaseY = nil
 runtime.farmMobStableAt = 0
 end
+local useOrbit = isMob and Hub.isFarmOrbitStyle and Hub.isFarmOrbitStyle()
+if useOrbit then
+local orbR = math.clamp(tonumber(cfg.farmOrbitRadius) or 16, 6, 45)
+local orbSpd = math.clamp(tonumber(cfg.farmOrbitSpeed) or 4, 1, 12)
+local stepDt = math.min(dt or 0.016, 0.05)
+runtime.farmOrbitAngle = ((runtime.farmOrbitAngle or 0) + stepDt * orbSpd) % (math.pi * 2)
+local goalPos = Vector3.new(tPos.X + math.cos(runtime.farmOrbitAngle) * orbR, baseY + yOff, tPos.Z + math.sin(runtime.farmOrbitAngle) * orbR)
+Hub.stepFollowTarget(hrp, goalPos, cfg.tweenSpeed, dt)
+local curP = hrp.Position
+local hdx, hdz = curP.X - tPos.X, curP.Z - tPos.Z
+if (hdx * hdx + hdz * hdz) <= (orbR + 18) * (orbR + 18) then
+local lookAtP = Vector3.new(tPos.X, curP.Y, tPos.Z)
+if (lookAtP - curP).Magnitude > 0.5 then
+hrp.CFrame = CFrame.lookAt(curP, lookAtP)
+end
+end
+else
 local xOff = (isMob and not isSeaEvt) and math.clamp(tonumber(cfg.farmOffsetX) or 0, -18, 18) or 0
 stepMoveTowards(hrp, Vector3.new(tPos.X + xOff, baseY + yOff, tPos.Z), cfg.tweenSpeed, dt, isMob)
+end
 if isMob and not isSeaEvt and not (Hub.isBossMobModel and Hub.isBossMobModel(farmTarget) or Hub.isBossMobName(farmTarget.Name)) and not CollectionService:HasTag(farmTarget, "ChristmasGiftMob") then
 if Hub.isMobileBringMob and Hub.isMobileBringMob() then
 Hub.stepMobileBringMob(hrp)
