@@ -610,6 +610,7 @@ bringMobEnabled = false,
 bringMobStyle = "Normal Bring Mob (Chi Gom Khi Farm)",
 bringMobRadius = 400,
 bringMobMobileRadius = 80,
+bringMobMobileFrontDist = 8,
 bringMobShowRing = true,
 autoKatakuriEnabled = false,
 autoSpawnKatakuri = false,
@@ -1220,7 +1221,7 @@ cfgMgr.PREF_KEYS = {
 "autoSkillKeys", "autoSkillDelay",
 "masteryDrainWeapon", "masteryFinishWeapon", "masteryHpThreshold", "masteryUseM1", "masterySkillKeys",
 "autoBusoEnabled", "autoObservationEnabled", "autoRaceV3Enabled", "autoActiveV4Enabled",
-"farmHeight", "farmOffsetX", "farmTweenStyle", "farmOrbitRadius", "farmOrbitSpeed", "tweenSpeed", "bringMobEnabled", "bringMobStyle", "bringMobRadius", "bringMobMobileRadius", "bringMobShowRing",
+"farmHeight", "farmOffsetX", "farmTweenStyle", "farmOrbitRadius", "farmOrbitSpeed", "tweenSpeed", "bringMobEnabled", "bringMobStyle", "bringMobRadius", "bringMobMobileRadius", "bringMobMobileFrontDist", "bringMobShowRing",
 "autoSpawnKatakuri", "autoTradeBonesEnabled", "autoBossHopEnabled", "customBossEnabled", "selectedBosses",
 "autoQuestEliteEnabled", "autoEliteHopEnabled",
 "selectedMaterial", "autoChestAllStyle", "autoChestStopSpecial",
@@ -1334,6 +1335,10 @@ return
 end
 if key == "bringMobMobileRadius" and type(rawVal) == "number" then
 cfg.bringMobMobileRadius = math.clamp(math.floor(rawVal + 0.5), 20, 300)
+return
+end
+if key == "bringMobMobileFrontDist" and type(rawVal) == "number" then
+cfg.bringMobMobileFrontDist = math.clamp(math.floor(rawVal + 0.5), 4, 60)
 return
 end
 if key == "bringMobStyle" and type(rawVal) == "string" then
@@ -5650,12 +5655,13 @@ if not enemies then return end
 Hub.refreshSimRadius(1e9, true)
 local myPos = hrp.Position
 local radius = math.clamp(tonumber(cfg.bringMobMobileRadius) or 80, 20, 300)
+local frontDist = math.clamp(tonumber(cfg.bringMobMobileFrontDist) or 8, 4, 60)
 local lv = hrp.CFrame.LookVector
 local lx, lz = lv.X, lv.Z
 local lLen = math.sqrt(lx * lx + lz * lz)
 local fx, fz = 0, -1
 if lLen > 0.01 then fx, fz = lx / lLen, lz / lLen end
-local frontPos = Vector3.new(myPos.X + fx * 8, myPos.Y, myPos.Z + fz * 8)
+local frontPos = Vector3.new(myPos.X + fx * frontDist, myPos.Y, myPos.Z + fz * frontDist)
 runtime.bringAnchorPos = myPos
 local now = os.clock()
 if now - (runtime.lastBringScanAt or 0) >= 0.10 then
@@ -5696,7 +5702,7 @@ end
 end
 end
 end
-local maxHoldDist = radius + 35
+local maxHoldDist = math.max(radius + 35, frontDist + 25)
 local scratch = runtime.bringReleaseScratch
 table.clear(scratch)
 for model, pend in pairs(runtime.bringPendingMobs) do
@@ -14885,6 +14891,7 @@ uiRefs.bringMobNormalRadiusSlider = SecCore:CfgSlider("bringMobRadius", "Pham Vi
 uiRefs.bringMobMobileRadiusSlider = SecCore:CfgSlider("bringMobMobileRadius", "Do Rong Vong Gom Quai Di Dong", 20, 300, 5, "Ban kinh vong quanh nhan vat (studs); quai vao vong se tu gom truoc mat", function()
 if Hub.syncBringMobRing then Hub.syncBringMobRing() end
 end)
+uiRefs.bringMobMobileFrontDistSlider = SecCore:CfgSlider("bringMobMobileFrontDist", "Khoang Cach Gian Xa Quai (Di Dong)", 4, 60, 1, "Khoang cach dat cum quai phia truoc mat nhan vat (studs); tang len de ne quai va trung mat")
 uiRefs.bringMobShowRingToggle = SecCore:CfgToggle("bringMobShowRing", "Hien Vong Gom Quai Di Dong", "Hien vong tron mau xanh quanh chan de canh tam gom quai (0% CPU)", function()
 if Hub.syncBringMobRing then Hub.syncBringMobRing() end
 end)
@@ -14895,6 +14902,9 @@ uiRefs.bringMobNormalRadiusSlider.Raw.Frame.Visible = not isMobStyle
 end
 if uiRefs.bringMobMobileRadiusSlider and uiRefs.bringMobMobileRadiusSlider.Raw and uiRefs.bringMobMobileRadiusSlider.Raw.Frame then
 uiRefs.bringMobMobileRadiusSlider.Raw.Frame.Visible = isMobStyle
+end
+if uiRefs.bringMobMobileFrontDistSlider and uiRefs.bringMobMobileFrontDistSlider.Raw and uiRefs.bringMobMobileFrontDistSlider.Raw.Frame then
+uiRefs.bringMobMobileFrontDistSlider.Raw.Frame.Visible = isMobStyle
 end
 if uiRefs.bringMobShowRingToggle and uiRefs.bringMobShowRingToggle.Raw and uiRefs.bringMobShowRingToggle.Raw.Frame then
 uiRefs.bringMobShowRingToggle.Raw.Frame.Visible = isMobStyle
