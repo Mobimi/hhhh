@@ -592,6 +592,7 @@ autoObservationEnabled = false,
 autoRaceV3Enabled = false,
 autoActiveV4Enabled = false,
 farmHeight = 15,
+farmOffsetX = 0,
 tweenSpeed = 300,
 bringMobEnabled = false,
 bringMobRadius = 400,
@@ -1194,7 +1195,7 @@ cfgMgr.PREF_KEYS = {
 "autoSkillKeys", "autoSkillDelay",
 "masteryDrainWeapon", "masteryFinishWeapon", "masteryHpThreshold", "masteryUseM1", "masterySkillKeys",
 "autoBusoEnabled", "autoObservationEnabled", "autoRaceV3Enabled", "autoActiveV4Enabled",
-"farmHeight", "tweenSpeed", "bringMobEnabled", "bringMobRadius",
+"farmHeight", "farmOffsetX", "tweenSpeed", "bringMobEnabled", "bringMobRadius",
 "autoSpawnKatakuri", "autoTradeBonesEnabled", "autoBossHopEnabled", "customBossEnabled", "selectedBosses",
 "autoQuestEliteEnabled", "autoEliteHopEnabled",
 "selectedMaterial", "autoChestAllStyle", "autoChestStopSpecial",
@@ -1268,6 +1269,14 @@ return
 end
 if key == "auraFruitRadius" and type(rawVal) == "number" then
 cfg.auraFruitRadius = math.clamp(rawVal, 20, 150)
+return
+end
+if key == "farmHeight" and type(rawVal) == "number" then
+cfg.farmHeight = math.clamp(math.floor(rawVal + 0.5), -18, 18)
+return
+end
+if key == "farmOffsetX" and type(rawVal) == "number" then
+cfg.farmOffsetX = math.clamp(math.floor(rawVal + 0.5), -18, 18)
 return
 end
 if key == "auraDelay" and type(rawVal) == "number" then
@@ -1438,6 +1447,8 @@ end
 cfg.pvpShowFov = false
 cfg.auraRadius = math.clamp(tonumber(cfg.auraRadius) or 500, 15, 500)
 cfg.auraFruitRadius = math.clamp(tonumber(cfg.auraFruitRadius) or 150, 20, 150)
+cfg.farmHeight = math.clamp(math.floor((tonumber(cfg.farmHeight) or 15) + 0.5), -18, 18)
+cfg.farmOffsetX = math.clamp(math.floor((tonumber(cfg.farmOffsetX) or 0) + 0.5), -18, 18)
 cfg.auraDelay = math.clamp(tonumber(cfg.auraDelay) or 0.1, 0.05, 1.0)
 return true
 end
@@ -1458,6 +1469,8 @@ cfgMgr.load(false)
 cfg.pvpShowFov = false
 cfg.auraRadius = math.clamp(tonumber(cfg.auraRadius) or 500, 15, 500)
 cfg.auraFruitRadius = math.clamp(tonumber(cfg.auraFruitRadius) or 150, 20, 150)
+cfg.farmHeight = math.clamp(math.floor((tonumber(cfg.farmHeight) or 15) + 0.5), -18, 18)
+cfg.farmOffsetX = math.clamp(math.floor((tonumber(cfg.farmOffsetX) or 0) + 0.5), -18, 18)
 cfg.auraDelay = math.clamp(tonumber(cfg.auraDelay) or 0.1, 0.05, 1.0)
 do
 local Fluent
@@ -14251,7 +14264,13 @@ Title = "Dung Moi Auto Farm",
 Desc = "Tat nhanh Elite, Boss, Bones, Katakuri, Raid, Dungeon, Chest Mirage va Tween Dao",
 Callback = uiRefs.stopAllFarm,
 })
-SecCore:CfgSlider("farmHeight", "Do Cao Bay Tren Dau Quai", 5, 60, 1)
+SecCore:CfgSlider("farmHeight", "Dieu Chinh Truc Y Khi Farm (-18 den +18)", -18, 18, 1, "Do lech truc Y so voi quai (am = duoi quai, duong = tren dau quai)", function(v)
+local hrp = getHRP()
+if not (hrp and (hrp:FindFirstChild("Buddha") or hrp:FindFirstChild("Buddha2"))) then
+runtime.safeHeight = v
+end
+end)
+SecCore:CfgSlider("farmOffsetX", "Dieu Chinh Truc X Khi Farm (-18 den +18)", -18, 18, 1, "Do lech truc X so voi quai (am = lech am X, duong = lech duong X)")
 uiRefs.farmTweenSlider = bindSync(SecCore:Slider({
 Title = "Toc Do Tween (Dung Chung Toan Hub)",
 Value = { Min = 100, Max = 600, Default = cfg.tweenSpeed },
@@ -15566,7 +15585,8 @@ runtime.farmMobBaseRef = nil
 runtime.farmMobBaseY = nil
 runtime.farmMobStableAt = 0
 end
-stepMoveTowards(hrp, Vector3.new(tPos.X, baseY + yOff, tPos.Z), cfg.tweenSpeed, dt, isMob)
+local xOff = (isMob and not isSeaEvt) and math.clamp(tonumber(cfg.farmOffsetX) or 0, -18, 18) or 0
+stepMoveTowards(hrp, Vector3.new(tPos.X + xOff, baseY + yOff, tPos.Z), cfg.tweenSpeed, dt, isMob)
 if isMob and not isSeaEvt and not Hub.isEliteBossName(farmTarget.Name) and not farmTarget.Name:find("%[Boss%]") and not CollectionService:HasTag(farmTarget, "ChristmasGiftMob") then
 Hub.bringNearbyMobs(Vector3.new(tPos.X, baseY, tPos.Z))
 elseif runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
