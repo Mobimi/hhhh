@@ -3169,15 +3169,21 @@ local function getAuraTargets(maxRange, includeMobs, includePlayers)
 return getAuraTargetsInto(maxRange, includeMobs, includePlayers, auraQueryScratch, auraQueryPool)
 end
 Hub.getAuraTargets = getAuraTargets
+local cachedGlobalTbl = nil
+local function getGlobalTable()
+if cachedGlobalTbl ~= nil then return cachedGlobalTbl or nil end
+local ok, g = pcall(function()
+local gMod = ReplicatedStorage:FindFirstChild("Global")
+return gMod and require(gMod) or nil
+end)
+cachedGlobalTbl = (ok and type(g) == "table" and g) or false
+return cachedGlobalTbl or nil
+end
 local cachedSendHitsFn = nil
 local function getSendHitsToServer()
 if cachedSendHitsFn ~= nil then return cachedSendHitsFn or nil end
-local ok, fn = pcall(function()
-local gMod = ReplicatedStorage:FindFirstChild("Global")
-local g = gMod and require(gMod)
-return g and type(g.SendHitsToServer) == "function" and g.SendHitsToServer or false
-end)
-cachedSendHitsFn = (ok and fn) or false
+local g = getGlobalTable()
+cachedSendHitsFn = (g and type(g.SendHitsToServer) == "function" and g.SendHitsToServer) or false
 return cachedSendHitsFn or nil
 end
 local function getAuraTargetsCached(maxRange, includeMobs, includePlayers)
@@ -3592,6 +3598,45 @@ if e then e.target = nil; e.dir = nil; e.pos = nil end
 end
 end
 Hub.pruneCombatPools = pruneCombatPools
+local fruitCasBind = nil
+local fruitCasActiveInput = nil
+local fruitCasInFlight = false
+local fruitCasInFlightSince = 0
+local fruitCasLastTool = nil
+local fruitCasEquippedAt = 0
+local function releaseFruitCasState(destroyBind)
+if fruitCasActiveInput and fruitCasActiveInput.UserInputState ~= Enum.UserInputState.End then
+fruitCasActiveInput.UserInputState = Enum.UserInputState.End
+if fruitCasBind then
+pcall(function() fruitCasBind:Fire("UserInputState") end)
+end
+end
+fruitCasActiveInput = nil
+fruitCasInFlight = false
+fruitCasInFlightSince = 0
+fruitCasLastTool = nil
+if destroyBind and fruitCasBind then
+pcall(function() fruitCasBind:Destroy() end)
+fruitCasBind = nil
+end
+end
+local function aimFruitCasTarget(part, pos, holdSec)
+if Hub.ensureSilentAimHook then Hub.ensureSilentAimHook() end
+local sk = _G.J4F_SKILL_FARM_SILENT
+if not sk then return end
+runtime.skillSilentToken = (runtime.skillSilentToken or 0) + 1
+local myTok = runtime.skillSilentToken
+sk.active = true
+sk.pos = pos
+sk.part = part
+task.delay(holdSec or 0.18, function()
+if runtime.skillSilentToken == myTok and _G.J4F_SKILL_FARM_SILENT then
+_G.J4F_SKILL_FARM_SILENT.active = false
+_G.J4F_SKILL_FARM_SILENT.pos = nil
+_G.J4F_SKILL_FARM_SILENT.part = nil
+end
+end)
+end
 local function performFruitAuraBody(forceRun, now)
 local c = getChar()
 local hrp = getHRP(c)
@@ -3620,10 +3665,6 @@ end
 lastMissingFruitTry = 0
 runtime.lastFruitAttack = now
 local skillIdx = math.clamp(tonumber(cfg.fruitSelectedSkill) or 1, 1, 5)
-local isMovesetV2Tap = (tool:GetAttribute("MovesetV2") == true)
-and (tool:GetAttribute("CooldownTAP") ~= nil or tool.Name == "Light-Light" or tool.Name == "Dark-Dark")
-local v2Event = isMovesetV2Tap and tool:FindFirstChild("RemoteEvent") or nil
-local v2Func = isMovesetV2Tap and tool:FindFirstChild("RemoteFunction") or nil
 if leftClickRemote and leftClickRemote:IsA("RemoteEvent") then
 local onGround
 if state.tweenVelocity ~= nil then
@@ -3644,59 +3685,83 @@ runtime.fruitFires = (runtime.fruitFires or 0) + 1
 if _G.J4F_DEBUG then
 runtime.lastFruitDebug = string.format("fired_lcr(s%d):%s->%s", skillIdx, tostring(tool.Name), tostring(pickedTarget and pickedTarget.model.Name or "?"))
 end
-elseif v2Event and v2Event:IsA("RemoteEvent") and v2Func and v2Func:IsA("RemoteFunction") then
+elseif tool:GetAttribute("MovesetV2") == true then
 if tool.Parent ~= c then
 if forceRun or cfg.autoEquipFruit then
 pcall(hum.EquipTool, hum, tool)
+fruitCasLastTool = tool
+fruitCasEquippedAt = now
 if _G.J4F_DEBUG then runtime.lastFruitDebug = "equipping_v2:" .. tostring(tool.Name) end
 else
 if _G.J4F_DEBUG then runtime.lastFruitDebug = "need_equip_v2:" .. tostring(tool.Name) end
 end
 return
 end
-if (runtime.fruitTapInFlight or 0) >= 2 then return end
-local pickedTarget, pickedDir, pickedPos = pickFruitTargetAndDir(hrp, targets)
-if not (pickedTarget and pickedTarget.part and pickedTarget.part.Parent and pickedDir) then return end
+if fruitCasLastTool ~= tool then
+fruitCasLastTool = tool
+fruitCasEquippedAt = now
+end
+if (now - fruitCasEquippedAt) < 0.12 then return end
+local gMod = getGlobalTable()
+local casFn = gMod and type(gMod.casFunc) == "function" and gMod.casFunc or nil
+if not casFn then
+if _G.J4F_DEBUG then runtime.lastFruitDebug = "no_casfunc:" .. tostring(tool.Name) end
+return
+end
+if fruitCasInFlight then
+if (now - fruitCasInFlightSince) > 2.5 then
+fruitCasInFlight = false
+else
+return
+end
+end
+if gMod.busy and gMod.busy ~= false then return end
+local busyVal = c:FindFirstChild("Busy")
+if busyVal and busyVal.Value == true then return end
+local stunVal = c:FindFirstChild("Stun")
+if stunVal and tonumber(stunVal.Value) and stunVal.Value > 0 then return end
+local holdVal = tool:FindFirstChild("Holding")
+if holdVal and holdVal.Value == true then return end
+local cdEnd = c:GetAttribute("TAPBloxFruitCooldownClientEnd")
+if type(cdEnd) == "number" and (cdEnd - tick()) > 0.02 then return end
+local pickedTarget, _, pickedPos = pickFruitTargetAndDir(hrp, targets)
+if not (pickedTarget and pickedTarget.part and pickedTarget.part.Parent) then return end
 local aimPos = pickedPos or pickedTarget.part.Position
-runtime.fruitTapInFlight = (runtime.fruitTapInFlight or 0) + 1
-if tool.Name == "Light-Light" then
-local bowEnds = c:GetAttribute("LightBowEnds")
-if type(bowEnds) == "number" and workspace:GetServerTimeNow() < bowEnds then
-v2Event:FireServer(true)
-v2Event:FireServer(aimPos)
-task.spawn(function()
-pcall(v2Func.InvokeServer, v2Func, "TAP", "Bow", false)
-runtime.fruitTapInFlight = math.max((runtime.fruitTapInFlight or 1) - 1, 0)
-end)
-else
-runtime.fruitTapCombo = ((runtime.fruitTapCombo or 0) % 4) + 1
-local comboIdx = runtime.fruitTapCombo
-v2Event:FireServer(false)
-v2Event:FireServer(aimPos)
-task.spawn(function()
-pcall(v2Func.InvokeServer, v2Func, "TAP", pickedDir, comboIdx)
-runtime.fruitTapInFlight = math.max((runtime.fruitTapInFlight or 1) - 1, 0)
-end)
+aimFruitCasTarget(pickedTarget.part, aimPos, 0.18)
+if not fruitCasBind then
+fruitCasBind = Instance.new("BindableEvent")
 end
-elseif tool.Name == "Dark-Dark" then
-v2Event:FireServer(aimPos)
-task.spawn(function()
-pcall(v2Func.InvokeServer, v2Func, "TAP", pickedDir)
-runtime.fruitTapInFlight = math.max((runtime.fruitTapInFlight or 1) - 1, 0)
-end)
-else
-runtime.fruitTapCombo = ((runtime.fruitTapCombo or 0) % 4) + 1
-local comboIdx = runtime.fruitTapCombo
-v2Event:FireServer(aimPos)
-task.spawn(function()
-pcall(v2Func.InvokeServer, v2Func, "TAP", pickedDir, comboIdx)
-runtime.fruitTapInFlight = math.max((runtime.fruitTapInFlight or 1) - 1, 0)
-end)
-end
+local bindRef = fruitCasBind
+local fakeInput = {
+KeyCode = Enum.KeyCode.G,
+UserInputState = Enum.UserInputState.Begin,
+UserInputType = Enum.UserInputType.Keyboard,
+Position = Vector3.zero,
+Changed = bindRef.Event,
+}
+fruitCasActiveInput = fakeInput
+fruitCasInFlight = true
+fruitCasInFlightSince = now
 runtime.fruitFires = (runtime.fruitFires or 0) + 1
 if _G.J4F_DEBUG then
-runtime.lastFruitDebug = string.format("fired_v2:%s->%s", tostring(tool.Name), tostring(pickedTarget.model.Name))
+runtime.lastFruitDebug = string.format("fired_cas:%s->%s", tostring(tool.Name), tostring(pickedTarget.model.Name))
 end
+task.delay(0.05, function()
+if fakeInput.UserInputState ~= Enum.UserInputState.End then
+fakeInput.UserInputState = Enum.UserInputState.End
+if bindRef == fruitCasBind then
+pcall(function() bindRef:Fire("UserInputState") end)
+end
+end
+if fruitCasActiveInput == fakeInput then fruitCasActiveInput = nil end
+end)
+task.spawn(function()
+local okCas, errCas = pcall(casFn, "DevilFruit", Enum.UserInputState.Begin, fakeInput, Enum.KeyCode.G)
+fruitCasInFlight = false
+if not okCas and _G.J4F_DEBUG then
+runtime.lastFruitDebug = "cas_err:" .. tostring(errCas)
+end
+end)
 else
 fireCombatControllerHit(targets, tool)
 runtime.fruitFires = (runtime.fruitFires or 0) + 1
@@ -3943,6 +4008,7 @@ end
 end
 Hub.ensureGunTargetHook = ensureGunTargetHook
 function Hub.cleanupCombatHooks()
+releaseFruitCasState(true)
 _G.J4F_GUN_SHOOT_DISPATCH = nil
 local okCU, cu = pcall(function()
 local mod = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("CombatUtil")
@@ -4193,6 +4259,7 @@ elseif not cfg.auraFruitEnabled and runtime.fruitConnection then
 pcall(function() runtime.fruitConnection:Disconnect() end)
 runtime.fruitConnection = nil
 runtime.fruitClusterAnchor = nil
+releaseFruitCasState(false)
 applyFastM1()
 end
 if not cfg.auraEnabled and not cfg.auraFruitEnabled then
@@ -13907,7 +13974,7 @@ SecClickAtk:CfgToggle("clickFastAttackEnabled", "Bat Click Fast Attack (Tu Bam N
 SecClickAtk:CfgSlider("clickFastAttackRange", "Tam Danh Click Fast Attack", 25, 500, 5)
 SecClickAtk:CfgSlider("clickFastAttackBurst", "So Don Moi Lan Click (Burst)", 1, 3, 1)
 local SecFruit = TabCombat:Section("Aura Fruit (M1 Trai)")
-SecFruit:CfgToggle("auraFruitEnabled", "Aura Fruit (M1 Trai Ac Quy)", "Ho tro LeftClickRemote + MovesetV2 (Light/Dark) + CombatController, map FruitTAPCooldown = 0.95", Hub.syncCombatConnections)
+SecFruit:CfgToggle("auraFruitEnabled", "Aura Fruit (M1 Trai Ac Quy)", "Ho tro LeftClickRemote + MovesetV2 (casFunc tu dong moi trai nhu Ice/Light/Dark...) + CombatController, map FruitTAPCooldown = 0.95", Hub.syncCombatConnections)
 SecFruit:CfgToggle("autoEquipFruit", "Tu Cam Trai Truoc Khi Danh")
 SecFruit:CfgSlider("auraFruitRadius", "Aura Fruit Range", 20, 600, 10)
 SecFruit:CfgSlider("auraFruitDelay", "Aura Fruit Delay (giay)", 0.035, 2.0, 0.005, "Toi thieu 0.035s (thap hon server se drop don)", nil, { Float = true, MinClamp = 0.035 })
