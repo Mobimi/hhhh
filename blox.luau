@@ -565,7 +565,7 @@ clickFastAttackRange = 80,
 clickFastAttackBurst = 2,
 auraFruitEnabled = false,
 autoEquipFruit = false,
-auraFruitRadius = 500,
+auraFruitRadius = 150,
 auraFruitDelay = 0.04,
 fruitAimMode = "Auto (Ngang + 3D)",
 fruitSelectedSkill = 1,
@@ -1266,6 +1266,10 @@ if key == "auraRadius" and type(rawVal) == "number" then
 cfg.auraRadius = math.clamp(rawVal, 15, 500)
 return
 end
+if key == "auraFruitRadius" and type(rawVal) == "number" then
+cfg.auraFruitRadius = math.clamp(rawVal, 20, 150)
+return
+end
 if key == "auraDelay" and type(rawVal) == "number" then
 cfg.auraDelay = math.clamp(rawVal, 0.05, 1.0)
 return
@@ -1433,6 +1437,7 @@ runtime.savedFarmSnapshot = nil
 end
 cfg.pvpShowFov = false
 cfg.auraRadius = math.clamp(tonumber(cfg.auraRadius) or 500, 15, 500)
+cfg.auraFruitRadius = math.clamp(tonumber(cfg.auraFruitRadius) or 150, 20, 150)
 cfg.auraDelay = math.clamp(tonumber(cfg.auraDelay) or 0.1, 0.05, 1.0)
 return true
 end
@@ -1452,6 +1457,7 @@ end
 cfgMgr.load(false)
 cfg.pvpShowFov = false
 cfg.auraRadius = math.clamp(tonumber(cfg.auraRadius) or 500, 15, 500)
+cfg.auraFruitRadius = math.clamp(tonumber(cfg.auraFruitRadius) or 150, 20, 150)
 cfg.auraDelay = math.clamp(tonumber(cfg.auraDelay) or 0.1, 0.05, 1.0)
 do
 local Fluent
@@ -3646,7 +3652,7 @@ runtime.fruitClusterAnchor = nil
 if _G.J4F_DEBUG then runtime.lastFruitDebug = "no_char" end
 return
 end
-local targets = getAuraTargetsCached(cfg.auraFruitRadius, cfg.auraTargetMobs, cfg.auraTargetPlayers)
+local targets = getAuraTargetsCached(math.min(cfg.auraFruitRadius or 150, 150), cfg.auraTargetMobs, cfg.auraTargetPlayers)
 if #targets == 0 then
 runtime.fruitClusterAnchor = nil
 if _G.J4F_DEBUG then runtime.lastFruitDebug = "no_target" end
@@ -13976,7 +13982,7 @@ SecClickAtk:CfgSlider("clickFastAttackBurst", "So Don Moi Lan Click (Burst)", 1,
 local SecFruit = TabCombat:Section("Aura Fruit (M1 Trai)")
 SecFruit:CfgToggle("auraFruitEnabled", "Aura Fruit (M1 Trai Ac Quy)", "Ho tro LeftClickRemote + MovesetV2 (casFunc tu dong moi trai nhu Ice/Light/Dark...) + CombatController, map FruitTAPCooldown = 0.95", Hub.syncCombatConnections)
 SecFruit:CfgToggle("autoEquipFruit", "Tu Cam Trai Truoc Khi Danh")
-SecFruit:CfgSlider("auraFruitRadius", "Aura Fruit Range", 20, 600, 10)
+SecFruit:CfgSlider("auraFruitRadius", "Aura Fruit Range (Toi da 150)", 20, 150, 5)
 SecFruit:CfgSlider("auraFruitDelay", "Aura Fruit Delay (giay)", 0.035, 2.0, 0.005, "Toi thieu 0.035s (thap hon server se drop don)", nil, { Float = true, MinClamp = 0.035 })
 SecFruit:CfgDropdown("fruitAimMode", "Huong Ban M1 Trai", { "Auto (Ngang + 3D)", "Horizontal (Ngang)", "3D Aim (Tren Cao)" })
 SecFruit:CfgToggle("fruitSweep360", "Danh Xung Quanh 360° (Truoc/Sau/2 Ben)", "Xoay vong tung nhip qua moi quai quanh nhan vat de khong bi server chan cooldown")
