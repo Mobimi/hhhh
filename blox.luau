@@ -1115,11 +1115,15 @@ cachedBlueGearPart = nil,
 cachedBlueGearIsland = nil,
 lastBlueGearScanAt = 0,
 cachedMirageHighPart = nil,
+cachedMirageGearCandidates = {},
+mirageDescConn = nil,
 cachedKitsuneIsland = nil,
+kitsuneDescConn = nil,
 cachedKitsuneEmbers = {},
 cachedKitsuneShrine = nil,
 lastKitsuneScanAt = 0,
 cachedPrehistoricIsland = nil,
+prehistoricDescConn = nil,
 cachedPrehistoricEggs = {},
 cachedPrehistoricPrompts = {},
 lastPrehistoricScanAt = 0,
@@ -3623,7 +3627,21 @@ local fruitCasInFlight = false
 local fruitCasInFlightSince = 0
 local fruitCasLastTool = nil
 local fruitCasEquippedAt = 0
+local fruitCasSeq = 0
+local fruitCasChar = nil
+local fruitCasBusyVal = nil
+local fruitCasStunVal = nil
+local fruitCasHoldTool = nil
+local fruitCasHoldVal = nil
+local fruitCasInput = {
+KeyCode = Enum.KeyCode.G,
+UserInputState = Enum.UserInputState.End,
+UserInputType = Enum.UserInputType.Keyboard,
+Position = Vector3.zero,
+Changed = nil,
+}
 local function releaseFruitCasState(destroyBind)
+fruitCasSeq += 1
 if fruitCasActiveInput and fruitCasActiveInput.UserInputState ~= Enum.UserInputState.End then
 fruitCasActiveInput.UserInputState = Enum.UserInputState.End
 if fruitCasBind then
@@ -3634,9 +3652,17 @@ fruitCasActiveInput = nil
 fruitCasInFlight = false
 fruitCasInFlightSince = 0
 fruitCasLastTool = nil
-if destroyBind and fruitCasBind then
+fruitCasChar = nil
+fruitCasBusyVal = nil
+fruitCasStunVal = nil
+fruitCasHoldTool = nil
+fruitCasHoldVal = nil
+if destroyBind then
+fruitCasInput.Changed = nil
+if fruitCasBind then
 pcall(function() fruitCasBind:Destroy() end)
 fruitCasBind = nil
+end
 end
 end
 local function aimFruitCasTarget(part, pos, holdSec)
@@ -3735,12 +3761,24 @@ return
 end
 end
 if gMod.busy and gMod.busy ~= false then return end
-local busyVal = c:FindFirstChild("Busy")
-if busyVal and busyVal.Value == true then return end
-local stunVal = c:FindFirstChild("Stun")
-if stunVal and tonumber(stunVal.Value) and stunVal.Value > 0 then return end
-local holdVal = tool:FindFirstChild("Holding")
-if holdVal and holdVal.Value == true then return end
+if fruitCasChar ~= c then
+fruitCasChar = c
+fruitCasBusyVal = c:FindFirstChild("Busy")
+fruitCasStunVal = c:FindFirstChild("Stun")
+end
+if not (fruitCasBusyVal and fruitCasBusyVal.Parent == c) then
+fruitCasBusyVal = c:FindFirstChild("Busy")
+end
+if fruitCasBusyVal and fruitCasBusyVal.Value == true then return end
+if not (fruitCasStunVal and fruitCasStunVal.Parent == c) then
+fruitCasStunVal = c:FindFirstChild("Stun")
+end
+if fruitCasStunVal and tonumber(fruitCasStunVal.Value) and fruitCasStunVal.Value > 0 then return end
+if fruitCasHoldTool ~= tool or not (fruitCasHoldVal and fruitCasHoldVal.Parent == tool) then
+fruitCasHoldTool = tool
+fruitCasHoldVal = tool:FindFirstChild("Holding")
+end
+if fruitCasHoldVal and fruitCasHoldVal.Value == true then return end
 local cdEnd = c:GetAttribute("TAPBloxFruitCooldownClientEnd")
 if type(cdEnd) == "number" and (cdEnd - tick()) > 0.02 then return end
 local pickedTarget, _, pickedPos = pickFruitTargetAndDir(hrp, targets)
@@ -3751,14 +3789,11 @@ if not fruitCasBind then
 fruitCasBind = Instance.new("BindableEvent")
 end
 local bindRef = fruitCasBind
-local fakeInput = {
-KeyCode = Enum.KeyCode.G,
-UserInputState = Enum.UserInputState.Begin,
-UserInputType = Enum.UserInputType.Keyboard,
-Position = Vector3.zero,
-Changed = bindRef.Event,
-}
-fruitCasActiveInput = fakeInput
+fruitCasSeq += 1
+local mySeq = fruitCasSeq
+fruitCasInput.Changed = bindRef.Event
+fruitCasInput.UserInputState = Enum.UserInputState.Begin
+fruitCasActiveInput = fruitCasInput
 fruitCasInFlight = true
 fruitCasInFlightSince = now
 runtime.fruitFires = (runtime.fruitFires or 0) + 1
@@ -3766,16 +3801,18 @@ if _G.J4F_DEBUG then
 runtime.lastFruitDebug = string.format("fired_cas:%s->%s", tostring(tool.Name), tostring(pickedTarget.model.Name))
 end
 task.delay(0.05, function()
-if fakeInput.UserInputState ~= Enum.UserInputState.End then
-fakeInput.UserInputState = Enum.UserInputState.End
+if fruitCasSeq == mySeq and fruitCasInput.UserInputState ~= Enum.UserInputState.End then
+fruitCasInput.UserInputState = Enum.UserInputState.End
 if bindRef == fruitCasBind then
 pcall(function() bindRef:Fire("UserInputState") end)
 end
 end
-if fruitCasActiveInput == fakeInput then fruitCasActiveInput = nil end
+if fruitCasSeq == mySeq and fruitCasActiveInput == fruitCasInput then
+fruitCasActiveInput = nil
+end
 end)
 task.spawn(function()
-local okCas, errCas = pcall(casFn, "DevilFruit", Enum.UserInputState.Begin, fakeInput, Enum.KeyCode.G)
+local okCas, errCas = pcall(casFn, "DevilFruit", Enum.UserInputState.Begin, fruitCasInput, Enum.KeyCode.G)
 fruitCasInFlight = false
 if not okCas and _G.J4F_DEBUG then
 runtime.lastFruitDebug = "cas_err:" .. tostring(errCas)
@@ -6464,6 +6501,7 @@ end
 if runtime.dungeonLoopRunning then return end
 runtime.dungeonLoopRunning = true
 task.spawn(function()
+local lastPortalSpamAt = 0
 while state.alive and cfg.autoDungeonEnabled do
 pcall(function()
 local c = getChar()
@@ -6473,6 +6511,9 @@ local dungeonMap = workspace:FindFirstChild("Map") and workspace.Map:FindFirstCh
 local enemies = (workspace:FindFirstChild("Enemies") and workspace.Enemies:GetChildren()) or {}
 local function spamAllPortals()
 if not dungeonMap or not firetouchinterest then return end
+local nowP = os.clock()
+if (nowP - lastPortalSpamAt) < 1.0 then return end
+lastPortalSpamAt = nowP
 for _, room in ipairs(dungeonMap:GetChildren()) do
 local portal = room:FindFirstChild("ExitTeleporter") or room:FindFirstChild("ExitTeleport")
 local root = portal and portal:FindFirstChild("Root")
@@ -6610,21 +6651,13 @@ local createLabelBillboard = Hub.createLabelBillboard
 local espMetaByBB = Hub.espMetaByBB
 local getActiveQuestText = Hub.getActiveQuestText
 local refreshEliteProgress = Hub.refreshEliteProgress
-function features.scanKitsuneShrine(myHRP)
-local kit = runtime.kitsune or findIsland("Kitsune Island")
-if not kit then
-runtime.cachedKitsuneIsland = nil
-runtime.cachedKitsuneShrine = nil
-table.clear(runtime.cachedKitsuneEmbers)
-return nil, nil, "Kitsune Shrine | Dang cho Kitsune Island..."
+local function disconnectField(key)
+if runtime[key] then
+pcall(function() runtime[key]:Disconnect() end)
+runtime[key] = nil
 end
-local now = os.clock()
-if runtime.cachedKitsuneIsland ~= kit or (now - (runtime.lastKitsuneScanAt or 0)) >= 2.0 then
-runtime.cachedKitsuneIsland = kit
-runtime.lastKitsuneScanAt = now
-table.clear(runtime.cachedKitsuneEmbers)
-runtime.cachedKitsuneShrine = nil
-for _, ch in ipairs(kit:GetDescendants()) do
+end
+local function classifyKitsuneDesc(ch)
 if ch:IsA("BasePart") or ch:IsA("Model") then
 local n = ch.Name:lower()
 if n:find("azureember") or n:find("embertemplate") or n:find("blueember") then
@@ -6634,6 +6667,29 @@ runtime.cachedKitsuneShrine = ch
 end
 end
 end
+function features.scanKitsuneShrine(myHRP)
+local kit = runtime.kitsune or findIsland("Kitsune Island")
+if not kit then
+disconnectField("kitsuneDescConn")
+runtime.cachedKitsuneIsland = nil
+runtime.cachedKitsuneShrine = nil
+table.clear(runtime.cachedKitsuneEmbers)
+return nil, nil, "Kitsune Shrine | Dang cho Kitsune Island..."
+end
+if runtime.cachedKitsuneIsland ~= kit then
+disconnectField("kitsuneDescConn")
+runtime.cachedKitsuneIsland = kit
+runtime.lastKitsuneScanAt = os.clock()
+table.clear(runtime.cachedKitsuneEmbers)
+runtime.cachedKitsuneShrine = nil
+for _, ch in ipairs(kit:GetDescendants()) do
+classifyKitsuneDesc(ch)
+end
+runtime.kitsuneDescConn = kit.DescendantAdded:Connect(function(ch)
+if state.alive and runtime.cachedKitsuneIsland == kit then
+classifyKitsuneDesc(ch)
+end
+end)
 end
 local bestEmber, bestPos, bestDist = nil, nil, math.huge
 local function checkEmber(obj)
@@ -6695,21 +6751,7 @@ return nil, kPos + Vector3.new(0, 120, 0), "Kitsune | Bay den Kitsune Island"
 end
 return nil, nil, "Kitsune | Cho Azure Ember spawn..."
 end
-function features.scanPrehistoric(myHRP)
-local pre = runtime.prehistoric or findIsland("Prehistoric Island")
-if not pre then
-runtime.cachedPrehistoricIsland = nil
-table.clear(runtime.cachedPrehistoricEggs)
-table.clear(runtime.cachedPrehistoricPrompts)
-return nil, nil, "Prehistoric | Dang cho Prehistoric Island..."
-end
-local now = os.clock()
-if runtime.cachedPrehistoricIsland ~= pre or (now - (runtime.lastPrehistoricScanAt or 0)) >= 1.5 then
-runtime.cachedPrehistoricIsland = pre
-runtime.lastPrehistoricScanAt = now
-table.clear(runtime.cachedPrehistoricEggs)
-table.clear(runtime.cachedPrehistoricPrompts)
-for _, d in ipairs(pre:GetDescendants()) do
+local function classifyPrehistoricDesc(d)
 if d:IsA("ProximityPrompt") then
 local p = d.Parent
 local pn = p and p.Name:lower() or ""
@@ -6723,6 +6765,29 @@ table.insert(runtime.cachedPrehistoricEggs, d)
 end
 end
 end
+function features.scanPrehistoric(myHRP)
+local pre = runtime.prehistoric or findIsland("Prehistoric Island")
+if not pre then
+disconnectField("prehistoricDescConn")
+runtime.cachedPrehistoricIsland = nil
+table.clear(runtime.cachedPrehistoricEggs)
+table.clear(runtime.cachedPrehistoricPrompts)
+return nil, nil, "Prehistoric | Dang cho Prehistoric Island..."
+end
+if runtime.cachedPrehistoricIsland ~= pre then
+disconnectField("prehistoricDescConn")
+runtime.cachedPrehistoricIsland = pre
+runtime.lastPrehistoricScanAt = os.clock()
+table.clear(runtime.cachedPrehistoricEggs)
+table.clear(runtime.cachedPrehistoricPrompts)
+for _, d in ipairs(pre:GetDescendants()) do
+classifyPrehistoricDesc(d)
+end
+runtime.prehistoricDescConn = pre.DescendantAdded:Connect(function(d)
+if state.alive and runtime.cachedPrehistoricIsland == pre then
+classifyPrehistoricDesc(d)
+end
+end)
 end
 if cfg.autoCollectDragonEgg then
 for i = #runtime.cachedPrehistoricEggs, 1, -1 do
@@ -7014,43 +7079,61 @@ state.flowerEspBillboards[obj] = nil
 end
 end
 end
+local function classifyMirageDesc(d)
+if d:IsA("BasePart") then
+if d.Name == "Gear" or d.Name:lower():find("bluegear") then
+table.insert(runtime.cachedMirageGearCandidates, d)
+elseif not runtime.cachedMirageHighPart and d.Name == "HighestPoint" then
+runtime.cachedMirageHighPart = d
+end
+elseif not runtime.cachedMirageHighPart and d.Name == "HighestPoint" then
+runtime.cachedMirageHighPart = d
+end
+end
 function features.findMirageBlueGear()
 local mir = runtime.mirage or findIsland("Mirage Island")
 if not mir then
+disconnectField("mirageDescConn")
 runtime.cachedBlueGearIsland = nil
 runtime.cachedBlueGearPart = nil
 runtime.cachedMirageHighPart = nil
+table.clear(runtime.cachedMirageGearCandidates)
 return nil
 end
 if runtime.cachedBlueGearIsland ~= mir then
+disconnectField("mirageDescConn")
 runtime.cachedBlueGearIsland = mir
 runtime.cachedBlueGearPart = nil
 runtime.cachedMirageHighPart = nil
-runtime.lastBlueGearScanAt = 0
+runtime.lastBlueGearScanAt = os.clock()
+table.clear(runtime.cachedMirageGearCandidates)
+for _, d in ipairs(mir:GetDescendants()) do
+classifyMirageDesc(d)
+end
+runtime.mirageDescConn = mir.DescendantAdded:Connect(function(d)
+if state.alive and runtime.cachedBlueGearIsland == mir then
+classifyMirageDesc(d)
+end
+end)
 end
 local cached = runtime.cachedBlueGearPart
 if cached and cached.Parent and cached:IsDescendantOf(mir) and cached.Transparency < 0.99 then
 return cached
 end
-local now = os.clock()
-if (now - (runtime.lastBlueGearScanAt or 0)) < 2.5 then
+runtime.cachedBlueGearPart = nil
+local cands = runtime.cachedMirageGearCandidates
+for i = #cands, 1, -1 do
+local p = cands[i]
+if p and p.Parent then
+if p.Transparency < 0.99 then
+runtime.cachedBlueGearPart = p
+return p
+end
+else
+table.remove(cands, i)
+end
+end
 return nil
-end
-runtime.lastBlueGearScanAt = now
-local foundGear = nil
-for _, d in ipairs(mir:GetDescendants()) do
-if d:IsA("BasePart") then
-if not foundGear and (d.Name == "Gear" or d.Name:lower():find("bluegear")) and d.Transparency < 0.99 then
-foundGear = d
-elseif not runtime.cachedMirageHighPart and d.Name == "HighestPoint" then
-runtime.cachedMirageHighPart = d
-end
-elseif not runtime.cachedMirageHighPart and d.Name == "HighestPoint" then
-runtime.cachedMirageHighPart = d
-end
-end
-runtime.cachedBlueGearPart = foundGear
-return foundGear
 end
 function features.updateMirageGearESP()
 if not cfg.mirageGearEspEnabled then
@@ -10772,10 +10855,16 @@ pcall(function() runtime.fishingRemoteConn:Disconnect() end)
 runtime.fishingRemoteConn = nil
 end
 if not runtime.fishingConn then
+local lastFishModeVal = nil
+local cachedFishInstant = true
 runtime.fishingConn = RunService.Heartbeat:Connect(function()
 if not state.alive or not cfg.autoFishingEnabled or runtime.presentDropOverrideActive or runtime.winterGachaOverrideActive then return end
-local curMode = tostring(cfg.autoFishMode or "Instant Minigame (Chay -> PERFECT! -> Instant)")
-local curInstant = curMode:find("Instant", 1, true) ~= nil
+local rawMode = cfg.autoFishMode
+if rawMode ~= lastFishModeVal then
+lastFishModeVal = rawMode
+cachedFishInstant = tostring(rawMode or "Instant Minigame (Chay -> PERFECT! -> Instant)"):find("Instant", 1, true) ~= nil
+end
+local curInstant = cachedFishInstant
 local fState = features.getFishingState()
 if not fState then return end
 if fState.playing then
@@ -11896,6 +11985,14 @@ end
 end
 function Hub.pruneRuntimeCaches()
 local now = os.clock()
+if runtime.autoCandySpillCache then
+for i = #runtime.autoCandySpillCache, 1, -1 do
+local entry = runtime.autoCandySpillCache[i]
+if not entry or not entry.folder or not entry.folder.Parent then
+table.remove(runtime.autoCandySpillCache, i)
+end
+end
+end
 if runtime.autoCandySkipSpills then
 for k, exp in pairs(runtime.autoCandySkipSpills) do
 if type(exp) ~= "number" or now >= exp then runtime.autoCandySkipSpills[k] = nil end
@@ -11945,13 +12042,17 @@ end
 end
 end
 if runtime.cachedKitsuneIsland and not runtime.cachedKitsuneIsland.Parent then
+if runtime.kitsuneDescConn then pcall(function() runtime.kitsuneDescConn:Disconnect() end); runtime.kitsuneDescConn = nil end
 runtime.cachedKitsuneIsland = nil; runtime.cachedKitsuneShrine = nil; table.clear(runtime.cachedKitsuneEmbers)
 end
 if runtime.cachedPrehistoricIsland and not runtime.cachedPrehistoricIsland.Parent then
+if runtime.prehistoricDescConn then pcall(function() runtime.prehistoricDescConn:Disconnect() end); runtime.prehistoricDescConn = nil end
 runtime.cachedPrehistoricIsland = nil; table.clear(runtime.cachedPrehistoricEggs); table.clear(runtime.cachedPrehistoricPrompts)
 end
 if runtime.cachedBlueGearIsland and not runtime.cachedBlueGearIsland.Parent then
-runtime.cachedBlueGearIsland = nil; runtime.cachedBlueGearPart = nil
+if runtime.mirageDescConn then pcall(function() runtime.mirageDescConn:Disconnect() end); runtime.mirageDescConn = nil end
+runtime.cachedBlueGearIsland = nil; runtime.cachedBlueGearPart = nil; runtime.cachedMirageHighPart = nil
+if runtime.cachedMirageGearCandidates then table.clear(runtime.cachedMirageGearCandidates) end
 end
 if runtime.cachedBlueGearPart and not runtime.cachedBlueGearPart.Parent then runtime.cachedBlueGearPart = nil end
 if runtime.cachedMirageHighPart and not runtime.cachedMirageHighPart.Parent then runtime.cachedMirageHighPart = nil end
@@ -13202,9 +13303,13 @@ fb.origEffects[inst] = inst.Enabled
 end
 if inst.Enabled then inst.Enabled = false end
 end
-if not fb.descConn then
-fb.descConn = workspace.DescendantAdded:Connect(function(inst)
-if not fb.active or not state.alive then return end
+fb.pendingQueue = fb.pendingQueue or {}
+table.clear(fb.pendingQueue)
+fb.pendingHead = 1
+fb.pendingTail = 0
+fb.drainActive = false
+local function processPendingInst(inst)
+if not inst or not inst.Parent then return end
 local cn = inst.ClassName
 if cn == "Clouds" then
 if disableWeather then
@@ -13214,17 +13319,58 @@ end
 return
 end
 local isTex = stripTextures and (cn == "Decal" or cn == "Texture" or cn == "SurfaceAppearance")
-if not isTex and not FPS_BOOST_CLASSES[cn] then return end
 if isTex then
 if isUnderMap(inst) then disableEffect(inst, true, true) end
 return
 end
+if not FPS_BOOST_CLASSES[cn] then return end
 if not disableWeather and isWeatherInst(inst) then return end
 if inst.Enabled then
 if not isTransientDesc(inst) and fb.origEffects[inst] == nil then
 fb.origEffects[inst] = true
 end
 inst.Enabled = false
+end
+end
+if not fb.descConn then
+fb.descConn = workspace.DescendantAdded:Connect(function(inst)
+if not fb.active or not state.alive then return end
+local cn = inst.ClassName
+local isCandidate = (cn == "Clouds")
+or (FPS_BOOST_CLASSES[cn] == true)
+or (stripTextures and (cn == "Decal" or cn == "Texture" or cn == "SurfaceAppearance"))
+if not isCandidate then return end
+local q = fb.pendingQueue
+local tail = fb.pendingTail + 1
+fb.pendingTail = tail
+q[tail] = inst
+if not fb.drainActive then
+fb.drainActive = true
+task.spawn(function()
+while fb.active and state.alive and fb.token == myToken do
+RunService.Heartbeat:Wait()
+if not fb.active or not state.alive or fb.token ~= myToken then break end
+local count = 0
+while fb.pendingHead <= fb.pendingTail and count < 100 do
+local h = fb.pendingHead
+local item = q[h]
+q[h] = nil
+fb.pendingHead = h + 1
+processPendingInst(item)
+count += 1
+end
+if fb.pendingHead > fb.pendingTail then
+table.clear(q)
+fb.pendingHead = 1
+fb.pendingTail = 0
+fb.drainActive = false
+break
+end
+end
+if fb.token == myToken then
+fb.drainActive = false
+end
+end)
 end
 end)
 end
@@ -13266,6 +13412,10 @@ end)
 else
 if fb.descConn then pcall(function() fb.descConn:Disconnect() end); fb.descConn = nil end
 if fb.lightingConn then pcall(function() fb.lightingConn:Disconnect() end); fb.lightingConn = nil end
+if fb.pendingQueue then table.clear(fb.pendingQueue) end
+fb.pendingHead = 1
+fb.pendingTail = 0
+fb.drainActive = false
 if not fb.active and fb.origGlobalShadows == nil and not fb.origWater and fb.origFastMode == nil
 and fb.origCloudsEnabled == nil and next(fb.origEffects) == nil
 and next(fb.origTextures) == nil and next(fb.origSurfaceApps) == nil then
@@ -13375,14 +13525,7 @@ if not (part and part:IsA("BasePart")) then return end
 if part.LocalTransparencyModifier ~= 1 then
 part.LocalTransparencyModifier = 1
 end
-if not fogState.partConns[part] then
 fogState.hiddenParts[part] = true
-fogState.partConns[part] = part:GetPropertyChangedSignal("LocalTransparencyModifier"):Connect(function()
-if state.origFog and state.alive and part.Parent and part.LocalTransparencyModifier ~= 1 then
-part.LocalTransparencyModifier = 1
-end
-end)
-end
 end
 local function watchFogFolder(folder)
 if not folder or fogState.watchedFolders[folder] then return end
@@ -13420,6 +13563,15 @@ end
 end
 for fx in pairs(fogState.postFX) do
 if fx and fx.Parent and fx.Enabled then fx.Enabled = false end
+end
+if fogState.hiddenParts then
+for part in pairs(fogState.hiddenParts) do
+if part and part.Parent then
+if part.LocalTransparencyModifier ~= 1 then part.LocalTransparencyModifier = 1 end
+else
+fogState.hiddenParts[part] = nil
+end
+end
 end
 end
 if not fogState.childConn then
@@ -16351,10 +16503,9 @@ _G.J4F_PVP_GUN_LOCK.part = nil; _G.J4F_PVP_GUN_LOCK.rig = nil; _G.J4F_PVP_GUN_LO
 end
 end
 if cfg.pvpSpectateEnabled and tHum and tHum.Parent then
-local cam = workspace.CurrentCamera
 if cam and cam.CameraSubject ~= tHum then pcall(function() cam.CameraSubject = tHum end) end
 elseif not cfg.pvpSpectateEnabled then
-local cam, myHum = workspace.CurrentCamera, getHum()
+local myHum = getHum()
 if cam and myHum and cam.CameraSubject ~= myHum and cam.CameraSubject and cam.CameraSubject:IsA("Humanoid") then
 pcall(function() cam.CameraSubject = myHum end)
 end
@@ -16434,6 +16585,9 @@ if runtime.masteryConnection then pcall(function() runtime.masteryConnection:Dis
 if runtime.blazeEmberConn then pcall(function() runtime.blazeEmberConn:Disconnect() end); runtime.blazeEmberConn = nil end
 if runtime.fishingConn then pcall(function() runtime.fishingConn:Disconnect() end); runtime.fishingConn = nil end
 if runtime.fishingRemoteConn then pcall(function() runtime.fishingRemoteConn:Disconnect() end); runtime.fishingRemoteConn = nil end
+if runtime.kitsuneDescConn then pcall(function() runtime.kitsuneDescConn:Disconnect() end); runtime.kitsuneDescConn = nil end
+if runtime.prehistoricDescConn then pcall(function() runtime.prehistoricDescConn:Disconnect() end); runtime.prehistoricDescConn = nil end
+if runtime.mirageDescConn then pcall(function() runtime.mirageDescConn:Disconnect() end); runtime.mirageDescConn = nil end
 runtime.fishBuyBaitActive = false
 runtime.fishBuyBaitPos = nil
 runtime.fishLockReturning = false
