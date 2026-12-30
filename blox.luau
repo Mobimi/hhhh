@@ -5432,6 +5432,15 @@ if not runtime.boatFlyActive and not runtime.boatReturnActive and not runtime.se
 Hub.releaseSimRadius()
 end
 end
+local function isBossMobName(name)
+if type(name) ~= "string" or name == "" then return false end
+return name:find("[Boss]", 1, true) ~= nil
+or name:find("[Raid Boss]", 1, true) ~= nil
+or name:find("Cake Prince", 1, true) ~= nil
+or name:find("Dough King", 1, true) ~= nil
+or (Hub.isEliteBossName ~= nil and Hub.isEliteBossName(name))
+end
+Hub.isBossMobName = isBossMobName
 local function bringNearbyMobs(targetPos)
 if not cfg.bringMobEnabled or not targetPos then
 if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
@@ -5452,7 +5461,7 @@ local now = os.clock()
 if now - (runtime.lastBringScanAt or 0) >= 0.15 then
 runtime.lastBringScanAt = now
 for _, e in ipairs(enemies:GetChildren()) do
-if e:IsA("Model") and not e.Name:find("%[Boss%]") and e.Name ~= "PropHitboxPlaceholder" then
+if e:IsA("Model") and not isBossMobName(e.Name) and e.Name ~= "PropHitboxPlaceholder" then
 local existing = runtime.broughtMobs[e]
 local eHRP = (existing and existing.hrp and existing.hrp.Parent == e) and existing.hrp or e:FindFirstChild("HumanoidRootPart")
 local eHum = (existing and existing.hum and existing.hum.Parent == e) and existing.hum or e:FindFirstChildOfClass("Humanoid")
@@ -15739,7 +15748,7 @@ runtime.farmMobStableAt = 0
 end
 local xOff = (isMob and not isSeaEvt) and math.clamp(tonumber(cfg.farmOffsetX) or 0, -18, 18) or 0
 stepMoveTowards(hrp, Vector3.new(tPos.X + xOff, baseY + yOff, tPos.Z), cfg.tweenSpeed, dt, isMob)
-if isMob and not isSeaEvt and not Hub.isEliteBossName(farmTarget.Name) and not farmTarget.Name:find("%[Boss%]") and not CollectionService:HasTag(farmTarget, "ChristmasGiftMob") then
+if isMob and not isSeaEvt and not Hub.isBossMobName(farmTarget.Name) and not CollectionService:HasTag(farmTarget, "ChristmasGiftMob") then
 Hub.bringNearbyMobs(Vector3.new(tPos.X, baseY, tPos.Z))
 elseif runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
 Hub.releaseAllBroughtMobs()
