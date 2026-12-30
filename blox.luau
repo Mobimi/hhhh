@@ -125,6 +125,9 @@ charAttachToken = 0,
 noclipTouched = setmetatable({}, { __mode = "k" }),
 lastFoamState = nil,
 dashModified = false,
+unbreakableModified = false,
+quickReloadModified = false,
+gameFastModeSeq = 0,
 simRadiusOverridden = false,
 origSimRadius = nil,
 origMaxSimRadius = nil,
@@ -577,7 +580,13 @@ autoEquipGun = false,
 autoShootGunRange = 300,
 fastM1Enabled = false,
 fastMeleeMultiplier = 1,
+fastSwordMultiplier = 1,
 fastFruitMultiplier = 3,
+fastGunMultiplier = 1,
+unbreakableSkillEnabled = false,
+zeroSwapDelayEnabled = false,
+quickGunReloadEnabled = false,
+quickGunReloadPct = 50,
 autoSkillEnabled = false,
 autoSkillKeys = { Z = true, X = true, C = false, V = false, F = false },
 autoSkillDelay = 0.4,
@@ -711,6 +720,7 @@ autoSaveConfig = true,
 autoLoadConfig = true,
 autoLoadFarmToggles = true,
 savedTeam = "Pirates",
+autoGameFastModeEnabled = false,
 fpsBoostEnabled = false,
 fpsBoostDisableWeather = true,
 fpsBoostStripTextures = false,
@@ -826,6 +836,7 @@ auraConnection = nil,
 auraRenderConnection = nil,
 auraSteppedConnection = nil,
 clickFastConn = nil,
+zeroSwapDelayConn = nil,
 lastClickFastAt = 0,
 lastBringFruitAt = 0,
 bringFruitBlinkBusy = false,
@@ -1189,13 +1200,14 @@ end
 cfgMgr.defaults = cfgMgr.deepCopy(cfg)
 cfgMgr.PREF_KEYS = {
 "autoSaveConfig", "autoLoadConfig", "autoLoadFarmToggles", "savedTeam",
-"uiTheme", "uiTransparency", "uiAcrylic", "uiMinimizeKey", "fpsBoostEnabled", "fpsBoostDisableWeather", "fpsBoostStripTextures",
+"uiTheme", "uiTransparency", "uiAcrylic", "uiMinimizeKey", "autoGameFastModeEnabled", "fpsBoostEnabled", "fpsBoostDisableWeather", "fpsBoostStripTextures",
 "autoEquipEnabled", "autoEquipType",
 "auraTargetMobs", "auraTargetPlayers", "auraRadius", "auraDelay", "auraSpeedStyle", "auraMode",
 "clickFastAttackRange", "clickFastAttackBurst",
 "autoEquipFruit", "auraFruitRadius", "auraFruitDelay", "fruitAimMode", "fruitSelectedSkill", "fruitSweep360", "fruitClusterMode",
 "autoEquipGun", "autoShootGunRange", "autoShootGunStyle",
-"fastMeleeMultiplier", "fastFruitMultiplier",
+"fastMeleeMultiplier", "fastSwordMultiplier", "fastFruitMultiplier", "fastGunMultiplier",
+"unbreakableSkillEnabled", "zeroSwapDelayEnabled", "quickGunReloadEnabled", "quickGunReloadPct",
 "autoSkillKeys", "autoSkillDelay",
 "masteryDrainWeapon", "masteryFinishWeapon", "masteryHpThreshold", "masteryUseM1", "masterySkillKeys",
 "autoBusoEnabled", "autoObservationEnabled", "autoRaceV3Enabled", "autoActiveV4Enabled",
@@ -1285,6 +1297,14 @@ return
 end
 if key == "auraDelay" and type(rawVal) == "number" then
 cfg.auraDelay = math.clamp(rawVal, 0.05, 1.0)
+return
+end
+if (key == "fastMeleeMultiplier" or key == "fastSwordMultiplier" or key == "fastFruitMultiplier" or key == "fastGunMultiplier") and type(rawVal) == "number" then
+cfg[key] = math.clamp(math.floor(rawVal + 0.5), 1, 20)
+return
+end
+if key == "quickGunReloadPct" and type(rawVal) == "number" then
+cfg.quickGunReloadPct = math.clamp(math.floor(rawVal + 0.5), 10, 90)
 return
 end
 if key == "boatSpeedStyle" and type(rawVal) == "string" then
@@ -4065,6 +4085,10 @@ end
 Hub.ensureGunTargetHook = ensureGunTargetHook
 function Hub.cleanupCombatHooks()
 releaseFruitCasState(true)
+if runtime.zeroSwapDelayConn then
+pcall(function() runtime.zeroSwapDelayConn:Disconnect() end)
+runtime.zeroSwapDelayConn = nil
+end
 _G.J4F_GUN_SHOOT_DISPATCH = nil
 local okCU, cu = pcall(function()
 local mod = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("CombatUtil")
@@ -4258,32 +4282,63 @@ if #subTargets > 0 then fireCombatControllerHit(subTargets, nil) end
 end)
 end
 end
+local function multToTapCd(mult)
+local m = math.max(tonumber(mult) or 1, 1)
+if m <= 1 then return 0 end
+if m >= 20 then return 0.95 end
+return math.clamp(1 - (1 / m), 0, 0.95)
+end
 local function applyFastM1()
 if state.applyingCharAttr then return end
 local c = getChar()
 if not c then return end
-local atkVal, fruitCdVal
-if cfg.fastM1Enabled then
-local fruitCdAttr = math.clamp(1 - (1 / math.max(cfg.fastFruitMultiplier, 1)), 0, 0.95)
-if cfg.fastFruitMultiplier >= 5 then fruitCdAttr = 0.95 end
-atkVal = cfg.fastMeleeMultiplier
-fruitCdVal = fruitCdAttr
-elseif cfg.auraFruitEnabled then
-atkVal = 1
-fruitCdVal = 0.95
-else
-atkVal = 1
-fruitCdVal = 0
-end
+local meleeCd = cfg.fastM1Enabled and multToTapCd(cfg.fastMeleeMultiplier) or 0
+local swordCd = cfg.fastM1Enabled and multToTapCd(cfg.fastSwordMultiplier) or 0
 if cfg.clickFastAttackEnabled then
-atkVal = math.max(tonumber(atkVal) or 1, 3)
+local clickCd = multToTapCd(3)
+meleeCd = math.max(meleeCd, clickCd)
+swordCd = math.max(swordCd, clickCd)
 end
+local fruitCd = cfg.fastM1Enabled and multToTapCd(cfg.fastFruitMultiplier) or (cfg.auraFruitEnabled and 0.95 or 0)
+local gunCd = cfg.fastM1Enabled and multToTapCd(cfg.fastGunMultiplier) or 0
 state.applyingCharAttr = true
-if c:GetAttribute("AttackSpeedMultiplier") ~= atkVal then
-c:SetAttribute("AttackSpeedMultiplier", atkVal)
+if c:GetAttribute("AttackSpeedMultiplier") ~= 1 then
+c:SetAttribute("AttackSpeedMultiplier", 1)
 end
-if c:GetAttribute("FruitTAPCooldown") ~= fruitCdVal then
-c:SetAttribute("FruitTAPCooldown", fruitCdVal)
+if c:GetAttribute("MeleeTAPCooldown") ~= meleeCd then
+c:SetAttribute("MeleeTAPCooldown", meleeCd)
+end
+if c:GetAttribute("SwordTAPCooldown") ~= swordCd then
+c:SetAttribute("SwordTAPCooldown", swordCd)
+end
+if c:GetAttribute("FruitTAPCooldown") ~= fruitCd then
+c:SetAttribute("FruitTAPCooldown", fruitCd)
+end
+if c:GetAttribute("GunTAPCooldown") ~= gunCd then
+c:SetAttribute("GunTAPCooldown", gunCd)
+end
+if cfg.unbreakableSkillEnabled then
+if c:GetAttribute("UnbreakableAll") ~= true then
+c:SetAttribute("UnbreakableAll", true)
+end
+state.unbreakableModified = true
+elseif state.unbreakableModified then
+if c:GetAttribute("UnbreakableAll") ~= nil then
+c:SetAttribute("UnbreakableAll", nil)
+end
+state.unbreakableModified = false
+end
+if cfg.quickGunReloadEnabled then
+local qr = math.clamp(1 - (tonumber(cfg.quickGunReloadPct) or 50) / 100, 0.1, 0.95)
+if c:GetAttribute("RelicQuickReload") ~= qr then
+c:SetAttribute("RelicQuickReload", qr)
+end
+state.quickReloadModified = true
+elseif state.quickReloadModified then
+if c:GetAttribute("RelicQuickReload") ~= nil then
+c:SetAttribute("RelicQuickReload", nil)
+end
+state.quickReloadModified = false
 end
 state.applyingCharAttr = false
 end
@@ -4353,6 +4408,28 @@ elseif not cfg.clickFastAttackEnabled and runtime.clickFastConn then
 pcall(function() runtime.clickFastConn:Disconnect() end)
 runtime.clickFastConn = nil
 applyFastM1()
+end
+if cfg.zeroSwapDelayEnabled and not runtime.zeroSwapDelayConn then
+runtime.zeroSwapDelayConn = RunService.Heartbeat:Connect(function()
+local g = getGlobalTable()
+if not g then return end
+local eq = g.equipTimer
+if type(eq) == "number" and eq > 0 and eq ~= math.huge then
+g.equipTimer = 0
+end
+if not g.busy then
+local tc = g.tapCooldown
+if type(tc) == "number" then
+local rem = tc - os.clock()
+if rem > 0 and rem <= 1.0 then
+g.tapCooldown = 0
+end
+end
+end
+end)
+elseif not cfg.zeroSwapDelayEnabled and runtime.zeroSwapDelayConn then
+pcall(function() runtime.zeroSwapDelayConn:Disconnect() end)
+runtime.zeroSwapDelayConn = nil
 end
 if cfg.auraEnabled or cfg.clickFastAttackEnabled or cfg.auraFruitEnabled or cfg.autoShootGunEnabled or cfg.smartMasteryEnabled then
 local missingDirect = not (runtime.attackRemoteDirect and runtime.attackRemoteDirect.Parent and runtime.hitRemoteDirect and runtime.hitRemoteDirect.Parent)
@@ -5842,12 +5919,17 @@ state.hum = hum
 state.hrp = hrp
 Hub.refreshCharParts(c)
 local function onFastM1Attr()
-if not state.applyingCharAttr and (cfg.fastM1Enabled or cfg.auraFruitEnabled or cfg.clickFastAttackEnabled) then
+if not state.applyingCharAttr and (cfg.fastM1Enabled or cfg.auraFruitEnabled or cfg.clickFastAttackEnabled or cfg.unbreakableSkillEnabled or cfg.quickGunReloadEnabled) then
 Hub.applyFastM1()
 end
 end
 trackCharConn(c:GetAttributeChangedSignal("AttackSpeedMultiplier"):Connect(onFastM1Attr))
+trackCharConn(c:GetAttributeChangedSignal("MeleeTAPCooldown"):Connect(onFastM1Attr))
+trackCharConn(c:GetAttributeChangedSignal("SwordTAPCooldown"):Connect(onFastM1Attr))
 trackCharConn(c:GetAttributeChangedSignal("FruitTAPCooldown"):Connect(onFastM1Attr))
+trackCharConn(c:GetAttributeChangedSignal("GunTAPCooldown"):Connect(onFastM1Attr))
+trackCharConn(c:GetAttributeChangedSignal("UnbreakableAll"):Connect(onFastM1Attr))
+trackCharConn(c:GetAttributeChangedSignal("RelicQuickReload"):Connect(onFastM1Attr))
 trackCharConn(c:GetAttributeChangedSignal("SkyjumpBoost"):Connect(function()
 if not state.applyingCharAttr and cfg.infinityJumpEnabled then
 Hub.applyCharMovementAttrs(c)
@@ -5897,12 +5979,13 @@ if player.Team and (player.Team.Name == "Pirates" or player.Team.Name == "Marine
 cfg.savedTeam = player.Team.Name
 if cfgMgr and cfgMgr.scheduleSave then cfgMgr.scheduleSave() end
 end
-if cfg.auraEnabled or cfg.clickFastAttackEnabled or cfg.auraFruitEnabled or cfg.autoShootGunEnabled or cfg.smartMasteryEnabled then
+if cfg.auraEnabled or cfg.clickFastAttackEnabled or cfg.auraFruitEnabled or cfg.autoShootGunEnabled or cfg.smartMasteryEnabled or cfg.zeroSwapDelayEnabled then
 local needSync = (cfg.auraEnabled and not runtime.auraConnection)
 or (cfg.auraFruitEnabled and not runtime.fruitConnection)
 or (cfg.autoShootGunEnabled and not runtime.gunShootConnection)
 or (cfg.smartMasteryEnabled and not runtime.masteryConnection)
 or (cfg.clickFastAttackEnabled and not runtime.clickFastConn)
+or (cfg.zeroSwapDelayEnabled and not runtime.zeroSwapDelayConn)
 or not (runtime.attackRemoteDirect and runtime.attackRemoteDirect.Parent)
 if needSync and Hub.syncCombatConnections then
 Hub.syncCombatConnections()
@@ -13178,6 +13261,55 @@ local FPS_WEATHER_FOLDERS = {
 SnowPrecipitation = true, RainPrecipitation = true, AshPrecipitation = true,
 Fireflies = true, LightningCache = true,
 }
+function uiRefs.setGameFastMode(enabled)
+state.gameFastModeSeq = (state.gameFastModeSeq or 0) + 1
+local mySeq = state.gameFastModeSeq
+task.spawn(function()
+local gMod = ReplicatedStorage:FindFirstChild("Global")
+local okG, g = pcall(function() return gMod and require(gMod) or nil end)
+if not okG or type(g) ~= "table" then g = nil end
+local smMod = ReplicatedStorage:FindFirstChild("Controllers")
+and ReplicatedStorage.Controllers:FindFirstChild("UI")
+and ReplicatedStorage.Controllers.UI:FindFirstChild("SettingsMenu")
+local okSM, sm = pcall(function() return smMod and require(smMod) or nil end)
+if not okSM or type(sm) ~= "table" then sm = nil end
+local utilFolder = ReplicatedStorage:FindFirstChild("Util")
+local fmtMod = utilFolder and utilFolder:FindFirstChild("FastModeToggle")
+local vfxInst = utilFolder and utilFolder:FindFirstChild("FastModeVFX")
+if enabled == true then
+local deadline = os.clock() + 5
+while not workspace:FindFirstChild("Map") and os.clock() < deadline do
+if not state.alive or state.gameFastModeSeq ~= mySeq then return end
+task.wait(0.25)
+end
+if not state.alive or state.gameFastModeSeq ~= mySeq then return end
+local vfxOn = vfxInst and vfxInst:GetAttribute("FastMode") == true
+if g and g.FastMode == true and not vfxOn and not g.reducing then
+g.FastMode = false
+end
+if sm and type(sm.Perform) == "function" then
+pcall(sm.Perform, sm, { Type = "FastMode", On = true })
+end
+if state.alive and state.gameFastModeSeq == mySeq and g and g.FastMode ~= true and not g.reducing then
+local okFmt, fmt = pcall(function() return fmtMod and require(fmtMod) or nil end)
+if okFmt and type(fmt) == "function" then
+pcall(fmt, true)
+end
+end
+else
+if not g or g.FastMode ~= true then return end
+if sm and type(sm.Perform) == "function" then
+pcall(sm.Perform, sm, { Type = "FastMode", On = false })
+end
+if g and g.FastMode == true then
+local okFmt, fmt = pcall(function() return fmtMod and require(fmtMod) or nil end)
+if okFmt and type(fmt) == "function" then
+pcall(fmt, false)
+end
+end
+end
+end)
+end
 function uiRefs.refreshFpsBoost()
 if cfg.fpsBoostEnabled then
 uiRefs.setFpsBoost(false)
@@ -13432,11 +13564,13 @@ return
 end
 fb.active = false
 if fb.origFastMode ~= nil then
+if not cfg.autoGameFastModeEnabled then
 pcall(function()
 local gMod = ReplicatedStorage:FindFirstChild("Global")
 local g = gMod and require(gMod)
 if type(g) == "table" then g.FastMode = fb.origFastMode end
 end)
+end
 fb.origFastMode = nil
 end
 if fb.origGlobalShadows ~= nil then
@@ -13996,6 +14130,9 @@ pcall(function()
 Fluent.MinimizeKey = kc
 Window.MinimizeKey = kc
 end)
+if cfg.autoGameFastModeEnabled and uiRefs.setGameFastMode then
+uiRefs.setGameFastMode(true)
+end
 uiRefs.setFpsBoost(cfg.fpsBoostEnabled == true)
 if features.updateFishLockStatus then features.updateFishLockStatus(true) end
 uiRefs.setRemoveFog(cfg.removeFogEnabled == true)
@@ -14186,10 +14323,16 @@ end
 end)
 SecGun:CfgToggle("autoEquipGun", "Tu Cam Sung Truoc Khi Ban")
 SecGun:CfgSlider("autoShootGunRange", "Tam Tu Dong Ban Sung", 50, 600, 10)
+SecGun:CfgToggle("quickGunReloadEnabled", "Giam Thoi Gian Nap Dan Sung (RelicQuickReload)", "Rut ngan reload cho sung ban tung vien/bang dan (Acidum, Kabucha, Bizarre, Magma, Bazooka, Skull Guitar...); khong anh huong Dragonstorm", Hub.applyFastM1)
+SecGun:CfgSlider("quickGunReloadPct", "% Giam Thoi Gian Nap Dan", 10, 90, 5, "Muc giam reload phia client (toi da toi nguong server cho phep)", Hub.applyFastM1)
 local SecSkill = TabCombat:Section("Fast M1 & Auto Skill")
-SecSkill:CfgToggle("fastM1Enabled", "Fast M1 (Tang Toc M1)", nil, Hub.applyFastM1)
-SecSkill:CfgSlider("fastMeleeMultiplier", "Melee / Sword Speed Multi", 1, 5, 1, nil, Hub.applyFastM1)
-SecSkill:CfgSlider("fastFruitMultiplier", "Fruit M1 Speed Multi", 1, 5, 1, "Tang toc danh thuong Trai Ac Quy (FruitTAPCooldown)", Hub.applyFastM1)
+SecSkill:CfgToggle("fastM1Enabled", "Fast M1 (Tang Toc M1 Tach Rieng 4 He)", "Tach rieng Melee/Sword/Fruit/GunTAPCooldown (khong dung chung AttackSpeedMultiplier nen khong lam hong Dragonstorm)", Hub.applyFastM1)
+SecSkill:CfgSlider("fastMeleeMultiplier", "Melee Speed Multi (MeleeTAPCooldown)", 1, 20, 1, nil, Hub.applyFastM1)
+SecSkill:CfgSlider("fastSwordMultiplier", "Sword Speed Multi (SwordTAPCooldown)", 1, 20, 1, nil, Hub.applyFastM1)
+SecSkill:CfgSlider("fastFruitMultiplier", "Fruit M1 Speed Multi (FruitTAPCooldown)", 1, 20, 1, "Tang toc danh thuong Trai Ac Quy (FruitTAPCooldown)", Hub.applyFastM1)
+SecSkill:CfgSlider("fastGunMultiplier", "Gun Speed Multi (GunTAPCooldown)", 1, 20, 1, "Mac dinh 1x de Dragonstorm khong bi vuot tran server (0 dame); co the tang cho sung thuong", Hub.applyFastM1)
+SecSkill:CfgToggle("unbreakableSkillEnabled", "Chong Ngat Chieu Khi Gong (UnbreakableAll)", "Giu chieu Fruit/Melee/Sword khong bi cat ngang khi an damage hoac dinh stun nhe", Hub.applyFastM1)
+SecSkill:CfgToggle("zeroSwapDelayEnabled", "Bo Delay Doi Vu Khi & Noi Chieu (Zero Swap/Tap Lock)", "Xoa khoa cung 100ms khi doi vu khi & 33-350ms sau khi tung chieu de noi combo dinh tay", Hub.syncCombatConnections)
 SecSkill:CfgToggle("autoSkillEnabled", "Auto Skill Khi Co Quai Gan", "Goi truc tiep Global.casFunc (vua chat vua tung chieu) + Silent Quai rieng", function(v)
 if not v and _G.J4F_SKILL_FARM_SILENT then
 _G.J4F_SKILL_FARM_SILENT.active = false
@@ -15225,6 +15368,7 @@ pcall(function() Fluent.MinimizeKey = kc; Window.MinimizeKey = kc end)
 end
 end,
 }), function() return cfg.uiMinimizeKey end)
+SecUi:CfgToggle("autoGameFastModeEnabled", "Auto Fast Mode (Bat Fast Mode Chinh Thuc Cua Game)", "Tu dong bat Fast Mode goc cua Blox Fruits (FastModeToggle + FastModeVFX + OptimizerActor + dong bo nut Settings) moi khi vao game / rejoin", uiRefs.setGameFastMode)
 SecUi:CfgToggle("fpsBoostEnabled", "FPS Boost Pro (Update Moi)", "Bat FastMode, tat bong/nuoc dong/den/Particle/Trail/Beam/PostFX (giu nguyen Highlight & ESP)", uiRefs.setFpsBoost)
 SecUi:CfgToggle("fpsBoostDisableWeather", "FPS Boost: Tat Tuyet / Mua / Gio / May (Update Moi)", "Tat SnowPrecipitation, RainPrecipitation, Clouds & hieu ung thoi tiet", uiRefs.refreshFpsBoost)
 SecUi:CfgToggle("fpsBoostStripTextures", "FPS Boost: An SurfaceAppearance & Texture Map (Sieu Nhe)", "An 226+ SurfaceAppearance & Decal/Texture tren map de giam tai GPU toi da (co the bat lai)", uiRefs.refreshFpsBoost)
@@ -16584,6 +16728,7 @@ if runtime.auraConnection then pcall(function() runtime.auraConnection:Disconnec
 if runtime.auraRenderConnection then pcall(function() runtime.auraRenderConnection:Disconnect() end); runtime.auraRenderConnection = nil end
 if runtime.auraSteppedConnection then pcall(function() runtime.auraSteppedConnection:Disconnect() end); runtime.auraSteppedConnection = nil end
 if runtime.clickFastConn then pcall(function() runtime.clickFastConn:Disconnect() end); runtime.clickFastConn = nil end
+if runtime.zeroSwapDelayConn then pcall(function() runtime.zeroSwapDelayConn:Disconnect() end); runtime.zeroSwapDelayConn = nil end
 if runtime.fruitConnection then pcall(function() runtime.fruitConnection:Disconnect() end); runtime.fruitConnection = nil end
 runtime.fruitClusterAnchor = nil
 runtime.farmMobBaseRef = nil
@@ -16647,7 +16792,12 @@ local c = getChar()
 if c then
 pcall(function()
 c:SetAttribute("AttackSpeedMultiplier", 1)
+c:SetAttribute("MeleeTAPCooldown", 0)
+c:SetAttribute("SwordTAPCooldown", 0)
 c:SetAttribute("FruitTAPCooldown", 0)
+c:SetAttribute("GunTAPCooldown", 0)
+if state.unbreakableModified then c:SetAttribute("UnbreakableAll", nil); state.unbreakableModified = false end
+if state.quickReloadModified then c:SetAttribute("RelicQuickReload", nil); state.quickReloadModified = false end
 c:SetAttribute("SkyjumpBoost", nil)
 if state.dashModified then c:SetAttribute("DashLength", nil); state.dashModified = false end
 local h = getHum(c)
