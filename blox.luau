@@ -5534,6 +5534,39 @@ or name:find("Dough King", 1, true) ~= nil
 or (Hub.isEliteBossName ~= nil and Hub.isEliteBossName(name))
 end
 Hub.isBossMobName = isBossMobName
+local function isBossMobModel(model)
+if not model then return false end
+if isBossMobName(model.Name) then return true end
+local cid = model:GetAttribute("CaveEnemyId")
+if type(cid) == "string" and cid:find("Boss", 1, true) ~= nil then return true end
+return false
+end
+Hub.isBossMobModel = isBossMobModel
+local function hasNetOwnership(part)
+if not (part and part.Parent) or part.Anchored then return false end
+if type(isnetworkowner) ~= "function" then return true end
+local ok, owned = pcall(isnetworkowner, part)
+return ok and owned == true
+end
+local function canBringMobCandidate(model, eHRP, eHum)
+if not (model and model.Parent and eHRP and eHRP.Parent and eHum and eHum.Parent) then return false end
+if eHum.Health <= 0 or eHum:GetState() == Enum.HumanoidStateType.Dead then return false end
+if eHRP.Anchored or eHum.EvaluateStateMachine == false then return false end
+if isBossMobModel(model) or model.Name == "PropHitboxPlaceholder" or CollectionService:HasTag(model, "ChristmasGiftMob") then return false end
+if model:FindFirstChildOfClass("ForceField") ~= nil then return false end
+if model:GetAttribute("CaveEnemyView") == true or eHRP:GetAttribute("CaveEnemyPartId") ~= nil then return false end
+local caveEnemyId = model:GetAttribute("CaveEnemyId")
+if type(caveEnemyId) == "string" then
+local caveId = model:GetAttribute("CaveId")
+local myParty = player:GetAttribute("CaveDungeonParty")
+if not caveId or not myParty or caveId ~= myParty then
+return false
+end
+end
+return true
+end
+local mobileBringCandUntil = 0
+local normalBringCandUntil = 0
 local function isMobileBringMob()
 return type(cfg.bringMobStyle) == "string" and cfg.bringMobStyle:find("Di Dong", 1, true) ~= nil
 end
@@ -5602,13 +5635,15 @@ runtime.bringAnchorPos = myPos
 local now = os.clock()
 if now - (runtime.lastBringScanAt or 0) >= 0.12 then
 runtime.lastBringScanAt = now
+local hasCandidateInRange = false
 for _, e in ipairs(enemies:GetChildren()) do
-if e:IsA("Model") and not isBossMobName(e.Name) and e.Name ~= "PropHitboxPlaceholder" and not CollectionService:HasTag(e, "ChristmasGiftMob") then
+if e:IsA("Model") then
 local existing = runtime.broughtMobs[e]
 local eHRP = (existing and existing.hrp and existing.hrp.Parent == e) and existing.hrp or e:FindFirstChild("HumanoidRootPart")
 local eHum = (existing and existing.hum and existing.hum.Parent == e) and existing.hum or e:FindFirstChildOfClass("Humanoid")
-if eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
-if (eHRP.Position - myPos).Magnitude <= radius then
+if canBringMobCandidate(e, eHRP, eHum) and (eHRP.Position - myPos).Magnitude <= radius then
+hasCandidateInRange = true
+if hasNetOwnership(eHRP) then
 if not existing then
 runtime.broughtMobs[e] = {
 walkSpeed = eHum.WalkSpeed,
@@ -5624,9 +5659,15 @@ end
 end
 end
 end
+if hasCandidateInRange then
+mobileBringCandUntil = now + 0.5
 end
-if next(runtime.broughtMobs) == nil then return end
+end
+local hasBrought = next(runtime.broughtMobs) ~= nil
+if now < mobileBringCandUntil or hasBrought then
 Hub.refreshSimRadius(math.max(radius + 150, 350))
+end
+if not hasBrought then return end
 local toRelease = runtime.bringReleaseScratch
 table.clear(toRelease)
 local holdCF = CFrame.new(frontPos)
@@ -5634,8 +5675,7 @@ local maxHoldDist = radius + 35
 for model, saved in pairs(runtime.broughtMobs) do
 local eHRP = saved.hrp
 local eHum = saved.hum
-if model and model.Parent and eHRP and eHRP.Parent and eHum and eHum.Parent
-and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead
+if canBringMobCandidate(model, eHRP, eHum) and hasNetOwnership(eHRP)
 and (eHRP.Position - myPos).Magnitude <= maxHoldDist then
 if eHum.WalkSpeed ~= 0 then eHum.WalkSpeed = 0 end
 if eHum.JumpPower ~= 0 then eHum.JumpPower = 0 end
@@ -5667,17 +5707,18 @@ runtime.lastBringScanAt = 0
 end
 local anchorPos = runtime.bringAnchorPos
 local radius = cfg.bringMobRadius or 400
-Hub.refreshSimRadius(math.max((cfg.bringMobRadius or 400) + 150, 550))
 local now = os.clock()
 if now - (runtime.lastBringScanAt or 0) >= 0.15 then
 runtime.lastBringScanAt = now
+local hasCandidateInRange = false
 for _, e in ipairs(enemies:GetChildren()) do
-if e:IsA("Model") and not isBossMobName(e.Name) and e.Name ~= "PropHitboxPlaceholder" then
+if e:IsA("Model") then
 local existing = runtime.broughtMobs[e]
 local eHRP = (existing and existing.hrp and existing.hrp.Parent == e) and existing.hrp or e:FindFirstChild("HumanoidRootPart")
 local eHum = (existing and existing.hum and existing.hum.Parent == e) and existing.hum or e:FindFirstChildOfClass("Humanoid")
-if eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
-if (eHRP.Position - anchorPos).Magnitude <= radius then
+if canBringMobCandidate(e, eHRP, eHum) and (eHRP.Position - anchorPos).Magnitude <= radius then
+hasCandidateInRange = true
+if hasNetOwnership(eHRP) then
 if not existing then
 runtime.broughtMobs[e] = {
 walkSpeed = eHum.WalkSpeed,
@@ -5693,7 +5734,15 @@ end
 end
 end
 end
+if hasCandidateInRange then
+normalBringCandUntil = now + 0.5
 end
+end
+local hasBrought = next(runtime.broughtMobs) ~= nil
+if now < normalBringCandUntil or hasBrought then
+Hub.refreshSimRadius(math.max((cfg.bringMobRadius or 400) + 150, 550))
+end
+if not hasBrought then return end
 local toRelease = runtime.bringReleaseScratch
 table.clear(toRelease)
 local holdCF = CFrame.new(anchorPos)
@@ -5701,8 +5750,7 @@ local maxHoldDist = radius + 35
 for model, saved in pairs(runtime.broughtMobs) do
 local eHRP = saved.hrp
 local eHum = saved.hum
-if model and model.Parent and eHRP and eHRP.Parent and eHum and eHum.Parent
-and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead
+if canBringMobCandidate(model, eHRP, eHum) and hasNetOwnership(eHRP)
 and (eHRP.Position - anchorPos).Magnitude <= maxHoldDist then
 if eHum.WalkSpeed ~= 0 then eHum.WalkSpeed = 0 end
 if eHum.JumpPower ~= 0 then eHum.JumpPower = 0 end
@@ -16060,7 +16108,7 @@ runtime.farmMobStableAt = 0
 end
 local xOff = (isMob and not isSeaEvt) and math.clamp(tonumber(cfg.farmOffsetX) or 0, -18, 18) or 0
 stepMoveTowards(hrp, Vector3.new(tPos.X + xOff, baseY + yOff, tPos.Z), cfg.tweenSpeed, dt, isMob)
-if isMob and not isSeaEvt and not Hub.isBossMobName(farmTarget.Name) and not CollectionService:HasTag(farmTarget, "ChristmasGiftMob") then
+if isMob and not isSeaEvt and not (Hub.isBossMobModel and Hub.isBossMobModel(farmTarget) or Hub.isBossMobName(farmTarget.Name)) and not CollectionService:HasTag(farmTarget, "ChristmasGiftMob") then
 if Hub.isMobileBringMob and Hub.isMobileBringMob() then
 Hub.stepMobileBringMob(hrp)
 else
