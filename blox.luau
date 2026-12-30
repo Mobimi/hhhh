@@ -604,7 +604,10 @@ farmHeight = 15,
 farmOffsetX = 0,
 tweenSpeed = 300,
 bringMobEnabled = false,
+bringMobStyle = "Normal Bring Mob (Chi Gom Khi Farm)",
 bringMobRadius = 400,
+bringMobMobileRadius = 80,
+bringMobShowRing = true,
 autoKatakuriEnabled = false,
 autoSpawnKatakuri = false,
 autoFarmBonesEnabled = false,
@@ -1006,6 +1009,7 @@ lastBusoTry = 0,
 kenLockUntil = 0,
 bringAnchorPos = nil,
 broughtMobs = setmetatable({}, { __mode = "k" }),
+bringMobRingAdorn = nil,
 lastSimRadiusSet = 0,
 lastSimRadiusVal = 0,
 pvpLockedPlayer = nil,
@@ -1211,7 +1215,7 @@ cfgMgr.PREF_KEYS = {
 "autoSkillKeys", "autoSkillDelay",
 "masteryDrainWeapon", "masteryFinishWeapon", "masteryHpThreshold", "masteryUseM1", "masterySkillKeys",
 "autoBusoEnabled", "autoObservationEnabled", "autoRaceV3Enabled", "autoActiveV4Enabled",
-"farmHeight", "farmOffsetX", "tweenSpeed", "bringMobEnabled", "bringMobRadius",
+"farmHeight", "farmOffsetX", "tweenSpeed", "bringMobEnabled", "bringMobStyle", "bringMobRadius", "bringMobMobileRadius", "bringMobShowRing",
 "autoSpawnKatakuri", "autoTradeBonesEnabled", "autoBossHopEnabled", "customBossEnabled", "selectedBosses",
 "autoQuestEliteEnabled", "autoEliteHopEnabled",
 "selectedMaterial", "autoChestAllStyle", "autoChestStopSpecial",
@@ -1305,6 +1309,18 @@ return
 end
 if key == "quickGunReloadPct" and type(rawVal) == "number" then
 cfg.quickGunReloadPct = math.clamp(math.floor(rawVal + 0.5), 10, 90)
+return
+end
+if key == "bringMobMobileRadius" and type(rawVal) == "number" then
+cfg.bringMobMobileRadius = math.clamp(math.floor(rawVal + 0.5), 20, 300)
+return
+end
+if key == "bringMobStyle" and type(rawVal) == "string" then
+if rawVal:find("Di Dong", 1, true) then
+cfg.bringMobStyle = "Bring Mob Di Dong (Vong Quanh Nhan Vat -> Truoc Mat)"
+else
+cfg.bringMobStyle = "Normal Bring Mob (Chi Gom Khi Farm)"
+end
 return
 end
 if key == "boatSpeedStyle" and type(rawVal) == "string" then
@@ -5518,6 +5534,124 @@ or name:find("Dough King", 1, true) ~= nil
 or (Hub.isEliteBossName ~= nil and Hub.isEliteBossName(name))
 end
 Hub.isBossMobName = isBossMobName
+local function isMobileBringMob()
+return type(cfg.bringMobStyle) == "string" and cfg.bringMobStyle:find("Di Dong", 1, true) ~= nil
+end
+local function syncBringMobRing()
+local hrp = getHRP()
+local shouldShow = state.alive and cfg.bringMobEnabled and isMobileBringMob() and cfg.bringMobShowRing and hrp ~= nil
+if not shouldShow then
+if runtime.bringMobRingAdorn then
+pcall(function() runtime.bringMobRingAdorn:Destroy() end)
+runtime.bringMobRingAdorn = nil
+end
+return
+end
+local adorn = runtime.bringMobRingAdorn
+if not (adorn and adorn.Parent) then
+adorn = Instance.new("CylinderHandleAdornment")
+adorn.Name = "J4F_BringMobRing"
+adorn.AlwaysOnTop = false
+adorn.ZIndex = 1
+adorn.Height = 0.25
+adorn.Color3 = Color3.fromRGB(0, 210, 255)
+adorn.Transparency = 0.45
+local parentInst = nil
+local okH, g = pcall(function() return type(gethui) == "function" and gethui() or nil end)
+if okH and g then
+parentInst = g
+else
+local okCG, cg = pcall(function() return game:GetService("CoreGui") end)
+if okCG and cg then parentInst = cg end
+end
+adorn.Parent = parentInst or workspace.Terrain
+runtime.bringMobRingAdorn = adorn
+end
+local r = math.clamp(tonumber(cfg.bringMobMobileRadius) or 80, 20, 300)
+adorn.Adornee = hrp
+adorn.Radius = r
+adorn.InnerRadius = math.max(r - 0.8, 0)
+adorn.CFrame = CFrame.new(0, -2.6, 0) * CFrame.Angles(math.rad(90), 0, 0)
+end
+local function stepMobileBringMob(hrp)
+if not cfg.bringMobEnabled or not isMobileBringMob() or not hrp or not hrp.Parent then
+if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
+releaseAllBroughtMobs()
+end
+return
+end
+local c = hrp.Parent
+local hum = getHum(c)
+if not hum or hum.Health <= 0 or hum.Sit or hum.SeatPart ~= nil then
+if next(runtime.broughtMobs) ~= nil then
+releaseAllBroughtMobs()
+end
+return
+end
+local enemies = workspace:FindFirstChild("Enemies")
+if not enemies then return end
+local myPos = hrp.Position
+local radius = math.clamp(tonumber(cfg.bringMobMobileRadius) or 80, 20, 300)
+local lv = hrp.CFrame.LookVector
+local lx, lz = lv.X, lv.Z
+local lLen = math.sqrt(lx * lx + lz * lz)
+local fx, fz = 0, -1
+if lLen > 0.01 then fx, fz = lx / lLen, lz / lLen end
+local frontPos = Vector3.new(myPos.X + fx * 8, myPos.Y, myPos.Z + fz * 8)
+runtime.bringAnchorPos = myPos
+local now = os.clock()
+if now - (runtime.lastBringScanAt or 0) >= 0.12 then
+runtime.lastBringScanAt = now
+for _, e in ipairs(enemies:GetChildren()) do
+if e:IsA("Model") and not isBossMobName(e.Name) and e.Name ~= "PropHitboxPlaceholder" and not CollectionService:HasTag(e, "ChristmasGiftMob") then
+local existing = runtime.broughtMobs[e]
+local eHRP = (existing and existing.hrp and existing.hrp.Parent == e) and existing.hrp or e:FindFirstChild("HumanoidRootPart")
+local eHum = (existing and existing.hum and existing.hum.Parent == e) and existing.hum or e:FindFirstChildOfClass("Humanoid")
+if eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
+if (eHRP.Position - myPos).Magnitude <= radius then
+if not existing then
+runtime.broughtMobs[e] = {
+walkSpeed = eHum.WalkSpeed,
+jumpPower = eHum.JumpPower,
+hum = eHum,
+hrp = eHRP,
+}
+else
+existing.hum = eHum
+existing.hrp = eHRP
+end
+end
+end
+end
+end
+end
+if next(runtime.broughtMobs) == nil then return end
+Hub.refreshSimRadius(math.max(radius + 150, 350))
+local toRelease = runtime.bringReleaseScratch
+table.clear(toRelease)
+local holdCF = CFrame.new(frontPos)
+local maxHoldDist = radius + 35
+for model, saved in pairs(runtime.broughtMobs) do
+local eHRP = saved.hrp
+local eHum = saved.hum
+if model and model.Parent and eHRP and eHRP.Parent and eHum and eHum.Parent
+and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead
+and (eHRP.Position - myPos).Magnitude <= maxHoldDist then
+if eHum.WalkSpeed ~= 0 then eHum.WalkSpeed = 0 end
+if eHum.JumpPower ~= 0 then eHum.JumpPower = 0 end
+if eHRP.CanCollide then eHRP.CanCollide = false end
+eHRP.AssemblyLinearVelocity = Vector3.zero
+eHRP.AssemblyAngularVelocity = Vector3.zero
+eHRP.CFrame = holdCF
+else
+table.insert(toRelease, model)
+end
+end
+for _, model in ipairs(toRelease) do
+releaseMob(model)
+end
+table.clear(toRelease)
+end
 local function bringNearbyMobs(targetPos)
 if not cfg.bringMobEnabled or not targetPos then
 if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
@@ -5716,6 +5850,9 @@ end
 end)
 Hub.releaseAllBroughtMobs = releaseAllBroughtMobs
 Hub.bringNearbyMobs = bringNearbyMobs
+Hub.isMobileBringMob = isMobileBringMob
+Hub.syncBringMobRing = syncBringMobRing
+Hub.stepMobileBringMob = stepMobileBringMob
 Hub.pressKeyHold = pressKeyHold
 Hub.castSkillNative = castSkillNative
 Hub.tryActivateObservation = tryActivateObservation
@@ -5994,6 +6131,7 @@ end
 Hub.applyFastM1()
 Hub.applyCharMovementAttrs(c)
 Hub.syncWaterWalkFoam()
+if Hub.syncBringMobRing then Hub.syncBringMobRing() end
 end)
 if cfg.autoObservationEnabled then
 task.delay(1.2, function()
@@ -14154,6 +14292,8 @@ if Hub.applyCharMovementAttrs then Hub.applyCharMovementAttrs() end
 if Hub.syncWaterWalkFoam then Hub.syncWaterWalkFoam() end
 if Hub.updateBoatSpeeds then Hub.updateBoatSpeeds(true) end
 if not cfg.bringMobEnabled and Hub.releaseAllBroughtMobs then Hub.releaseAllBroughtMobs() end
+if uiRefs.updateBringMobStyleUi then uiRefs.updateBringMobStyleUi() end
+if Hub.syncBringMobRing then Hub.syncBringMobRing() end
 if not cfg.flyBoatEnabled and Hub.releaseBoat then Hub.releaseBoat() end
 if not cfg.pvpSpectateEnabled and Hub.restoreSpectateCamera then Hub.restoreSpectateCamera() end
 if not cfg.espEnabled and Hub.clearBillboardMap then Hub.clearBillboardMap(state.espBillboards) end
@@ -14581,10 +14721,38 @@ Value = { Min = 100, Max = 600, Default = cfg.tweenSpeed },
 Step = 10,
 Callback = function(v) uiRefs.setUnifiedTweenSpeed(v, uiRefs.farmTweenSlider) end,
 }), function() return cfg.tweenSpeed end)
-SecCore:CfgToggle("bringMobEnabled", "Bring Mob (Gom Quai Khi Farm)", "Giu quai mem (khong Anchor) chi khi client giu Network Ownership, tu nha khi ra xa", function(v)
+SecCore:CfgToggle("bringMobEnabled", "Bring Mob (Gom Quai)", "Giu quai mem (khong Anchor) chi khi client giu Network Ownership, tu nha khi ra xa (khong gom Boss)", function(v)
 if not v then Hub.releaseAllBroughtMobs() end
+if Hub.syncBringMobRing then Hub.syncBringMobRing() end
 end)
-SecCore:CfgSlider("bringMobRadius", "Pham Vi Gom Quai", 80, 600, 10)
+SecCore:CfgDropdown("bringMobStyle", "Kieu Bring Mob (Style)", {
+"Normal Bring Mob (Chi Gom Khi Farm)",
+"Bring Mob Di Dong (Vong Quanh Nhan Vat -> Truoc Mat)",
+}, "Normal: chi gom khi bat Auto Farm | Di Dong: quai buoc vao vong quanh nhan vat tu gom truoc mat (chay ca khi khong bat farm)", function()
+Hub.releaseAllBroughtMobs()
+if uiRefs.updateBringMobStyleUi then uiRefs.updateBringMobStyleUi() end
+if Hub.syncBringMobRing then Hub.syncBringMobRing() end
+end)
+uiRefs.bringMobNormalRadiusSlider = SecCore:CfgSlider("bringMobRadius", "Pham Vi Gom Quai (Normal)", 80, 600, 10)
+uiRefs.bringMobMobileRadiusSlider = SecCore:CfgSlider("bringMobMobileRadius", "Do Rong Vong Gom Quai Di Dong", 20, 300, 5, "Ban kinh vong quanh nhan vat (studs); quai vao vong se tu gom truoc mat", function()
+if Hub.syncBringMobRing then Hub.syncBringMobRing() end
+end)
+uiRefs.bringMobShowRingToggle = SecCore:CfgToggle("bringMobShowRing", "Hien Vong Gom Quai Di Dong", "Hien vong tron mau xanh quanh chan de canh tam gom quai (0% CPU)", function()
+if Hub.syncBringMobRing then Hub.syncBringMobRing() end
+end)
+function uiRefs.updateBringMobStyleUi()
+local isMobStyle = Hub.isMobileBringMob and Hub.isMobileBringMob() or false
+if uiRefs.bringMobNormalRadiusSlider and uiRefs.bringMobNormalRadiusSlider.Raw and uiRefs.bringMobNormalRadiusSlider.Raw.Frame then
+uiRefs.bringMobNormalRadiusSlider.Raw.Frame.Visible = not isMobStyle
+end
+if uiRefs.bringMobMobileRadiusSlider and uiRefs.bringMobMobileRadiusSlider.Raw and uiRefs.bringMobMobileRadiusSlider.Raw.Frame then
+uiRefs.bringMobMobileRadiusSlider.Raw.Frame.Visible = isMobStyle
+end
+if uiRefs.bringMobShowRingToggle and uiRefs.bringMobShowRingToggle.Raw and uiRefs.bringMobShowRingToggle.Raw.Frame then
+uiRefs.bringMobShowRingToggle.Raw.Frame.Visible = isMobStyle
+end
+end
+uiRefs.updateBringMobStyleUi()
 SecCore:CfgToggle("autoSetSpawnEnabled", "Auto Set Spawn Point", "Tu luu diem hoi sinh tai dao hien tai moi 15 giay")
 local SecElite = TabFarm:Section("Elite Hunter (Diablo / Deandre / Urban)")
 uiRefs.eliteStatusPara = SecElite:Paragraph({ Title = "Trang Thai Elite Hunter", Desc = "Tien do: ... | Boss: Chua quet | Quest: Chua nhan" })
@@ -15893,7 +16061,11 @@ end
 local xOff = (isMob and not isSeaEvt) and math.clamp(tonumber(cfg.farmOffsetX) or 0, -18, 18) or 0
 stepMoveTowards(hrp, Vector3.new(tPos.X + xOff, baseY + yOff, tPos.Z), cfg.tweenSpeed, dt, isMob)
 if isMob and not isSeaEvt and not Hub.isBossMobName(farmTarget.Name) and not CollectionService:HasTag(farmTarget, "ChristmasGiftMob") then
+if Hub.isMobileBringMob and Hub.isMobileBringMob() then
+Hub.stepMobileBringMob(hrp)
+else
 Hub.bringNearbyMobs(Vector3.new(tPos.X, baseY, tPos.Z))
+end
 elseif runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
 Hub.releaseAllBroughtMobs()
 end
@@ -15912,7 +16084,9 @@ if not movedByHub then
 runtime.farmMobBaseRef = nil
 runtime.farmMobBaseY = nil
 runtime.farmMobStableAt = 0
-if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
+if cfg.bringMobEnabled and Hub.isMobileBringMob and Hub.isMobileBringMob() then
+Hub.stepMobileBringMob(hrp)
+elseif runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
 Hub.releaseAllBroughtMobs()
 end
 if not runtime.manualTrialGlide and not runtime.boatReturnActive and not state.gliding then
@@ -16770,6 +16944,7 @@ if uiRefs.setAfkRenderMode then uiRefs.setAfkRenderMode("Tat (Binh Thuong)") end
 ensureAntiGravity(getHRP(), false)
 setNoClip(false)
 Hub.releaseAllBroughtMobs()
+if runtime.bringMobRingAdorn then pcall(function() runtime.bringMobRingAdorn:Destroy() end); runtime.bringMobRingAdorn = nil end
 if Hub.releaseServerBoatTurboAssist then Hub.releaseServerBoatTurboAssist() end
 runtime.oceanGlideActive = false
 Hub.releaseBoat()
