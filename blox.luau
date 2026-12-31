@@ -141,6 +141,7 @@ origCloudsEnabled = nil,
 origEffects = setmetatable({}, { __mode = "k" }),
 origTextures = setmetatable({}, { __mode = "k" }),
 origSurfaceApps = {},
+origDragonstormFx = {},
 saStorage = nil,
 descConn = nil,
 lightingConn = nil,
@@ -13919,6 +13920,88 @@ end)
 end
 end)
 end
+local function applyDragonstormFx()
+local fx = ReplicatedStorage:FindFirstChild("FX")
+local gm1 = fx and fx:FindFirstChild("Gun_M1")
+local dsM1 = gm1 and gm1:FindFirstChild("Dragonstorm_M1")
+if not dsM1 then return false end
+fb.origDragonstormFx = fb.origDragonstormFx or {}
+local savedMap = fb.origDragonstormFx
+local explode = dsM1:FindFirstChild("Explode")
+if explode then
+local emitters = {}
+local keep = nil
+for _, d in ipairs(explode:GetDescendants()) do
+if d:IsA("ParticleEmitter") and d:GetAttribute("VfxDrop") ~= true then
+table.insert(emitters, d)
+if not keep and d.Name == "Impact" then
+keep = d
+end
+end
+end
+if not keep then
+for _, d in ipairs(emitters) do
+if (tonumber(d:GetAttribute("EmitCount")) or 0) > 0 then
+keep = d
+break
+end
+end
+end
+for _, d in ipairs(emitters) do
+if savedMap[d] == nil then
+if d == keep then
+savedMap[d] = { emitCount = d:GetAttribute("EmitCount"), lifetime = d.Lifetime }
+else
+savedMap[d] = { emitCount = d:GetAttribute("EmitCount") }
+end
+end
+pcall(function()
+if d == keep then
+d:SetAttribute("EmitCount", 1)
+d.Lifetime = NumberRange.new(0.06, 0.10)
+else
+d:SetAttribute("EmitCount", 0)
+end
+end)
+end
+end
+for _, partName in ipairs({ "MiniCrackle1", "MiniCrackle2" }) do
+local mc = dsM1:FindFirstChild(partName)
+if mc then
+for _, d in ipairs(mc:GetDescendants()) do
+if d:IsA("ParticleEmitter") then
+local isVfxDrop = (d:GetAttribute("VfxDrop") == true)
+local origEmit = (not isVfxDrop) and d:GetAttribute("EmitCount") or nil
+if savedMap[d] == nil then
+savedMap[d] = { enabled = d.Enabled, rate = d.Rate, emitCount = origEmit }
+end
+pcall(function()
+d.Enabled = false
+d.Rate = 0
+if not isVfxDrop and origEmit ~= nil then
+d:SetAttribute("EmitCount", 0)
+end
+end)
+elseif d:IsA("Trail") then
+if savedMap[d] == nil then
+savedMap[d] = { enabled = d.Enabled }
+end
+pcall(function()
+d.Enabled = false
+end)
+end
+end
+end
+end
+return true
+end
+if not applyDragonstormFx() then
+task.delay(3, function()
+if fb.active and state.alive and fb.token == myToken then
+applyDragonstormFx()
+end
+end)
+end
 task.spawn(function()
 local scanned = 0
 local mapFolder = cachedMapFolder or workspace:FindFirstChild("Map")
@@ -13963,7 +14046,8 @@ fb.pendingTail = 0
 fb.drainActive = false
 if not fb.active and fb.origGlobalShadows == nil and not fb.origWater and fb.origFastMode == nil
 and fb.origCloudsEnabled == nil and next(fb.origEffects) == nil
-and next(fb.origTextures) == nil and next(fb.origSurfaceApps) == nil then
+and next(fb.origTextures) == nil and next(fb.origSurfaceApps) == nil
+and (not fb.origDragonstormFx or next(fb.origDragonstormFx) == nil) then
 return
 end
 fb.active = false
@@ -14011,6 +14095,19 @@ if sa and origParent and origParent.Parent then
 pcall(function() sa.Parent = origParent end)
 end
 fb.origSurfaceApps[sa] = nil
+end
+if fb.origDragonstormFx then
+for inst, orig in pairs(fb.origDragonstormFx) do
+if inst and inst.Parent then
+pcall(function()
+if orig.enabled ~= nil then inst.Enabled = orig.enabled end
+if orig.rate ~= nil then inst.Rate = orig.rate end
+if orig.lifetime ~= nil then inst.Lifetime = orig.lifetime end
+if orig.emitCount ~= nil then inst:SetAttribute("EmitCount", orig.emitCount) end
+end)
+end
+fb.origDragonstormFx[inst] = nil
+end
 end
 if fb.saStorage then
 pcall(function() fb.saStorage:Destroy() end)
