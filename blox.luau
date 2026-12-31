@@ -777,6 +777,8 @@ autoTrialV4Enabled = false,
 trialV4RaceMode = "Auto Theo Toc Hien Tai",
 autoBlazeEmberEnabled = false,
 blazeEmberStyle = "Tween",
+autoDracoFireFlowerEnabled = false,
+dracoFireFlowerStyle = "Tween",
 autoDojoTrainerEnabled = false,
 autoDragonTalonV2Enabled = false,
 autoDracoUpgradeEnabled = false,
@@ -1077,6 +1079,13 @@ lastConfigStatusText = "",
 blazeEmberConn = nil,
 blazeEmberQueue = {},
 lastEmberTp = 0,
+fireFlowerWsConn = nil,
+fireFlowerFxConn = nil,
+fireFlowerQueue = {},
+fireFlowerTracked = setmetatable({}, { __mode = "k" }),
+lastFireFlowerScanAt = 0,
+lastFireFlowerTp = 0,
+fireFlowerClaimBusy = false,
 fishingConn = nil,
 fishingRemoteConn = nil,
 lastFishActionAt = 0,
@@ -1263,7 +1272,7 @@ cfgMgr.PREF_KEYS = {
 "hopRegion", "hopSortMode", "hopAutoReexec",
 "seaEventTargets", "seaEventZone", "seaEventAutoSail", "seaEventAutoReturnSeat", "seaEventSafeHeight",
 "berryCollectFilter", "berryCollectStyle", "autoBerryHop",
-"trialV4RaceMode", "blazeEmberStyle", "dracoGearBranch",
+"trialV4RaceMode", "blazeEmberStyle", "dracoFireFlowerStyle", "dracoGearBranch",
 "autoStoreGrabbedFruit", "autoHopFindFruit",
 "selectedCraftRecipe", "craftQuantity", "autoCraftEnabled",
 "selectedEnchantWeapon", "selectedEnchantScroll",
@@ -1287,7 +1296,7 @@ cfgMgr.FARM_TOGGLE_KEYS = {
 "autoRaceV2Enabled", "autoRaceV3QuestEnabled", "autoMirageGearEnabled",
 "autoSeaEventEnabled", "autoSharkAnchorEnabled", "autoBerryEnabled",
 "autoPirateRaidEnabled", "autoFactoryEnabled", "autoTrialV4Enabled",
-"autoBlazeEmberEnabled", "autoDojoTrainerEnabled", "autoDragonTalonV2Enabled", "autoDracoUpgradeEnabled",
+"autoBlazeEmberEnabled", "autoDracoFireFlowerEnabled", "autoDojoTrainerEnabled", "autoDragonTalonV2Enabled", "autoDracoUpgradeEnabled",
 "autoGrabFruitEnabled", "bringFruitEnabled", "autoBossSwordEnabled", "autoFishingEnabled", "autoBuyBaitEnabled", "fishLockPosEnabled",
 "autoFarmCandyEnabled", "autoPresentDropEnabled", "autoWinterGachaEnabled", "autoDeliverGiftsEnabled", "autoSummonKrampusEnabled", "autoKillKrampusEnabled", "autoStatEnabled",
 "islandTweenEnabled", "autoChestMirage",
@@ -2136,6 +2145,8 @@ stopSliderDrag()
 stopKeybindCapture()
 closeDropdownPopup()
 if runtime.blazeEmberConn then pcall(function() runtime.blazeEmberConn:Disconnect() end); runtime.blazeEmberConn = nil end
+if runtime.fireFlowerWsConn then pcall(function() runtime.fireFlowerWsConn:Disconnect() end); runtime.fireFlowerWsConn = nil end
+if runtime.fireFlowerFxConn then pcall(function() runtime.fireFlowerFxConn:Disconnect() end); runtime.fireFlowerFxConn = nil end
 if runtime.fishingConn then pcall(function() runtime.fishingConn:Disconnect() end); runtime.fishingConn = nil end
 if runtime.fishingRemoteConn then pcall(function() runtime.fishingRemoteConn:Disconnect() end); runtime.fishingRemoteConn = nil end
 Hub.syncNoClipConns(false)
@@ -7071,7 +7082,7 @@ local offKeys = {
 "autoSoulGuitarEnabled", "autoRaceV2Enabled", "autoRaceV3QuestEnabled", "autoMirageGearEnabled",
 "autoSeaEventEnabled", "autoSharkAnchorEnabled", "autoBerryEnabled",
 "autoPirateRaidEnabled", "autoFactoryEnabled", "autoTrialV4Enabled",
-"autoBlazeEmberEnabled", "autoDojoTrainerEnabled", "autoDragonTalonV2Enabled", "autoDracoUpgradeEnabled",
+"autoBlazeEmberEnabled", "autoDracoFireFlowerEnabled", "autoDojoTrainerEnabled", "autoDragonTalonV2Enabled", "autoDracoUpgradeEnabled",
 "autoGrabFruitEnabled", "autoBossSwordEnabled", "autoFishingEnabled",
 "autoFarmCandyEnabled", "autoPresentDropEnabled", "autoWinterGachaEnabled", "autoDeliverGiftsEnabled", "autoSummonKrampusEnabled", "autoKillKrampusEnabled",
 }
@@ -7088,6 +7099,7 @@ Hub.releaseBoat()
 runtime.seaEventBoatDriving = false
 end
 if features.syncBlazeEmberConn then features.syncBlazeEmberConn() end
+if features.syncDracoFireFlowerConn then features.syncDracoFireFlowerConn() end
 if features.syncFishingConn then features.syncFishingConn() end
 if features.stopSmartTeleport then features.stopSmartTeleport() end
 runtime.allChestTarget = nil
@@ -7135,7 +7147,7 @@ local stopToggleKeys = {
 "autoRaceV2Toggle", "autoRaceV3Toggle", "autoMirageGearToggle",
 "autoSeaEventToggle", "autoSharkAnchorToggle", "autoBerryToggle",
 "autoPirateRaidToggle", "autoFactoryToggle", "autoTrialV4Toggle",
-"autoBlazeEmberToggle", "autoDojoTrainerToggle", "autoDragonTalonV2Toggle", "autoDracoUpgradeToggle",
+"autoBlazeEmberToggle", "autoDracoFireFlowerToggle", "autoDojoTrainerToggle", "autoDragonTalonV2Toggle", "autoDracoUpgradeToggle",
 "autoGrabFruitToggle", "autoBossSwordToggle", "autoFishingToggle",
 "autoFarmCandyToggle", "autoPresentDropToggle", "autoWinterGachaToggle", "autoDeliverGiftsToggle", "autoSummonKrampusToggle", "autoKillKrampusToggle",
 }
@@ -7849,6 +7861,237 @@ table.remove(runtime.blazeEmberQueue, bestQIdx)
 end
 end
 return nil, bestPos + Vector3.new(0, 2, 0), string.format("Blaze Ember | Lum cuc lua (%dm)", math.floor(bestDist))
+end
+return nil, nil, nil
+end
+local DRACO_FIRE_FLOWER_MESH = "rbxassetid://140183986630882"
+local function isFireFlowerInstance(obj)
+if not obj or not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
+local chars = workspace:FindFirstChild("Characters")
+local enemies = workspace:FindFirstChild("Enemies")
+if (chars and obj:IsDescendantOf(chars)) or (enemies and obj:IsDescendantOf(enemies)) then
+return false
+end
+local low = obj.Name:lower()
+if low:find("plainflower", 1, true) or low:find("frost", 1, true) then
+return false
+end
+if low == "fireflower" or low == "fire flower" or low == "dracofireflower"
+or low:find("fireflower", 1, true) ~= nil
+or low:find("fire flower", 1, true) ~= nil then
+return true
+end
+if obj:IsA("MeshPart") and obj.MeshId == DRACO_FIRE_FLOWER_MESH then
+return true
+end
+if obj:IsA("Model") then
+local prim = obj.PrimaryPart
+if prim and prim:IsA("MeshPart") and prim.MeshId == DRACO_FIRE_FLOWER_MESH then
+return true
+end
+for _, ch in ipairs(obj:GetChildren()) do
+if ch:IsA("MeshPart") and (ch.MeshId == DRACO_FIRE_FLOWER_MESH or ch.Name == "DracoFireFlower") then
+return true
+end
+end
+end
+return false
+end
+local function scanFireFlowerContainers(tracked)
+local pg = player:FindFirstChildOfClass("PlayerGui")
+local roots = {
+workspace,
+workspace:FindFirstChild("_WorldOrigin"),
+pg and pg:FindFirstChild("WorldDrops") or nil,
+}
+for i = 1, 3 do
+local root = roots[i]
+if root then
+for _, ch in ipairs(root:GetChildren()) do
+if isFireFlowerInstance(ch) then
+tracked[ch] = true
+end
+end
+end
+end
+end
+function features.syncDracoFireFlowerConn()
+if state.alive and cfg.autoDracoFireFlowerEnabled then
+if not runtime.fireFlowerWsConn then
+scanFireFlowerContainers(runtime.fireFlowerTracked)
+runtime.lastFireFlowerScanAt = os.clock()
+runtime.fireFlowerWsConn = workspace.ChildAdded:Connect(function(ch)
+if state.alive and cfg.autoDracoFireFlowerEnabled and isFireFlowerInstance(ch) then
+runtime.fireFlowerTracked[ch] = true
+end
+end)
+end
+if not runtime.fireFlowerFxConn then
+local effMod = ReplicatedStorage:FindFirstChild("Effect")
+local bindable = effMod and effMod:FindFirstChild("Bindable")
+if bindable and bindable:IsA("BindableEvent") then
+runtime.fireFlowerFxConn = bindable.Event:Connect(function(action, mod, entries, meta)
+if not state.alive or not cfg.autoDracoFireFlowerEnabled then return end
+if action ~= "spawn" then return end
+local isFireFx = (typeof(mod) == "Instance" and mod.Name == "FireFlowerSpawn")
+or (type(meta) == "table" and type(meta.Name) == "string" and meta.Name:find("FireFlowerSpawn", 1, true) ~= nil)
+if isFireFx and type(entries) == "table" and typeof(entries.CFrame) == "CFrame" then
+local q = runtime.fireFlowerQueue
+if #q >= 20 then
+table.remove(q, 1)
+end
+table.insert(q, {
+pos = entries.CFrame.Position,
+expires = os.clock() + 90,
+})
+end
+end)
+end
+end
+else
+if runtime.fireFlowerWsConn then
+pcall(function() runtime.fireFlowerWsConn:Disconnect() end)
+runtime.fireFlowerWsConn = nil
+end
+if runtime.fireFlowerFxConn then
+pcall(function() runtime.fireFlowerFxConn:Disconnect() end)
+runtime.fireFlowerFxConn = nil
+end
+table.clear(runtime.fireFlowerQueue)
+table.clear(runtime.fireFlowerTracked)
+end
+end
+function features.scanDracoFireFlower(myHRP)
+features.syncDracoFireFlowerConn()
+local now = os.clock()
+local tracked = runtime.fireFlowerTracked
+if (now - (runtime.lastFireFlowerScanAt or 0)) >= 1.5 then
+runtime.lastFireFlowerScanAt = now
+scanFireFlowerContainers(tracked)
+end
+local bestPos, bestDist = nil, math.huge
+local bestObj, bestBush, bestParentName, bestAttrKey, bestQIdx = nil, nil, nil, nil, nil
+local worldPositions = {}
+for obj in pairs(tracked) do
+if not obj or not obj.Parent then
+tracked[obj] = nil
+else
+local bp = resolvePart(obj)
+if bp and bp.Parent and bp.Transparency < 1 then
+local pos = bp.Position
+table.insert(worldPositions, pos)
+local d = (myHRP.Position - pos).Magnitude
+if d < bestDist then
+bestDist = d
+bestPos = pos
+bestObj = obj
+bestBush = nil
+bestParentName = nil
+bestAttrKey = nil
+bestQIdx = nil
+end
+end
+end
+end
+for _, bush in ipairs(CollectionService:GetTagged("BerryBush")) do
+local parentModel = bush and bush.Parent
+if parentModel then
+local bushCF = parentModel:GetAttribute("CFrame")
+for attrKey, attrVal in pairs(bush:GetAttributes()) do
+if type(attrKey) == "string" and attrKey:sub(1, 12) == "_BerryCFrame"
+and type(attrVal) == "string" then
+local lowVal = attrVal:lower()
+if lowVal:find("fireflower", 1, true) or lowVal:find("fire flower", 1, true) then
+local pos = nil
+if typeof(bushCF) == "CFrame" then
+local localOff = parentModel:GetAttribute(attrKey)
+pos = (typeof(localOff) == "CFrame") and bushCF:ToWorldSpace(localOff).Position or bushCF.Position
+end
+if not pos then pos = getInstancePos(parentModel) end
+if pos then
+table.insert(worldPositions, pos)
+local d = (myHRP.Position - pos).Magnitude
+if d < bestDist then
+bestDist = d
+bestPos = pos
+bestObj = nil
+bestBush = bush
+bestParentName = parentModel.Name
+bestAttrKey = attrKey
+bestQIdx = nil
+end
+end
+end
+end
+end
+end
+end
+local q = runtime.fireFlowerQueue
+for i = #q, 1, -1 do
+local entry = q[i]
+if not entry or now > (entry.expires or 0) then
+table.remove(q, i)
+else
+local dup = false
+for j = 1, #worldPositions do
+if (worldPositions[j] - entry.pos).Magnitude <= 12 then
+dup = true
+break
+end
+end
+if not dup then
+local d = (myHRP.Position - entry.pos).Magnitude
+if d < bestDist then
+bestDist = d
+bestPos = entry.pos
+bestObj = nil
+bestBush = nil
+bestParentName = nil
+bestAttrKey = nil
+bestQIdx = i
+end
+end
+end
+end
+if bestPos then
+if cfg.dracoFireFlowerStyle == "TP" and bestDist <= 1500 and (now - (runtime.lastFireFlowerTp or 0)) >= 0.45 then
+runtime.lastFireFlowerTp = now
+myHRP.CFrame = CFrame.new(bestPos + Vector3.new(0, 2, 0))
+bestDist = 0
+end
+if bestDist <= 16 then
+if bestBush then
+if not runtime.fireFlowerClaimBusy then
+runtime.fireFlowerClaimBusy = true
+local pName, aKey, bInst = bestParentName, bestAttrKey, bestBush
+task.spawn(function()
+pcall(function()
+local claimRF = features.getNetWrapper("RF", "ClaimBerry")
+if claimRF then
+pcall(function() claimRF:InvokeServer(pName, aKey) end)
+end
+features.triggerPromptOn(bInst)
+end)
+runtime.fireFlowerClaimBusy = false
+end)
+end
+elseif bestObj then
+features.triggerPromptOn(bestObj)
+if type(firetouchinterest) == "function" then
+local bp = resolvePart(bestObj)
+if bp and bp.Parent then
+pcall(function()
+firetouchinterest(myHRP, bp, 0)
+firetouchinterest(myHRP, bp, 1)
+end)
+end
+end
+end
+if bestQIdx and bestDist <= 10 then
+table.remove(q, bestQIdx)
+end
+end
+return nil, bestPos + Vector3.new(0, 2, 0), string.format("Draco Hoa Lua | Nhat Fire Flower (%dm)", math.floor(bestDist))
 end
 return nil, nil, nil
 end
@@ -13471,6 +13714,10 @@ if cfg.autoBlazeEmberEnabled then
 m, p, lbl = features.scanBlazeEmber(myHRP)
 if m or p then return m, p, lbl end
 end
+if cfg.autoDracoFireFlowerEnabled then
+m, p, lbl = features.scanDracoFireFlower(myHRP)
+if m or p then return m, p, lbl end
+end
 if cfg.autoPirateRaidEnabled then
 m, p, lbl = features.scanPirateRaid(myHRP)
 if m or p then return m, p, lbl end
@@ -14126,6 +14373,13 @@ fb.saStorage = nil
 end
 end
 end
+local FOG_CONTAINERS = {
+Fog = true,
+FogBanks = true,
+CaveFog = true,
+WhiteoutAir = true,
+SeaRimAir = true,
+}
 function uiRefs.setRemoveFog(enabled)
 if enabled then
 if not state.origFog then
@@ -14153,6 +14407,24 @@ fogBanksWasOn = vtMod.isOn("FogBanks")
 end
 end
 end)
+local envLayer = nil
+pcall(function()
+local mods = ReplicatedStorage:FindFirstChild("Modules")
+local leMod = mods and mods:FindFirstChild("LightingEnvironment")
+if leMod then
+local le = require(leMod)
+local env = (type(le) == "table" and type(le.get) == "function") and le.get() or nil
+if env and type(env.CreateLayer) == "function" then
+envLayer = env:CreateLayer("J4F_RemoveFog", 9999999, {
+AtmosphereEnabled = false,
+Atmosphere = { Density = 0, Haze = 0, Glare = 0, Offset = 0 },
+Lighting = { FogEnd = 1e9, FogStart = 0 },
+BlurEffect = { Size = 0 },
+DepthOfFieldEffect = { FarIntensity = 0, NearIntensity = 0 },
+}, 1)
+end
+end
+end)
 state.origFog = {
 fogEnd = Lighting.FogEnd,
 fogStart = Lighting.FogStart,
@@ -14161,10 +14433,14 @@ atmos = atmosMap,
 postFX = postFX,
 vtMod = vtMod,
 fogBanksWasOn = fogBanksWasOn,
+envLayer = envLayer,
 childConn = nil,
+guiConn = nil,
 folderConns = {},
 loopToken = 0,
 hiddenParts = setmetatable({}, { __mode = "k" }),
+hiddenVfx = setmetatable({}, { __mode = "k" }),
+hiddenGuis = setmetatable({}, { __mode = "k" }),
 watchedFolders = setmetatable({}, { __mode = "k" }),
 }
 end
@@ -14174,12 +14450,27 @@ if fogState.vtMod and type(fogState.vtMod.set) == "function" then
 fogState.vtMod.set("FogBanks", false)
 end
 end)
-local function hideFogPart(part)
-if not (part and part:IsA("BasePart")) then return end
-if part.LocalTransparencyModifier ~= 1 then
-part.LocalTransparencyModifier = 1
+local function hideFogPart(inst)
+if not inst then return end
+if inst:IsA("BasePart") then
+if inst.LocalTransparencyModifier ~= 1 then
+inst.LocalTransparencyModifier = 1
 end
-fogState.hiddenParts[part] = true
+fogState.hiddenParts[inst] = true
+elseif inst:IsA("ParticleEmitter") or inst:IsA("Beam") or inst:IsA("Trail") then
+if fogState.hiddenVfx[inst] == nil then
+fogState.hiddenVfx[inst] = inst.Enabled
+end
+if inst.Enabled then inst.Enabled = false end
+end
+end
+local function hideFogGui(gui)
+if gui and gui.Name == "CaveFogHaze" and gui:IsA("LayerCollector") then
+if fogState.hiddenGuis[gui] == nil then
+fogState.hiddenGuis[gui] = gui.Enabled
+end
+if gui.Enabled then gui.Enabled = false end
+end
 end
 local function watchFogFolder(folder)
 if not folder or fogState.watchedFolders[folder] then return end
@@ -14187,27 +14478,38 @@ fogState.watchedFolders[folder] = true
 for _, ch in ipairs(folder:GetDescendants()) do
 hideFogPart(ch)
 end
-local c = folder.DescendantAdded:Connect(function(inst)
+local conn = folder.DescendantAdded:Connect(function(inst)
 if state.origFog and state.alive then hideFogPart(inst) end
 end)
-table.insert(fogState.folderConns, c)
+table.insert(fogState.folderConns, conn)
 end
-watchFogFolder(workspace:FindFirstChild("Fog"))
-watchFogFolder(workspace:FindFirstChild("FogBanks"))
+for cName in pairs(FOG_CONTAINERS) do
+watchFogFolder(workspace:FindFirstChild(cName))
+end
 if not fogState.wsChildAttached then
 fogState.wsChildAttached = true
 local wc = workspace.ChildAdded:Connect(function(ch)
 if not state.origFog or not state.alive then return end
-if ch.Name == "Fog" or ch.Name == "FogBanks" then
+if FOG_CONTAINERS[ch.Name] then
 watchFogFolder(ch)
 end
 end)
 table.insert(fogState.folderConns, wc)
 end
+local pg = player:FindFirstChildOfClass("PlayerGui")
+if pg then
+hideFogGui(pg:FindFirstChild("CaveFogHaze"))
+if not fogState.guiConn then
+fogState.guiConn = pg.ChildAdded:Connect(function(ch)
+if state.origFog and state.alive then hideFogGui(ch) end
+end)
+end
+end
 local function applyFogNow()
 if Lighting.FogEnd < 1e8 then Lighting.FogEnd = 1e9 end
 if Lighting.FogStart ~= 0 then Lighting.FogStart = 0 end
 if Lighting:GetAttribute("FakeFog") == true then Lighting:SetAttribute("FakeFog", false) end
+if not fogState.envLayer then
 for obj in pairs(fogState.atmos) do
 if obj and obj.Parent then
 if obj.Density ~= 0 then obj.Density = 0 end
@@ -14218,6 +14520,7 @@ end
 for fx in pairs(fogState.postFX) do
 if fx and fx.Parent and fx.Enabled then fx.Enabled = false end
 end
+end
 if fogState.hiddenParts then
 for part in pairs(fogState.hiddenParts) do
 if part and part.Parent then
@@ -14227,10 +14530,29 @@ fogState.hiddenParts[part] = nil
 end
 end
 end
+if fogState.hiddenVfx then
+for vfx in pairs(fogState.hiddenVfx) do
+if vfx and vfx.Parent then
+if vfx.Enabled then vfx.Enabled = false end
+else
+fogState.hiddenVfx[vfx] = nil
+end
+end
+end
+if fogState.hiddenGuis then
+for gui in pairs(fogState.hiddenGuis) do
+if gui and gui.Parent then
+if gui.Enabled then gui.Enabled = false end
+else
+fogState.hiddenGuis[gui] = nil
+end
+end
+end
 end
 if not fogState.childConn then
 fogState.childConn = Lighting.ChildAdded:Connect(function(ch)
 if not state.origFog or not state.alive then return end
+if fogState.envLayer then return end
 if ch:IsA("Atmosphere") then
 if fogState.atmos[ch] == nil then
 fogState.atmos[ch] = { density = ch.Density, haze = ch.Haze, glare = ch.Glare }
@@ -14248,15 +14570,21 @@ fogState.loopToken = (fogState.loopToken or 0) + 1
 local myFogTok = fogState.loopToken
 task.spawn(function()
 while state.alive and state.origFog == fogState and fogState.loopToken == myFogTok do
-task.wait(0.25)
+task.wait(0.5)
 if not state.alive or state.origFog ~= fogState or fogState.loopToken ~= myFogTok then break end
 pcall(applyFogNow)
 end
 end)
 elseif state.origFog then
 local fogState = state.origFog
+local hadEnvLayer = fogState.envLayer ~= nil
 fogState.loopToken = (fogState.loopToken or 0) + 1
 pcall(function() RunService:UnbindFromRenderStep("J4F_RemoveFog") end)
+if fogState.envLayer then
+pcall(function() fogState.envLayer:Destroy(0) end)
+fogState.envLayer = nil
+end
+if fogState.guiConn then pcall(function() fogState.guiConn:Disconnect() end); fogState.guiConn = nil end
 if fogState.childConn then pcall(function() fogState.childConn:Disconnect() end); fogState.childConn = nil end
 if fogState.folderConns then
 for i = 1, #fogState.folderConns do
@@ -14271,6 +14599,7 @@ end
 Lighting:SetAttribute("FakeFog", fogState.fakeFogAttr)
 Lighting.FogEnd = fogState.fogEnd
 Lighting.FogStart = fogState.fogStart
+if not hadEnvLayer then
 for obj, orig in pairs(fogState.atmos) do
 if obj and obj.Parent then
 obj.Density = orig.density
@@ -14281,10 +14610,23 @@ end
 for fx, origEnabled in pairs(fogState.postFX) do
 if fx and fx.Parent then fx.Enabled = origEnabled end
 end
+end
 if fogState.hiddenParts then
 for part in pairs(fogState.hiddenParts) do
 if part and part.Parent then part.LocalTransparencyModifier = 0 end
 fogState.hiddenParts[part] = nil
+end
+end
+if fogState.hiddenVfx then
+for vfx, origEnabled in pairs(fogState.hiddenVfx) do
+if vfx and vfx.Parent then vfx.Enabled = origEnabled end
+fogState.hiddenVfx[vfx] = nil
+end
+end
+if fogState.hiddenGuis then
+for gui, origEnabled in pairs(fogState.hiddenGuis) do
+if gui and gui.Parent then gui.Enabled = origEnabled end
+fogState.hiddenGuis[gui] = nil
 end
 end
 local fogFolder = workspace:FindFirstChild("Fog")
@@ -14674,6 +15016,7 @@ end
 if features.updateFlowerESP then features.updateFlowerESP() end
 if features.updateMirageGearESP then features.updateMirageGearESP() end
 if features.syncBlazeEmberConn then features.syncBlazeEmberConn() end
+if features.syncDracoFireFlowerConn then features.syncDracoFireFlowerConn() end
 if features.syncFishingConn then features.syncFishingConn() end
 if Hub.updateIslandESP then Hub.updateIslandESP() end
 for _, tt in ipairs({ "self", "others", "mob" }) do
@@ -15395,6 +15738,10 @@ uiRefs.autoBlazeEmberToggle = SecDragon:CfgToggle("autoBlazeEmberEnabled", "Auto
 features.syncBlazeEmberConn(); uiRefs.updateFarmStatus()
 end)
 SecDragon:CfgDropdown("blazeEmberStyle", "Kieu Lum Blaze Ember", { "Tween", "TP" })
+uiRefs.autoDracoFireFlowerToggle = SecDragon:CfgToggle("autoDracoFireFlowerEnabled", "Auto Nhat Hoa Lua (Draco Fire Flower)", "Tu dong bat & nhat Hoa Lua (Fire Flower) cho nhiem vu toc Draco V2 (chay doc lap, uu tien chen ngang Farm khi hoa spawn)", function()
+features.syncDracoFireFlowerConn(); uiRefs.updateFarmStatus()
+end)
+SecDragon:CfgDropdown("dracoFireFlowerStyle", "Kieu Nhat Hoa Lua (Draco)", { "Tween", "TP" })
 uiRefs.autoDojoTrainerToggle = SecDragon:CfgToggle("autoDojoTrainerEnabled", "Auto Nhan & Tra Quest Dojo Trainer", "Tu bay toi Dojo Trainer (Hydra) nhan va tra nhiem vu Belt/Dojo", uiRefs.updateFarmStatus)
 uiRefs.autoDragonTalonV2Toggle = SecDragon:CfgToggle("autoDragonTalonV2Enabled", "Auto Nang Cap Dragon Talon V2", "Tu giao tiep voi Dragon Talon Sage (Uzoth) khi du dieu kien", uiRefs.updateFarmStatus)
 SecDragon:CfgDropdown("dracoGearBranch", "Nhanh Gear Toc Draco", { "Alpha", "Omega" })
@@ -15938,7 +16285,7 @@ SecUi:CfgToggle("autoGameFastModeEnabled", "Auto Fast Mode (Bat Fast Mode Chinh 
 SecUi:CfgToggle("fpsBoostEnabled", "FPS Boost Pro (Update Moi)", "Bat FastMode, tat bong/nuoc dong/den/Particle/Trail/Beam/PostFX (giu nguyen Highlight & ESP)", uiRefs.setFpsBoost)
 SecUi:CfgToggle("fpsBoostDisableWeather", "FPS Boost: Tat Tuyet / Mua / Gio / May (Update Moi)", "Tat SnowPrecipitation, RainPrecipitation, Clouds & hieu ung thoi tiet", uiRefs.refreshFpsBoost)
 SecUi:CfgToggle("fpsBoostStripTextures", "FPS Boost: An SurfaceAppearance & Texture Map (Sieu Nhe)", "An 226+ SurfaceAppearance & Decal/Texture tren map de giam tai GPU toi da (co the bat lai)", uiRefs.refreshFpsBoost)
-SecUi:CfgToggle("removeFogEnabled", "Remove Fog (Ca Sea 6 / Leviathan)", "Xoa Fog, Atmosphere, FakeFog & FogBanks trong Sea Danger 1-6 (tat di se khoi phuc)", uiRefs.setRemoveFog)
+SecUi:CfgToggle("removeFogEnabled", "Remove Fog (Ca Sea 6 / Leviathan)", "Xoa Fog qua LightingEnvironment, WhiteoutAir, CaveFog, SeaRimAir, FakeFog & FogBanks trong Sea Danger 1-6 (tat di se khoi phuc)", uiRefs.setRemoveFog)
 SecUi:CfgToggle("disableDamageCounter", "Tat So Sat Thuong (Damage Counter)", "An so dame bay len de do lag khi danh quai dong", uiRefs.setDisableDamageCounter)
 SecUi:CfgDropdown("afkRenderMode", "Man Hinh AFK (Tiet Kiem GPU)", { "Tat (Binh Thuong)", "Man Hinh Den (Tiet Kiem GPU)", "Man Hinh Trang" }, "Tat 3D render de treo may sieu nhe (khong tu luu khi rejoin)", uiRefs.setAfkRenderMode, { NoAutoSave = true })
 local SecCfg = TabSettings:Section("Config & Auto Save")
@@ -16627,7 +16974,7 @@ elseif runtime.autoEliteTarget ~= nil or runtime.lastEliteMissingTime ~= 0 then
 runtime.autoEliteTarget = nil; runtime.lastEliteMissingTime = 0
 end
 do
-local anyExt = cfg.autoGrabFruitEnabled or cfg.autoBlazeEmberEnabled
+local anyExt = cfg.autoGrabFruitEnabled or cfg.autoBlazeEmberEnabled or cfg.autoDracoFireFlowerEnabled
 or cfg.autoPirateRaidEnabled or cfg.autoFactoryEnabled or cfg.autoTrialV4Enabled
 or cfg.autoFarmCandyEnabled or cfg.autoDeliverGiftsEnabled or cfg.autoSummonKrampusEnabled or cfg.autoKillKrampusEnabled
 or cfg.autoSeaEventEnabled or cfg.autoSharkAnchorEnabled or cfg.autoBerryEnabled
@@ -17328,6 +17675,8 @@ runtime.farmMobStableAt = 0
 if runtime.gunShootConnection then pcall(function() runtime.gunShootConnection:Disconnect() end); runtime.gunShootConnection = nil end
 if runtime.masteryConnection then pcall(function() runtime.masteryConnection:Disconnect() end); runtime.masteryConnection = nil end
 if runtime.blazeEmberConn then pcall(function() runtime.blazeEmberConn:Disconnect() end); runtime.blazeEmberConn = nil end
+if runtime.fireFlowerWsConn then pcall(function() runtime.fireFlowerWsConn:Disconnect() end); runtime.fireFlowerWsConn = nil end
+if runtime.fireFlowerFxConn then pcall(function() runtime.fireFlowerFxConn:Disconnect() end); runtime.fireFlowerFxConn = nil end
 if runtime.fishingConn then pcall(function() runtime.fishingConn:Disconnect() end); runtime.fishingConn = nil end
 if runtime.buyBoatPinConn then pcall(function() runtime.buyBoatPinConn:Disconnect() end); runtime.buyBoatPinConn = nil end
 if runtime.fishingRemoteConn then pcall(function() runtime.fishingRemoteConn:Disconnect() end); runtime.fishingRemoteConn = nil end
