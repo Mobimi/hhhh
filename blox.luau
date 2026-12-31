@@ -8829,7 +8829,8 @@ end
 end
 end
 local nowClk = os.clock()
-if not bestObj and (nowClk - (runtime.lastPresentFallbackScanAt or 0)) >= 1.5 then
+local doFallbackScan = (not bestObj) and ((nowClk - (runtime.lastPresentFallbackScanAt or 0)) >= 1.5)
+if doFallbackScan then
 runtime.lastPresentFallbackScanAt = nowClk
 for _, d in ipairs(Lighting:GetDescendants()) do
 if isAdornmentActive(d) then
@@ -8869,6 +8870,7 @@ end
 end
 end
 if bestObj then return bestObj, bestPart, bestPos end
+if not doFallbackScan then return nil, nil, nil end
 local containers = { workspace }
 for _, fName in ipairs(PRESENT_GIFT_FOLDERS) do
 local f = workspace:FindFirstChild(fName)
@@ -9586,7 +9588,7 @@ local crystals = runtime.cachedBlizzardCrystals
 if not (crystals and crystals.Parent) then
 local nowClk = os.clock()
 crystals = arena:FindFirstChild("BlizzardCrystals")
-if not crystals and (nowClk - (runtime.lastBlizzardCrystalScanAt or 0)) >= 1.5 then
+if not crystals and (nowClk - (runtime.lastBlizzardCrystalScanAt or 0)) >= 2.5 then
 runtime.lastBlizzardCrystalScanAt = nowClk
 crystals = workspace:FindFirstChild("BlizzardCrystals", true)
 end
@@ -12584,15 +12586,6 @@ end
 end
 end
 end
-local fogState = state.origFog
-if fogState and fogState.partConns then
-for part, conn in pairs(fogState.partConns) do
-if not part or not part:IsDescendantOf(workspace) then
-pcall(function() conn:Disconnect() end)
-fogState.partConns[part] = nil
-end
-end
-end
 if Hub.pruneCombatPools then Hub.pruneCombatPools() end
 if (now - (runtime.lastHopPruneAt or 0)) >= 300 then
 runtime.lastHopPruneAt = now
@@ -14170,7 +14163,6 @@ vtMod = vtMod,
 fogBanksWasOn = fogBanksWasOn,
 childConn = nil,
 folderConns = {},
-partConns = setmetatable({}, { __mode = "k" }),
 loopToken = 0,
 hiddenParts = setmetatable({}, { __mode = "k" }),
 watchedFolders = setmetatable({}, { __mode = "k" }),
@@ -14271,12 +14263,6 @@ for i = 1, #fogState.folderConns do
 pcall(function() fogState.folderConns[i]:Disconnect() end)
 end
 table.clear(fogState.folderConns)
-end
-if fogState.partConns then
-for p, c in pairs(fogState.partConns) do
-pcall(function() c:Disconnect() end)
-fogState.partConns[p] = nil
-end
 end
 pcall(function()
 if fogState.vtMod and type(fogState.vtMod.set) == "function" then
