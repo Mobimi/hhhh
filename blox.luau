@@ -265,6 +265,9 @@ return p and p.Position or nil
 end
 function Hub.refreshSimRadius(neededRadius, allowUnlimited)
 if not sethiddenproperty then return end
+if not allowUnlimited and (cfg.bringFruitEnabled or (cfg.bringMobEnabled and (runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil or next(runtime.bringPendingMobs) ~= nil))) then
+allowUnlimited = true
+end
 local now = os.clock()
 local targetRad = allowUnlimited and 1e9 or math.clamp(tonumber(neededRadius) or 550, 350, 1200)
 if state.simRadiusOverridden and (now - (runtime.lastSimRadiusSet or 0)) < 0.35 and (runtime.lastSimRadiusVal or 0) >= targetRad then
@@ -1852,7 +1855,7 @@ end
 local FONT_MED = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Medium, Enum.FontStyle.Normal)
 local FONT_REG = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Regular, Enum.FontStyle.Normal)
 local FONT_SEC = Font.new("rbxassetid://12187365364", Enum.FontWeight.SemiBold, Enum.FontStyle.Normal)
-local popupRoot, popupSearch, popupScroll, popupLayout, popupStroke
+local popupRoot, popupSearch, popupScroll, popupStroke
 local popupOptionPool = {}
 local activeDropdownCtrl = nil
 local function closeDropdownPopup()
@@ -1933,7 +1936,6 @@ layout.Parent = scroll
 popupRoot = root
 popupSearch = search
 popupScroll = scroll
-popupLayout = layout
 regThemeFn(function()
 if not popupRoot or not popupRoot.Parent then return end
 popupRoot.BackgroundColor3 = getThemeProp("DropdownHolder")
@@ -2067,7 +2069,6 @@ end)
 end
 end
 local toggleBtnGui
-local toggleBtnRef
 pcall(function()
 local parentGui = (type(gethui) == "function" and pcall(gethui) and gethui())
 or game:GetService("CoreGui")
@@ -2104,7 +2105,6 @@ stroke.Parent = btn
 btn.MouseButton1Click:Connect(function()
 pcall(function() Window:Minimize() end)
 end)
-toggleBtnRef = btn
 toggleBtnGui = sg
 Hub.toggleBtnGui = sg
 Hub.toggleBtnRef = btn
@@ -8208,7 +8208,7 @@ if now < (runtime.autoCandyPostBreakUntil or 0) and runtime.autoCandyPostBreakPo
 return nil, runtime.autoCandyPostBreakPos + Vector3.new(0, 8, 0), "Auto Candy | Cho quai / keo roi..."
 end
 local boxFolder = workspace:FindFirstChild("ChristmasGiftBoxes")
-local trackedValid, trackedPos, trackedDist, trackedHits = false, nil, math.huge, 0
+local trackedValid, trackedPos, trackedDist = false, nil, math.huge
 local curTarget = runtime.autoCandyTargetBox
 if curTarget and curTarget.Parent and curTarget:GetAttribute("GiftBoxState") ~= "Broken" then
 local skipUntil = runtime.autoCandySkipBoxes[curTarget]
@@ -8218,7 +8218,6 @@ if pos then
 trackedValid = true
 trackedPos = pos
 trackedDist = (myPos - pos).Magnitude
-trackedHits = tonumber(curTarget:GetAttribute("GiftBoxHits")) or 0
 end
 end
 end
@@ -9437,7 +9436,12 @@ local arena = map and map:FindFirstChild("KrampusArena")
 if arena and arena:GetAttribute("KrampusArenaState") == "Blizzard" then
 local crystals = runtime.cachedBlizzardCrystals
 if not (crystals and crystals.Parent) then
-crystals = arena:FindFirstChild("BlizzardCrystals") or workspace:FindFirstChild("BlizzardCrystals", true)
+local nowClk = os.clock()
+crystals = arena:FindFirstChild("BlizzardCrystals")
+if not crystals and (nowClk - (runtime.lastBlizzardCrystalScanAt or 0)) >= 1.5 then
+runtime.lastBlizzardCrystalScanAt = nowClk
+crystals = workspace:FindFirstChild("BlizzardCrystals", true)
+end
 runtime.cachedBlizzardCrystals = crystals
 end
 local bestCPos, bestCDist = nil, math.huge
@@ -10014,6 +10018,7 @@ ensureBoatPhysics(seat, false, true)
 setBoatShipControllerPaused(myBoat, false)
 end
 runtime.boatReturnActive = false
+return
 end)
 end
 local function updateBoatSpeeds(forceScan)
@@ -10031,7 +10036,7 @@ if not tabOpen and not cfg.flyBoatEnabled and not cfg.tpBoatEnabled and not cfg.
 return
 end
 local hum = getHum()
-local boat, seat = findActiveBoat(hum, getHRP())
+local boat, _seat = findActiveBoat(hum, getHRP())
 if boat and isServerBoat(boat) then
 setBoatStatus("Thuyen ServerSim (Update moi): Game khoa toc do & bay phia Server (chi con giu lai/mua thuyen)")
 return
@@ -13205,7 +13210,7 @@ task.spawn(function()
 pcall(function()
 local ok1, r1 = pcall(function() return commF:InvokeServer("ColorsDealer", "1") end)
 local ok2, r2 = pcall(function() return commF:InvokeServer("ColorsDealer", "2") end)
-local msg = tostring(r2 or r1 or "")
+local msg = tostring(r2 or (ok1 and r1) or "")
 if ok2 and type(r2) == "string" and (r2:lower():find("bought") or r2:lower():find("winter") or r2:lower():find("pure red") or r2:lower():find("snow white")) then
 notify("Haki Color Dealer", "Da mua mau Haki: " .. r2, nil, 5)
 if cfg.webhookEnabled and cfg.webhookEvents["Legendary Sword / Haki Dealer"] then
@@ -15340,19 +15345,22 @@ if not hrp or not commF then notify("Mua Thuyen", "Khong tim thay nhan vat hoac 
 local boatName = tostring(cfg.selectedBoatName or "Guardian")
 local dealerCF = CFrame.new(-16930, 9, 439)
 if hum and Hub.isCharacterSeated(getChar(), hum) then Hub.standFromBoat(hum) end
+if runtime.buyBoatPinConn then pcall(function() runtime.buyBoatPinConn:Disconnect() end); runtime.buyBoatPinConn = nil end
 local pinning = true
 local pinStart = os.clock()
 local pinConn
 pinConn = RunService.Heartbeat:Connect(function()
 if not pinning or not state.alive or (os.clock() - pinStart) >= 15 then
 pinning = false
-if pinConn then pcall(function() pinConn:Disconnect() end); pinConn = nil end
+if pinConn then pcall(function() pinConn:Disconnect() end) end
+if runtime.buyBoatPinConn == pinConn then runtime.buyBoatPinConn = nil end
+pinConn = nil
 return
 end
 local curHrp = getHRP()
 if curHrp then curHrp.CFrame = dealerCF; curHrp.AssemblyLinearVelocity = Vector3.zero; curHrp.AssemblyAngularVelocity = Vector3.zero end
 end)
-trackConn(pinConn)
+runtime.buyBoatPinConn = pinConn
 local bought, lastRes = false, nil
 pcall(function()
 for attempt = 1, 3 do
@@ -15366,7 +15374,9 @@ if attempt < 3 then RunService.Heartbeat:Wait() end
 end
 end)
 pinning = false
-if pinConn then pcall(function() pinConn:Disconnect() end); pinConn = nil end
+if pinConn then pcall(function() pinConn:Disconnect() end) end
+if runtime.buyBoatPinConn == pinConn then runtime.buyBoatPinConn = nil end
+pinConn = nil
 if bought then
 notify("Mua Thuyen", "Da mua thuyen: " .. boatName, "check-circle")
 else
@@ -17088,6 +17098,7 @@ if runtime.gunShootConnection then pcall(function() runtime.gunShootConnection:D
 if runtime.masteryConnection then pcall(function() runtime.masteryConnection:Disconnect() end); runtime.masteryConnection = nil end
 if runtime.blazeEmberConn then pcall(function() runtime.blazeEmberConn:Disconnect() end); runtime.blazeEmberConn = nil end
 if runtime.fishingConn then pcall(function() runtime.fishingConn:Disconnect() end); runtime.fishingConn = nil end
+if runtime.buyBoatPinConn then pcall(function() runtime.buyBoatPinConn:Disconnect() end); runtime.buyBoatPinConn = nil end
 if runtime.fishingRemoteConn then pcall(function() runtime.fishingRemoteConn:Disconnect() end); runtime.fishingRemoteConn = nil end
 if runtime.kitsuneDescConn then pcall(function() runtime.kitsuneDescConn:Disconnect() end); runtime.kitsuneDescConn = nil end
 if runtime.prehistoricDescConn then pcall(function() runtime.prehistoricDescConn:Disconnect() end); runtime.prehistoricDescConn = nil end
