@@ -5588,8 +5588,8 @@ local function canBringMobCandidate(model, eHRP, eHum)
 if not (model and model.Parent and eHRP and eHRP.Parent and eHum and eHum.Parent) then return false end
 if eHum.Health <= 0 or eHum:GetState() == Enum.HumanoidStateType.Dead then return false end
 if eHRP.Anchored or eHum.EvaluateStateMachine == false then return false end
-if isBossMobModel(model) or model.Name == "PropHitboxPlaceholder" or CollectionService:HasTag(model, "ChristmasGiftMob") then return false end
 if model:FindFirstChildOfClass("ForceField") ~= nil then return false end
+if model.Name == "PropHitboxPlaceholder" or CollectionService:HasTag(model, "ChristmasGiftMob") then return false end
 if model:GetAttribute("CaveEnemyView") == true or eHRP:GetAttribute("CaveEnemyPartId") ~= nil then return false end
 local caveEnemyId = model:GetAttribute("CaveEnemyId")
 if type(caveEnemyId) == "string" then
@@ -5655,9 +5655,28 @@ end
 end
 return parts
 end
+local function initBringEntry(model, eHRP, eHum, reuse)
+if reuse then
+reuse.hrp = eHRP
+reuse.hum = eHum
+if not reuse.collideParts then
+reuse.walkSpeed = eHum.WalkSpeed
+reuse.jumpPower = eHum.JumpPower
+reuse.collideParts = collectMobCollideParts(model, eHRP)
+end
+return reuse
+end
+return {
+walkSpeed = eHum.WalkSpeed,
+jumpPower = eHum.JumpPower,
+hum = eHum,
+hrp = eHRP,
+collideParts = collectMobCollideParts(model, eHRP),
+}
+end
 local function stepMobileBringMob(hrp)
 if not cfg.bringMobEnabled or not isMobileBringMob() or not hrp or not hrp.Parent then
-if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
+if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil or next(runtime.bringPendingMobs) ~= nil then
 releaseAllBroughtMobs()
 end
 return
@@ -5665,7 +5684,7 @@ end
 local c = hrp.Parent
 local hum = getHum(c)
 if not hum or hum.Health <= 0 or hum.Sit or hum.SeatPart ~= nil then
-if next(runtime.broughtMobs) ~= nil then
+if next(runtime.broughtMobs) ~= nil or next(runtime.bringPendingMobs) ~= nil then
 releaseAllBroughtMobs()
 end
 return
@@ -5702,6 +5721,15 @@ for _, model in ipairs(scratch) do
 releaseMob(model)
 end
 table.clear(scratch)
+for model, pend in pairs(runtime.bringPendingMobs) do
+if not canBringMobCandidate(model, pend.hrp, pend.hum) then
+table.insert(scratch, model)
+end
+end
+for _, model in ipairs(scratch) do
+runtime.bringPendingMobs[model] = nil
+end
+table.clear(scratch)
 for _, e in ipairs(enemies:GetChildren()) do
 if e:IsA("Model") then
 local existing = runtime.broughtMobs[e]
@@ -5720,13 +5748,7 @@ if canBringMobCandidate(e, eHRP, eHum) then
 if hasNetOwnership(eHRP) then
 runtime.bringPendingMobs[e] = nil
 if not existing then
-runtime.broughtMobs[e] = {
-walkSpeed = eHum.WalkSpeed,
-jumpPower = eHum.JumpPower,
-hum = eHum,
-hrp = eHRP,
-collideParts = collectMobCollideParts(e, eHRP),
-}
+runtime.broughtMobs[e] = initBringEntry(e, eHRP, eHum, pend)
 else
 existing.hum = eHum
 existing.hrp = eHRP
@@ -5735,9 +5757,8 @@ elseif not existing then
 if pend then
 pend.hrp = eHRP
 pend.hum = eHum
-if not pend.nextTry or pend.nextTry < now then pend.nextTry = now + 0.12 end
 else
-runtime.bringPendingMobs[e] = { hrp = eHRP, hum = eHum, nextTry = now + 0.12 }
+runtime.bringPendingMobs[e] = { hrp = eHRP, hum = eHum }
 end
 end
 elseif pend then
@@ -5759,19 +5780,9 @@ local ep = eHRP.Position
 local dx, dy, dz = ep.X - mx, ep.Y - my, ep.Z - mz
 if (dx * dx + dy * dy + dz * dz) > maxHoldDistSq then
 table.insert(scratch, model)
-elseif now >= (pend.nextTry or 0) then
-if hasNetOwnership(eHRP) and canBringMobCandidate(model, eHRP, eHum) then
-runtime.broughtMobs[model] = {
-walkSpeed = eHum.WalkSpeed,
-jumpPower = eHum.JumpPower,
-hum = eHum,
-hrp = eHRP,
-collideParts = collectMobCollideParts(model, eHRP),
-}
+elseif hasNetOwnership(eHRP) then
+runtime.broughtMobs[model] = initBringEntry(model, eHRP, eHum, pend)
 table.insert(scratch, model)
-else
-pend.nextTry = now + 0.12
-end
 end
 end
 end
@@ -5808,7 +5819,7 @@ eHRP.AssemblyAngularVelocity = Vector3.zero
 eHRP.CFrame = holdCF
 end
 else
-runtime.bringPendingMobs[model] = { hrp = eHRP, hum = eHum, nextTry = now + 0.25 }
+runtime.bringPendingMobs[model] = saved
 table.insert(scratch, model)
 end
 else
@@ -5825,7 +5836,7 @@ table.clear(scratch)
 end
 local function bringNearbyMobs(targetPos)
 if not cfg.bringMobEnabled or not targetPos then
-if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil then
+if runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil or next(runtime.bringPendingMobs) ~= nil then
 releaseAllBroughtMobs()
 end
 return
@@ -5838,10 +5849,34 @@ runtime.bringAnchorPos = targetPos
 runtime.lastBringScanAt = 0
 end
 local anchorPos = runtime.bringAnchorPos
+local ax, ay, az = anchorPos.X, anchorPos.Y, anchorPos.Z
 local radius = cfg.bringMobRadius or 400
+local radiusSq = radius * radius
+local maxHoldDist = radius + 35
+local maxHoldDistSq = maxHoldDist * maxHoldDist
 local now = os.clock()
+local scratch = runtime.bringReleaseScratch
 if now - (runtime.lastBringScanAt or 0) >= 0.10 then
 runtime.lastBringScanAt = now
+table.clear(scratch)
+for model, saved in pairs(runtime.broughtMobs) do
+if not canBringMobCandidate(model, saved.hrp, saved.hum) then
+table.insert(scratch, model)
+end
+end
+for _, model in ipairs(scratch) do
+releaseMob(model)
+end
+table.clear(scratch)
+for model, pend in pairs(runtime.bringPendingMobs) do
+if not canBringMobCandidate(model, pend.hrp, pend.hum) then
+table.insert(scratch, model)
+end
+end
+for _, model in ipairs(scratch) do
+runtime.bringPendingMobs[model] = nil
+end
+table.clear(scratch)
 for _, e in ipairs(enemies:GetChildren()) do
 if e:IsA("Model") then
 local existing = runtime.broughtMobs[e]
@@ -5849,19 +5884,18 @@ local pend = runtime.bringPendingMobs[e]
 local eHRP = (existing and existing.hrp and existing.hrp.Parent == e) and existing.hrp
 or (pend and pend.hrp and pend.hrp.Parent == e) and pend.hrp
 or e:FindFirstChild("HumanoidRootPart")
+if eHRP and eHRP.Parent then
+local ep = eHRP.Position
+local dx, dy, dz = ep.X - ax, ep.Y - ay, ep.Z - az
+if (dx * dx + dy * dy + dz * dz) <= radiusSq then
 local eHum = (existing and existing.hum and existing.hum.Parent == e) and existing.hum
 or (pend and pend.hum and pend.hum.Parent == e) and pend.hum
 or e:FindFirstChildOfClass("Humanoid")
-if canBringMobCandidate(e, eHRP, eHum) and (eHRP.Position - anchorPos).Magnitude <= radius then
+if canBringMobCandidate(e, eHRP, eHum) then
 if hasNetOwnership(eHRP) then
 runtime.bringPendingMobs[e] = nil
 if not existing then
-runtime.broughtMobs[e] = {
-walkSpeed = eHum.WalkSpeed,
-jumpPower = eHum.JumpPower,
-hum = eHum,
-hrp = eHRP,
-}
+runtime.broughtMobs[e] = initBringEntry(e, eHRP, eHum, pend)
 else
 existing.hum = eHum
 existing.hrp = eHRP
@@ -5874,25 +5908,29 @@ else
 runtime.bringPendingMobs[e] = { hrp = eHRP, hum = eHum }
 end
 end
+elseif pend then
+runtime.bringPendingMobs[e] = nil
 end
 end
 end
 end
-local maxHoldDist = radius + 35
-local scratch = runtime.bringReleaseScratch
+end
+end
 table.clear(scratch)
 for model, pend in pairs(runtime.bringPendingMobs) do
 local eHRP, eHum = pend.hrp, pend.hum
-if not canBringMobCandidate(model, eHRP, eHum) or (eHRP.Position - anchorPos).Magnitude > maxHoldDist then
+if not (model and model.Parent and eHRP and eHRP.Parent and eHum and eHum.Parent)
+or eHum.Health <= 0 or eHRP.Anchored then
+table.insert(scratch, model)
+else
+local ep = eHRP.Position
+local dx, dy, dz = ep.X - ax, ep.Y - ay, ep.Z - az
+if (dx * dx + dy * dy + dz * dz) > maxHoldDistSq then
 table.insert(scratch, model)
 elseif hasNetOwnership(eHRP) then
-runtime.broughtMobs[model] = {
-walkSpeed = eHum.WalkSpeed,
-jumpPower = eHum.JumpPower,
-hum = eHum,
-hrp = eHRP,
-}
+runtime.broughtMobs[model] = initBringEntry(model, eHRP, eHum, pend)
 table.insert(scratch, model)
+end
 end
 end
 for _, model in ipairs(scratch) do
@@ -5904,16 +5942,33 @@ local holdCF = CFrame.new(anchorPos)
 for model, saved in pairs(runtime.broughtMobs) do
 local eHRP = saved.hrp
 local eHum = saved.hum
-if canBringMobCandidate(model, eHRP, eHum) and (eHRP.Position - anchorPos).Magnitude <= maxHoldDist then
+if model and model.Parent and eHRP and eHRP.Parent and eHum and eHum.Parent
+and eHum.Health > 0 and not eHRP.Anchored then
+local ep = eHRP.Position
+local dx, dy, dz = ep.X - ax, ep.Y - ay, ep.Z - az
+if (dx * dx + dy * dy + dz * dz) <= maxHoldDistSq then
 if hasNetOwnership(eHRP) then
 if eHum.WalkSpeed ~= 0 then eHum.WalkSpeed = 0 end
 if eHum.JumpPower ~= 0 then eHum.JumpPower = 0 end
-if eHRP.CanCollide then eHRP.CanCollide = false end
+if saved.collideParts then
+for _, p in ipairs(saved.collideParts) do
+if p and p.Parent and p.CanCollide then p.CanCollide = false end
+end
+elseif eHRP.CanCollide then
+eHRP.CanCollide = false
+end
+local vel = eHRP.AssemblyLinearVelocity
+if (dx * dx + dy * dy + dz * dz) > 0.16
+or (vel.X * vel.X + vel.Y * vel.Y + vel.Z * vel.Z) > 1 then
 eHRP.AssemblyLinearVelocity = Vector3.zero
 eHRP.AssemblyAngularVelocity = Vector3.zero
 eHRP.CFrame = holdCF
+end
 else
-runtime.bringPendingMobs[model] = { hrp = eHRP, hum = eHum }
+runtime.bringPendingMobs[model] = saved
+table.insert(scratch, model)
+end
+else
 table.insert(scratch, model)
 end
 else
@@ -14954,7 +15009,7 @@ Value = { Min = 100, Max = 600, Default = cfg.tweenSpeed },
 Step = 10,
 Callback = function(v) uiRefs.setUnifiedTweenSpeed(v, uiRefs.farmTweenSlider) end,
 }), function() return cfg.tweenSpeed end)
-SecCore:CfgToggle("bringMobEnabled", "Bring Mob (Gom Quai)", "Giu quai mem (khong Anchor) chi khi client giu Network Ownership, tu nha khi ra xa (khong gom Boss)", function(v)
+SecCore:CfgToggle("bringMobEnabled", "Bring Mob (Gom Quai)", "Giu quai mem (khong Anchor) chi khi client giu Network Ownership, tu nha khi ra xa (gom ca Boss khi giu ownership, mat ownership tu nha & lay lai trong 1 frame)", function(v)
 if not v then Hub.releaseAllBroughtMobs() end
 if Hub.syncBringMobRing then Hub.syncBringMobRing() end
 end)
@@ -16320,7 +16375,7 @@ else
 local xOff = (isMob and not isSeaEvt) and math.clamp(tonumber(cfg.farmOffsetX) or 0, -18, 18) or 0
 stepMoveTowards(hrp, Vector3.new(tPos.X + xOff, baseY + yOff, tPos.Z), cfg.tweenSpeed, dt, isMob)
 end
-if isMob and not isSeaEvt and not (Hub.isBossMobModel and Hub.isBossMobModel(farmTarget) or Hub.isBossMobName(farmTarget.Name)) and not CollectionService:HasTag(farmTarget, "ChristmasGiftMob") then
+if isMob and not isSeaEvt and not CollectionService:HasTag(farmTarget, "ChristmasGiftMob") then
 if Hub.isMobileBringMob and Hub.isMobileBringMob() then
 Hub.stepMobileBringMob(hrp)
 else
