@@ -266,13 +266,31 @@ return p and p.Position or nil
 end
 function Hub.refreshSimRadius(neededRadius, allowUnlimited)
 if not sethiddenproperty then return end
-if not allowUnlimited and (cfg.bringFruitEnabled or (cfg.bringMobEnabled and (runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil or next(runtime.bringPendingMobs) ~= nil))) then
+if not allowUnlimited then
+if cfg.bringFruitEnabled then
 allowUnlimited = true
+elseif cfg.bringMobEnabled and (runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil or next(runtime.bringPendingMobs) ~= nil) then
+local mobRad = (Hub.isMobileBringMob and Hub.isMobileBringMob())
+and math.clamp(tonumber(cfg.bringMobMobileRadius) or 80, 20, 300)
+or (tonumber(cfg.bringMobRadius) or 400)
+neededRadius = math.max(tonumber(neededRadius) or 450, math.clamp(mobRad + 120, 250, 750))
+end
 end
 local now = os.clock()
-local targetRad = allowUnlimited and 1e9 or math.clamp(tonumber(neededRadius) or 550, 350, 1200)
-if state.simRadiusOverridden and (now - (runtime.lastSimRadiusSet or 0)) < 0.35 and (runtime.lastSimRadiusVal or 0) >= targetRad then
+local targetRad = allowUnlimited and 1e9 or math.clamp(tonumber(neededRadius) or 450, 250, 750)
+if state.simRadiusOverridden and (now - (runtime.lastSimRadiusSet or 0)) < 1.0 and (runtime.lastSimRadiusVal or 0) >= targetRad then
 return
+end
+if state.simRadiusOverridden and type(gethiddenproperty) == "function" then
+local okCur, curSim = pcall(gethiddenproperty, player, "SimulationRadius")
+if okCur and type(curSim) == "number" then
+local enough = allowUnlimited and (curSim >= 950) or (not allowUnlimited and curSim >= (targetRad - 20))
+if enough then
+runtime.lastSimRadiusSet = now
+runtime.lastSimRadiusVal = targetRad
+return
+end
+end
 end
 runtime.lastSimRadiusSet = now
 runtime.lastSimRadiusVal = targetRad
@@ -5645,14 +5663,15 @@ adorn.Radius = r
 adorn.InnerRadius = math.max(r - 0.8, 0)
 adorn.CFrame = CFrame.new(0, -2.6, 0) * CFrame.Angles(math.rad(90), 0, 0)
 end
-local BRING_COLLIDE_NAMES = { "HumanoidRootPart", "UpperTorso", "LowerTorso", "Torso", "Head" }
 local function collectMobCollideParts(model, eHRP)
 local parts = {}
-for _, pName in ipairs(BRING_COLLIDE_NAMES) do
-local p = (pName == "HumanoidRootPart") and eHRP or model:FindFirstChild(pName)
-if p and p:IsA("BasePart") and p.CanCollide then
+for _, p in ipairs(model:GetChildren()) do
+if p:IsA("BasePart") and p.CanCollide then
 table.insert(parts, p)
 end
+end
+if eHRP and eHRP.Parent == model and eHRP.CanCollide and not table.find(parts, eHRP) then
+table.insert(parts, eHRP)
 end
 return parts
 end
@@ -5692,10 +5711,10 @@ return
 end
 local enemies = workspace:FindFirstChild("Enemies")
 if not enemies then return end
-Hub.refreshSimRadius(1e9, true)
+local radius = math.clamp(tonumber(cfg.bringMobMobileRadius) or 80, 20, 300)
+Hub.refreshSimRadius(math.clamp(radius + 120, 250, 750), false)
 local myPos = hrp.Position
 local mx, my, mz = myPos.X, myPos.Y, myPos.Z
-local radius = math.clamp(tonumber(cfg.bringMobMobileRadius) or 80, 20, 300)
 local radiusSq = radius * radius
 local frontDist = math.clamp(tonumber(cfg.bringMobMobileFrontDist) or 8, 4, 60)
 local maxHoldDist = math.max(radius + 35, frontDist + 25)
@@ -5844,14 +5863,14 @@ return
 end
 local enemies = workspace:FindFirstChild("Enemies")
 if not enemies then return end
-Hub.refreshSimRadius(1e9, true)
+local radius = cfg.bringMobRadius or 400
+Hub.refreshSimRadius(math.clamp(radius + 120, 250, 750), false)
 if not runtime.bringAnchorPos or (targetPos - runtime.bringAnchorPos).Magnitude > 40 then
 runtime.bringAnchorPos = targetPos
 runtime.lastBringScanAt = 0
 end
 local anchorPos = runtime.bringAnchorPos
 local ax, ay, az = anchorPos.X, anchorPos.Y, anchorPos.Z
-local radius = cfg.bringMobRadius or 400
 local radiusSq = radius * radius
 local maxHoldDist = radius + 35
 local maxHoldDistSq = maxHoldDist * maxHoldDist
@@ -16015,6 +16034,7 @@ or cfg.fishLockPosEnabled or runtime.fishBuyBaitActive
 or hasIslandMove or cfg.autoChestMirage or cfg.flyBoatEnabled or cfg.autoFarmCandyEnabled or runtime.winterGachaOverrideActive or runtime.presentDropOverrideActive
 or hasFarmTarget or runtime.manualTrialGlide or runtime.boatReturnActive or state.gliding
 or state.noclipActive or state.tweenVelocity ~= nil or runtime.bringAnchorPos ~= nil
+or (cfg.bringMobEnabled and Hub.isMobileBringMob and Hub.isMobileBringMob())
 if not needWork then
 if cfg.waterWalkEnabled and cfg.antiWaterEnabled then
 local c = getChar()
