@@ -5607,8 +5607,7 @@ local function canBringMobCandidate(model, eHRP, eHum)
 if not (model and model.Parent and eHRP and eHRP.Parent and eHum and eHum.Parent) then return false end
 if eHum.Health <= 0 or eHum:GetState() == Enum.HumanoidStateType.Dead then return false end
 if eHRP.Anchored or eHum.EvaluateStateMachine == false then return false end
-if model:FindFirstChildOfClass("ForceField") ~= nil then return false end
-if model.Name == "PropHitboxPlaceholder" or CollectionService:HasTag(model, "ChristmasGiftMob") then return false end
+if model.Name == "PropHitboxPlaceholder" then return false end
 if model:GetAttribute("CaveEnemyView") == true or eHRP:GetAttribute("CaveEnemyPartId") ~= nil then return false end
 local caveEnemyId = model:GetAttribute("CaveEnemyId")
 if type(caveEnemyId) == "string" then
@@ -16492,7 +16491,7 @@ else
 local xOff = (isMob and not isSeaEvt) and math.clamp(tonumber(cfg.farmOffsetX) or 0, -18, 18) or 0
 stepMoveTowards(hrp, Vector3.new(tPos.X + xOff, baseY + yOff, tPos.Z), cfg.tweenSpeed, dt, isMob)
 end
-if isMob and not isSeaEvt and not CollectionService:HasTag(farmTarget, "ChristmasGiftMob") then
+if isMob and not isSeaEvt then
 if Hub.isMobileBringMob and Hub.isMobileBringMob() then
 Hub.stepMobileBringMob(hrp)
 else
