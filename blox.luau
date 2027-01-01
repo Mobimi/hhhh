@@ -642,6 +642,7 @@ autoEctoplasmEnabled = false,
 autoBossEnabled = false,
 autoBossHopEnabled = false,
 autoLawRaidEnabled = false,
+autoLawStopCoreBrain = true,
 customBossEnabled = false,
 selectedBosses = {},
 autoQuestEliteEnabled = false,
@@ -652,6 +653,9 @@ selectedMaterial = "Dragon Scale",
 autoChestAllMap = false,
 autoChestAllStyle = "Tween",
 autoChestStopSpecial = true,
+autoChestNearestFirst = true,
+autoChestBurstDist = 100,
+autoChestHauntedShip = true,
 autoKitsuneEmberEnabled = false,
 autoKitsuneTradeEnabled = false,
 kitsuneTradeMin = 15,
@@ -927,8 +931,14 @@ extMovePos = nil,
 extMoveModel = nil,
 extStatusLabel = nil,
 allChestTarget = nil,
+allChestTargetPart = nil,
+allChestTargetPos = nil,
 allChestTargetSince = 0,
 allTouchedChests = setmetatable({}, { __mode = "k" }),
+allChestPool = {},
+allChestPoolAt = 0,
+allChestPortalTryAt = 0,
+allChestFastStatus = nil,
 lastAllChestLoot = 0,
 lastDragonHunterTry = 0,
 lastKitsunePrayTry = 0,
@@ -1262,7 +1272,7 @@ cfgMgr.PREF_KEYS = {
 "farmHeight", "farmOffsetX", "farmTweenStyle", "farmOrbitRadius", "farmOrbitSpeed", "tweenSpeed", "bringMobEnabled", "bringMobStyle", "bringMobRadius", "bringMobMobileRadius", "bringMobMobileFrontDist", "bringMobShowRing",
 "autoSpawnKatakuri", "autoTradeBonesEnabled", "autoBossHopEnabled", "customBossEnabled", "selectedBosses",
 "autoQuestEliteEnabled", "autoEliteHopEnabled",
-"selectedMaterial", "autoChestAllStyle", "autoChestStopSpecial",
+"selectedMaterial", "autoChestAllStyle", "autoChestStopSpecial", "autoChestNearestFirst", "autoChestBurstDist", "autoChestHauntedShip", "autoLawStopCoreBrain",
 "autoKitsuneTradeEnabled", "kitsuneTradeMin", "autoCollectDragonEgg",
 "flowerEspEnabled", "mirageGearEspEnabled",
 "islandEspList", "autoChestStyle", "autoChestType", "autoUpgradeRaceEnabled",
@@ -6829,15 +6839,159 @@ return nil, spawnPos, "Material (" .. mat .. "): Dang bay toi bai..."
 end
 return nil, nil, "Material (" .. mat .. "): Dang cho quai..."
 end
-function features.scanAllMapChest(myHRP)
+local function isPosInHauntedShip(pos, shipIntPivot)
+if not pos or pos.Z <= 24000 then return false end
+if shipIntPivot then
+return (pos - shipIntPivot).Magnitude < 3500
+end
+return pos.X > -500 and pos.X < 3500
+end
+local function resolveChestPart(obj)
+if not obj or not obj.Parent then return nil end
+if obj:IsA("BasePart") then return obj end
+if obj:IsA("Model") then
+return obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
+end
+return nil
+end
+local function getHauntedShipPortals()
+local map = workspace:FindFirstChild("Map")
+local shipExt = map and map:FindFirstChild("GhostShip")
+local shipInt = map and map:FindFirstChild("GhostShipInterior")
+local hasShip = (shipExt ~= nil) or (shipInt ~= nil)
+if not hasShip then
+return false, nil, nil, nil, nil, nil
+end
+local extTouch = shipExt and shipExt:FindFirstChild("Teleport")
+local extSpawn = shipExt and shipExt:FindFirstChild("TeleportSpawn")
+local intTouch = shipInt and shipInt:FindFirstChild("Teleport")
+local intSpawn = shipInt and shipInt:FindFirstChild("TeleportSpawn")
+local extTouchPart = (extTouch and extTouch:IsA("BasePart")) and extTouch or nil
+local intTouchPart = (intTouch and intTouch:IsA("BasePart")) and intTouch or nil
+local extSpawnPos = (extSpawn and extSpawn:IsA("BasePart") and extSpawn.Position)
+or (extTouchPart and extTouchPart.Position)
+or Vector3.new(-6496.9, 89.0, -116.5)
+local intSpawnPos = (intSpawn and intSpawn:IsA("BasePart") and intSpawn.Position)
+or (intTouchPart and intTouchPart.Position)
+or features.HAUNTED_SHIP_PORTAL
+or Vector3.new(920.5, 154.9, 32839.0)
+local shipIntPivot = shipInt and shipInt:GetPivot().Position or Vector3.new(919.8, 200.8, 33135.1)
+return true, extTouchPart, extSpawnPos, intTouchPart, intSpawnPos, shipIntPivot
+end
+local function touchChestPart(myHRP, part)
+if not (myHRP and part and part.Parent) or type(firetouchinterest) ~= "function" then return end
+pcall(function()
+firetouchinterest(myHRP, part, 0)
+firetouchinterest(myHRP, part, 1)
+end)
+end
+local function refreshAllChestPool(now, shipIntPivot)
+local pool = runtime.allChestPool
+if not pool then
+pool = {}
+runtime.allChestPool = pool
+end
+table.clear(pool)
+runtime.allChestPoolAt = now
+local seen = {}
+local touched = runtime.allTouchedChests
+local function addObj(obj)
+if not obj or not obj.Parent or seen[obj] then return end
+seen[obj] = true
+local touchedAt = touched[obj]
+if touchedAt and (now - touchedAt < 180) then return end
+if obj:GetAttribute("IsDisabled") == true then return end
+local part = resolveChestPart(obj)
+if not part then return end
+local pos = part.Position
+table.insert(pool, {
+obj = obj,
+part = part,
+pos = pos,
+inShip = isPosInHauntedShip(pos, shipIntPivot),
+})
+end
+local cm = workspace:FindFirstChild("ChestModels")
+if cm then
+for _, ch in ipairs(cm:GetChildren()) do
+addObj(ch)
+end
+end
+for _, ch in ipairs(CollectionService:GetTagged("_ChestTagged")) do
+addObj(ch)
+end
+end
+local function pickNextAllChest(myPos, now, playerInShip, extPortalPos, allowShip)
+local pool = runtime.allChestPool
+if not pool or #pool == 0 then return "none", nil, 0 end
+local touched = runtime.allTouchedChests
+local nearestFirst = (cfg.autoChestNearestFirst ~= false)
+local mx, my, mz = myPos.X, myPos.Y, myPos.Z
+local bestIn, bestInDistSq = nil, math.huge
+local bestOut, bestOutDistSq = nil, math.huge
+for i = #pool, 1, -1 do
+local entry = pool[i]
+local obj, part = entry.obj, entry.part
+local touchedAt = obj and touched[obj] or nil
+if not obj or not obj.Parent or not part or not part.Parent
+or obj:GetAttribute("IsDisabled") == true
+or (touchedAt and (now - touchedAt < 180)) then
+table.remove(pool, i)
+else
+local p = part.Position
+entry.pos = p
+local dx, dy, dz = p.X - mx, p.Y - my, p.Z - mz
+local dSq = dx * dx + dy * dy + dz * dz
+if entry.inShip then
+if not bestIn or (nearestFirst and dSq < bestInDistSq) then
+bestIn = entry
+bestInDistSq = dSq
+end
+else
+if not bestOut or (nearestFirst and dSq < bestOutDistSq) then
+bestOut = entry
+bestOutDistSq = dSq
+end
+end
+end
+end
+if playerInShip then
+if bestIn then
+return "chest", bestIn, math.sqrt(bestInDistSq)
+elseif bestOut then
+return "exit_ship", nil, 0
+end
+return "none", nil, 0
+end
+if allowShip and bestIn and extPortalPos then
+local portalDist = (myPos - extPortalPos).Magnitude + 40
+local bestOutDist = bestOut and math.sqrt(bestOutDistSq) or math.huge
+if not bestOut or (nearestFirst and portalDist < bestOutDist) then
+return "enter_ship", nil, portalDist
+end
+end
+if bestOut then
+return "chest", bestOut, math.sqrt(bestOutDistSq)
+end
+return "none", nil, 0
+end
+function features.resetAllChestState()
+runtime.allChestTarget = nil
+runtime.allChestTargetPart = nil
+runtime.allChestTargetPos = nil
+runtime.allChestTargetSince = 0
+runtime.allChestFastStatus = nil
+if runtime.allChestPool then table.clear(runtime.allChestPool) end
+runtime.allChestPoolAt = 0
+end
+function features.scanAllMapChest(_myHRP)
 if cfg.autoChestStopSpecial then
 local hasChalice = features.hasInventoryItem("God's Chalice")
 local hasFist = features.hasInventoryItem("Fist of Darkness")
 if hasChalice or hasFist then
 local foundItem = hasChalice and "God's Chalice" or "Fist of Darkness"
 cfg.autoChestAllMap = false
-runtime.allChestTarget = nil
-runtime.allChestTargetSince = 0
+features.resetAllChestState()
 if uiRefs.autoChestAllToggle then
 local prev = uiRefs.syncing
 uiRefs.syncing = true
@@ -6853,57 +7007,138 @@ else
 runtime.lastSpecialStopItem = nil
 end
 end
+return nil, nil, runtime.allChestFastStatus or "Auto Chest All | Dang quet ruong..."
+end
+function features.stepAutoChestFast(hrp, dt)
+if not cfg.autoChestAllMap or not hrp or not hrp.Parent then return false end
 local now = os.clock()
-if runtime.allChestTarget and runtime.allChestTargetSince > 0 and (now - runtime.allChestTargetSince > 6) then
-runtime.allTouchedChests[runtime.allChestTarget] = now
+local myPos = hrp.Position
+local allowShip = (cfg.autoChestHauntedShip ~= false)
+local hasShip, extTouchPart, extSpawnPos, intTouchPart, intSpawnPos, shipIntPivot = getHauntedShipPortals()
+local playerInShip = hasShip and isPosInHauntedShip(myPos, shipIntPivot)
+local extPortalRef = (hasShip and allowShip) and (extTouchPart and extTouchPart.Position or extSpawnPos) or nil
+if not runtime.allChestPool or #runtime.allChestPool == 0 or (now - (runtime.allChestPoolAt or 0)) >= 1.0 then
+refreshAllChestPool(now, shipIntPivot)
+end
+local curObj = runtime.allChestTarget
+if curObj then
+local curPart = runtime.allChestTargetPart
+local curDist = (curPart and curPart.Parent) and (myPos - curPart.Position).Magnitude or math.huge
+local collected = (not curObj.Parent)
+or (curObj:GetAttribute("IsDisabled") == true)
+or (not (curPart and curPart.Parent))
+or curDist <= 11.5
+or (now - (runtime.allChestTargetSince or 0)) > 5.0
+if collected then
+if curPart and curPart.Parent and curDist <= 14 then
+touchChestPart(hrp, curPart)
+end
+runtime.allTouchedChests[curObj] = now
 runtime.allChestTarget = nil
+runtime.allChestTargetPart = nil
+runtime.allChestTargetPos = nil
 runtime.allChestTargetSince = 0
-end
-local bestObj, bestPos, bestDist = nil, nil, math.huge
-local function considerChest(obj)
-if not obj or not obj.Parent then return end
-local touchedAt = runtime.allTouchedChests[obj]
-if touchedAt and (now - touchedAt < 180) then return end
-if obj:GetAttribute("IsDisabled") == true then return end
-local pos = getInstancePos(obj)
-if not pos then return end
-local d = (myHRP.Position - pos).Magnitude
-if d < bestDist then
-bestDist = d
-bestObj = obj
-bestPos = pos
+stopActiveTween()
 end
 end
-local cm = workspace:FindFirstChild("ChestModels")
-if cm then
-for _, ch in ipairs(cm:GetChildren()) do
-considerChest(ch)
+local mode, entry, dist = pickNextAllChest(myPos, now, playerInShip, extPortalRef, hasShip and allowShip)
+if mode == "none" and (now - (runtime.allChestPoolAt or 0)) >= 0.25 then
+refreshAllChestPool(now, shipIntPivot)
+mode, entry, dist = pickNextAllChest(myPos, now, playerInShip, extPortalRef, hasShip and allowShip)
+end
+if mode == "enter_ship" then
+local portalPos = (extTouchPart and extTouchPart.Position or extSpawnPos) + Vector3.new(0, 2, 0)
+local pDist = (myPos - portalPos).Magnitude
+if pDist <= 18 then
+touchChestPart(hrp, extTouchPart)
+if (now - (runtime.allChestPortalTryAt or 0)) >= 1.5 then
+runtime.allChestPortalTryAt = now
+local dest = intSpawnPos
+task.spawn(function()
+local commF = getCommF()
+if commF then pcall(function() commF:InvokeServer("requestEntrance", dest) end) end
+end)
 end
 end
-if not bestObj then
-for _, ch in ipairs(CollectionService:GetTagged("_ChestTagged")) do
-considerChest(ch)
+stepMoveTowards(hrp, portalPos, cfg.tweenSpeed, dt, false)
+runtime.allChestFastStatus = string.format("Auto Chest | Vao cong Haunted Ship (%dm)", math.floor(pDist))
+return true
+elseif mode == "exit_ship" then
+local exitPos = (intTouchPart and intTouchPart.Position or intSpawnPos) + Vector3.new(0, 2, 0)
+local eDist = (myPos - exitPos).Magnitude
+if eDist <= 18 then
+touchChestPart(hrp, intTouchPart)
+if (now - (runtime.allChestPortalTryAt or 0)) >= 1.5 then
+runtime.allChestPortalTryAt = now
+local dest = extSpawnPos
+task.spawn(function()
+local commF = getCommF()
+if commF then pcall(function() commF:InvokeServer("requestEntrance", dest) end) end
+end)
 end
 end
-if bestObj and bestPos then
-if bestObj ~= runtime.allChestTarget then
-runtime.allChestTarget = bestObj
+stepMoveTowards(hrp, exitPos, cfg.tweenSpeed, dt, false)
+runtime.allChestFastStatus = string.format("Auto Chest | Ra cong Haunted Ship (%dm)", math.floor(eDist))
+return true
+elseif mode == "chest" and entry and entry.part and entry.part.Parent then
+if entry.obj ~= runtime.allChestTarget then
+runtime.allChestTarget = entry.obj
+runtime.allChestTargetPart = entry.part
+runtime.allChestTargetPos = entry.part.Position
 runtime.allChestTargetSince = now
 end
-if bestDist <= 10 then
-runtime.allTouchedChests[bestObj] = now
+local targetPos = entry.part.Position + Vector3.new(0, 1.5, 0)
+local diff = targetPos - myPos
+local curDist = diff.Magnitude
+if cfg.autoChestAllStyle == "TP" and curDist <= 1500 then
+if (now - (runtime.lastAllChestLoot or 0)) >= 0.35 then
+stopActiveTween()
+hrp.CFrame = CFrame.new(targetPos) * hrp.CFrame.Rotation
+touchChestPart(hrp, entry.part)
+runtime.allTouchedChests[entry.obj] = now
 runtime.allChestTarget = nil
-runtime.allChestTargetSince = 0
-elseif cfg.autoChestAllStyle == "TP" and (now - runtime.lastAllChestLoot >= 1.15) then
-myHRP.CFrame = CFrame.new(bestPos + Vector3.new(0, 2.5, 0))
-runtime.allTouchedChests[bestObj] = now
-runtime.allChestTarget = nil
+runtime.allChestTargetPart = nil
+runtime.allChestTargetPos = nil
 runtime.allChestTargetSince = 0
 runtime.lastAllChestLoot = now
+else
+stepMoveTowards(hrp, targetPos, cfg.tweenSpeed, dt, false)
 end
-return nil, bestPos + Vector3.new(0, 2, 0), string.format("Auto Chest All | %s (%dm)", bestObj.Name, math.floor(bestDist))
+else
+local burstDist = math.clamp(tonumber(cfg.autoChestBurstDist) or 100, 30, 250)
+if curDist <= burstDist then
+stopActiveTween()
+if not state.noclipActive then setNoClip(true) end
+ensureAntiGravity(hrp, true)
+hrp.AssemblyLinearVelocity = Vector3.zero
+hrp.AssemblyAngularVelocity = Vector3.zero
+local burstSpeed = math.max((cfg.tweenSpeed or 300) * 4.5, 1600)
+local step = burstSpeed * math.min(dt or 0.016, 0.05)
+if curDist <= step + 8 then
+hrp.CFrame = CFrame.new(targetPos) * hrp.CFrame.Rotation
+touchChestPart(hrp, entry.part)
+runtime.allTouchedChests[entry.obj] = now
+runtime.allChestTarget = nil
+runtime.allChestTargetPart = nil
+runtime.allChestTargetPos = nil
+runtime.allChestTargetSince = 0
+else
+hrp.CFrame = CFrame.new(myPos + diff.Unit * step) * hrp.CFrame.Rotation
 end
-return nil, nil, "Auto Chest All | Dang quet ruong..."
+else
+stepMoveTowards(hrp, targetPos, cfg.tweenSpeed, dt, false)
+end
+end
+runtime.allChestFastStatus = string.format(
+"Auto Chest | %s (%dm)%s",
+entry.obj.Name,
+math.floor(dist),
+playerInShip and " [Haunted Ship]" or ""
+)
+return true
+end
+runtime.allChestFastStatus = "Auto Chest | Da het ruong kha dung, dang cho spawn..."
+return false
 end
 function features.getNetWrapper(kind, name)
 local ok, rem = pcall(function()
@@ -7109,8 +7344,7 @@ if features.syncBlazeEmberConn then features.syncBlazeEmberConn() end
 if features.syncDracoFireFlowerConn then features.syncDracoFireFlowerConn() end
 if features.syncFishingConn then features.syncFishingConn() end
 if features.stopSmartTeleport then features.stopSmartTeleport() end
-runtime.allChestTarget = nil
-runtime.allChestTargetSince = 0
+if features.resetAllChestState then features.resetAllChestState() end
 runtime.autoBossTarget = nil
 runtime.cachedLawBtn = nil
 runtime.cachedLawBtnPart = nil
@@ -7480,7 +7714,42 @@ end
 end
 return nil, nil, resolveLawStandPos(rs1, nil)
 end
+local function hasCoreBrainItem()
+local c = player.Character
+if c then
+for _, ch in ipairs(c:GetChildren()) do
+if ch:IsA("Tool") and (ch.Name == "Core Brain" or ch.Name:find("Core Brain", 1, true) ~= nil) then
+return true
+end
+end
+end
+local bp = player:FindFirstChildOfClass("Backpack")
+if bp then
+for _, ch in ipairs(bp:GetChildren()) do
+if ch:IsA("Tool") and (ch.Name == "Core Brain" or ch.Name:find("Core Brain", 1, true) ~= nil) then
+return true
+end
+end
+end
+return (features.hasInventoryItem and features.hasInventoryItem("Core Brain")) or false
+end
 function features.scanLawRaid(myHRP)
+if cfg.autoLawStopCoreBrain and hasCoreBrainItem() then
+cfg.autoLawRaidEnabled = false
+runtime.cachedLawBtn = nil
+runtime.cachedLawBtnPart = nil
+runtime.lastLawSummonAt = 0
+if uiRefs.autoLawRaidToggle then
+local prev = uiRefs.syncing
+uiRefs.syncing = true
+uiRefs.autoLawRaidToggle:Set(false)
+uiRefs.syncing = prev
+end
+if cfgMgr and cfgMgr.scheduleSave then cfgMgr.scheduleSave() end
+uiRefs.updateFarmStatus()
+notify("Auto Law STOP!", "Da nhan duoc Core Brain! Tu dong dung Auto Law Raid de giu do!", nil, 6)
+return nil, nil, nil
+end
 local map = workspace:FindFirstChild("Map")
 local circleIsland = map and map:FindFirstChild("CircleIsland")
 local wo = workspace:FindFirstChild("_WorldOrigin")
@@ -15711,6 +15980,7 @@ runtime.lastLawSummonAt = 0
 end
 uiRefs.updateFarmStatus()
 end)
+SecBoss:CfgToggle("autoLawStopCoreBrain", "Tu Dung Auto Law Khi Co Core Brain", "Phat hien Core Brain trong balo/kho se tu tat ngay Auto Law Raid va thong bao de giu do")
 local SecKata = TabFarm:Section("Katakuri / Bones / Ectoplasm (Haunted Ship)")
 uiRefs.autoKatakuriToggle = SecKata:CfgToggle("autoKatakuriEnabled", "Auto Farm Katakuri / Dough King", nil, function(v)
 if not v then runtime.autoKatakuriTarget = nil; features.resetPatrol("katakuri") end
@@ -15730,11 +16000,16 @@ local SecMat = TabFarm:Section("Materials & Farm Ruong Toan Map (A3 / A4)")
 SecMat:CfgDropdown("selectedMaterial", "Chon Nguyen Lieu (Materials)", features.MATERIAL_LIST)
 uiRefs.autoMaterialToggle = SecMat:CfgToggle("autoMaterialEnabled", "Auto Farm Materials Da Chon", "Tu bay den dung bai quai cua nguyen lieu da chon (ho tro ca Sea 1 / 2 / 3)", uiRefs.updateFarmStatus)
 uiRefs.autoChestAllToggle = SecMat:CfgToggle("autoChestAllMap", "Auto Farm Chest Toan Map (Beli / Chalice / Fist)", "Quet ca ChestModels lan _ChestTagged toan map", function(v)
-if not v then runtime.allChestTarget = nil; runtime.allChestTargetSince = 0 end
+if not v then
+if features.resetAllChestState then features.resetAllChestState() else runtime.allChestTarget = nil; runtime.allChestTargetSince = 0 end
+end
 uiRefs.updateFarmStatus()
 end)
 SecMat:CfgDropdown("autoChestAllStyle", "Kieu Nhat Ruong Toan Map", { "Tween", "TP" })
 SecMat:CfgToggle("autoChestStopSpecial", "Tu Dung Khi Nhat God's Chalice / Fist of Darkness", "Tu dong tat Auto Chest ngay lap tuc va bao thong bao de khong mat do hiem")
+SecMat:CfgToggle("autoChestNearestFirst", "Uu Tien Lum Ruong Gan Nhat (All Chest)", "Quet dong thoi ca ChestModels + _ChestTagged va luon chon ruong gan nhat, vua cham dao huong tuc thi")
+SecMat:CfgSlider("autoChestBurstDist", "Khoang Cach Tang Toc Khi Gan Ruong (Studs)", 30, 250, 5, "Khi cach ruong trong tam nay se lap tuc day toc do bay cuc nhanh qua ruong")
+SecMat:CfgToggle("autoChestHauntedShip", "Auto Vao/Ra Cong Haunted Ship (Sea 2)", "Tu bay toi cong Haunted Ship de lum het ruong ben trong roi tu ra lai cong ngoai")
 local SecRaid = TabFarm:Section("Raid & Dungeon")
 uiRefs.autoRaidToggle = SecRaid:CfgToggle("autoRaidEnabled", "Auto Raid", "Chi danh dao gan nhat, xong 5 dao bi da ve spawn tu ngung bay va tu danh lai khi vao tran moi", function(v)
 runtime.raidIslandEmptySince = 0; runtime.raidLaneX = nil; table.clear(runtime.clearedRaidIslands)
@@ -16521,7 +16796,7 @@ local hasIslandMove = cfg.islandTweenEnabled["Mirage Island"] or cfg.islandTween
 local needWork = cfg.tpEnabled or cfg.tpBoatEnabled or cfg.bringFruitEnabled or cfg.pvpSkyEvadeEnabled or runtime.pvpEvading or cfg.pvpTweenEnabled
 or cfg.fishLockPosEnabled or runtime.fishBuyBaitActive
 or hasIslandMove or cfg.autoChestMirage or cfg.flyBoatEnabled or cfg.autoFarmCandyEnabled or runtime.winterGachaOverrideActive or runtime.presentDropOverrideActive
-or hasFarmTarget or runtime.manualTrialGlide or runtime.boatReturnActive or state.gliding
+or hasFarmTarget or cfg.autoChestAllMap or runtime.manualTrialGlide or runtime.boatReturnActive or state.gliding
 or state.noclipActive or state.tweenVelocity ~= nil or runtime.bringAnchorPos ~= nil
 or (cfg.bringMobEnabled and Hub.isMobileBringMob and Hub.isMobileBringMob())
 if not needWork then
@@ -16995,6 +17270,8 @@ end
 end
 elseif runtime.extMovePos then
 stepMoveTowards(hrp, runtime.extMovePos, cfg.tweenSpeed, dt, false)
+movedByHub = true
+elseif cfg.autoChestAllMap and features.stepAutoChestFast and features.stepAutoChestFast(hrp, dt) then
 movedByHub = true
 elseif runtime.farmPatrolPos then
 stepMoveTowards(hrp, runtime.farmPatrolPos, cfg.tweenSpeed, dt, false)
