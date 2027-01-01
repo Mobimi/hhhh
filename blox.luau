@@ -679,7 +679,6 @@ autoChestAllMap = false,
 autoChestAllStyle = "Tween",
 autoChestStopSpecial = true,
 autoChestNearestFirst = true,
-autoChestBurstDist = 100,
 autoChestHauntedShip = true,
 autoKitsuneEmberEnabled = false,
 autoKitsuneTradeEnabled = false,
@@ -1297,7 +1296,7 @@ cfgMgr.PREF_KEYS = {
 "farmHeight", "farmOffsetX", "farmTweenStyle", "farmOrbitRadius", "farmOrbitSpeed", "tweenSpeed", "bringMobEnabled", "bringMobStyle", "bringMobRadius", "bringMobMobileRadius", "bringMobMobileFrontDist", "bringMobShowRing",
 "autoSpawnKatakuri", "autoTradeBonesEnabled", "autoBossHopEnabled", "customBossEnabled", "selectedBosses",
 "autoQuestEliteEnabled", "autoEliteHopEnabled",
-"selectedMaterial", "autoChestAllStyle", "autoChestStopSpecial", "autoChestNearestFirst", "autoChestBurstDist", "autoChestHauntedShip", "autoLawStopCoreBrain",
+"selectedMaterial", "autoChestAllStyle", "autoChestStopSpecial", "autoChestNearestFirst", "autoChestHauntedShip", "autoLawStopCoreBrain",
 "autoKitsuneTradeEnabled", "kitsuneTradeMin", "autoCollectDragonEgg",
 "flowerEspEnabled", "mirageGearEspEnabled",
 "islandEspList", "autoChestStyle", "autoChestType", "autoUpgradeRaceEnabled",
@@ -7113,8 +7112,7 @@ runtime.allChestTargetPos = entry.part.Position
 runtime.allChestTargetSince = now
 end
 local targetPos = entry.part.Position + Vector3.new(0, 1.5, 0)
-local diff = targetPos - myPos
-local curDist = diff.Magnitude
+local curDist = (targetPos - myPos).Magnitude
 if cfg.autoChestAllStyle == "TP" and curDist <= 1500 then
 if (now - (runtime.lastAllChestLoot or 0)) >= 0.35 then
 stopActiveTween()
@@ -7130,29 +7128,7 @@ else
 stepMoveTowards(hrp, targetPos, cfg.tweenSpeed, dt, false)
 end
 else
-local burstDist = math.clamp(tonumber(cfg.autoChestBurstDist) or 100, 30, 250)
-if curDist <= burstDist then
-stopActiveTween()
-if not state.noclipActive then setNoClip(true) end
-ensureAntiGravity(hrp, true)
-hrp.AssemblyLinearVelocity = Vector3.zero
-hrp.AssemblyAngularVelocity = Vector3.zero
-local burstSpeed = math.max((cfg.tweenSpeed or 300) * 4.5, 1600)
-local step = burstSpeed * math.min(dt or 0.016, 0.05)
-if curDist <= step + 8 then
-hrp.CFrame = CFrame.new(targetPos) * hrp.CFrame.Rotation
-touchChestPart(hrp, entry.part)
-runtime.allTouchedChests[entry.obj] = now
-runtime.allChestTarget = nil
-runtime.allChestTargetPart = nil
-runtime.allChestTargetPos = nil
-runtime.allChestTargetSince = 0
-else
-hrp.CFrame = CFrame.new(myPos + diff.Unit * step) * hrp.CFrame.Rotation
-end
-else
 stepMoveTowards(hrp, targetPos, cfg.tweenSpeed, dt, false)
-end
 end
 runtime.allChestFastStatus = string.format(
 "Auto Chest | %s (%dm)%s",
@@ -16050,7 +16026,6 @@ end)
 SecMat:CfgDropdown("autoChestAllStyle", "Kieu Nhat Ruong Toan Map", { "Tween", "TP" })
 SecMat:CfgToggle("autoChestStopSpecial", "Tu Dung Khi Nhat God's Chalice / Fist of Darkness", "Tu dong tat Auto Chest ngay lap tuc va bao thong bao de khong mat do hiem")
 SecMat:CfgToggle("autoChestNearestFirst", "Uu Tien Lum Ruong Gan Nhat (All Chest)", "Quet dong thoi ca ChestModels + _ChestTagged va luon chon ruong gan nhat, vua cham dao huong tuc thi")
-SecMat:CfgSlider("autoChestBurstDist", "Khoang Cach Tang Toc Khi Gan Ruong (Studs)", 30, 250, 5, "Khi cach ruong trong tam nay se lap tuc day toc do bay cuc nhanh qua ruong")
 SecMat:CfgToggle("autoChestHauntedShip", "Auto Vao/Ra Cong Haunted Ship (Sea 2)", "Tu bay toi cong Haunted Ship de lum het ruong ben trong roi tu ra lai cong ngoai")
 local SecRaid = TabFarm:Section("Raid & Dungeon")
 uiRefs.autoRaidToggle = SecRaid:CfgToggle("autoRaidEnabled", "Auto Raid", "Chi danh dao gan nhat, xong 5 dao bi da ve spawn tu ngung bay va tu danh lai khi vao tran moi", function(v)
