@@ -1,4 +1,6 @@
 -- J4F Blox Fruits Hub (Bundled from bf-hub-src/01..09 - Optimized Modular Edition)
+local myBootSeq = (tonumber(_G.J4F_BOOT_SEQ) or 0) + 1
+_G.J4F_BOOT_SEQ = myBootSeq
 if _G.J4F_BF_CLEANUP then
 pcall(_G.J4F_BF_CLEANUP)
 _G.J4F_BF_CLEANUP = nil
@@ -1633,6 +1635,13 @@ if not Fluent then
 warn("[J4F] Khong the tai Fluent UI! Kiem tra ket noi mang hoac executor HttpGet.")
 return
 end
+if _G.J4F_BOOT_SEQ ~= myBootSeq then
+return
+end
+if _G.J4F_BF_CLEANUP_V2 then
+pcall(_G.J4F_BF_CLEANUP_V2)
+_G.J4F_BF_CLEANUP_V2 = nil
+end
 local Window = Fluent:CreateWindow({
 Title = "J4F Blox Fruits",
 SubTitle = "Fluent Optimized",
@@ -2220,12 +2229,20 @@ end
 function uiRefs.regSync(fn)
 table.insert(uiRefs.syncFns, fn)
 end
-function uiRefs.syncAll()
+function uiRefs.withSync(fn)
+local prev = uiRefs.syncing
 uiRefs.syncing = true
+local ok, err = pcall(fn)
+uiRefs.syncing = prev
+if not ok and _G.J4F_DEBUG then warn("[J4F Sync]", err) end
+return ok
+end
+function uiRefs.syncAll()
+uiRefs.withSync(function()
 for i = 1, #uiRefs.syncFns do
 pcall(uiRefs.syncFns[i])
 end
-uiRefs.syncing = false
+end)
 end
 function Hub.extractDropdownSingle(v)
 if type(v) == "table" then return v.Title and tostring(v.Title) or nil end
@@ -2948,6 +2965,9 @@ Value = cfg[cfgKey] == true,
 NoAutoSave = extraOpts and extraOpts.NoAutoSave,
 Callback = function(v)
 cfg[cfgKey] = v
+if runtime.savedFarmSnapshot and runtime.savedFarmSnapshot[cfgKey] ~= nil then
+runtime.savedFarmSnapshot[cfgKey] = nil
+end
 if afterFn then afterFn(v) end
 end,
 }
@@ -7017,10 +7037,7 @@ local foundItem = hasChalice and "God's Chalice" or "Fist of Darkness"
 cfg.autoChestAllMap = false
 features.resetAllChestState()
 if uiRefs.autoChestAllToggle then
-local prev = uiRefs.syncing
-uiRefs.syncing = true
-uiRefs.autoChestAllToggle:Set(false)
-uiRefs.syncing = prev
+uiRefs.withSync(function() uiRefs.autoChestAllToggle:Set(false) end)
 end
 if runtime.lastSpecialStopItem ~= foundItem then
 runtime.lastSpecialStopItem = foundItem
@@ -7381,8 +7398,7 @@ runtime.cachedBlueGearPart = nil
 runtime.cachedMirageHighPart = nil
 runtime.autoCandyActiveMob = nil
 releaseAllBroughtMobs()
-local prevSync = uiRefs.syncing
-uiRefs.syncing = true
+uiRefs.withSync(function()
 local stopToggleKeys = {
 "autoEliteBossToggle", "autoQuestEliteToggle", "autoBossToggle", "autoLawRaidToggle", "autoFarmBonesToggle", "autoEctoplasmToggle",
 "autoKatakuriToggle", "autoRaidToggle", "autoDungeonToggle", "autoChestMirageToggle",
@@ -7403,7 +7419,7 @@ end
 for _, tog in pairs(uiRefs.islandTweenToggles) do
 if tog and tog.Set then tog:Set(false) end
 end
-uiRefs.syncing = prevSync
+end)
 cfgMgr.scheduleSave()
 uiRefs.updateFarmStatus()
 updateEliteStatus()
@@ -7741,10 +7757,7 @@ runtime.cachedLawBtn = nil
 runtime.cachedLawBtnPart = nil
 runtime.lastLawSummonAt = 0
 if uiRefs.autoLawRaidToggle then
-local prev = uiRefs.syncing
-uiRefs.syncing = true
-uiRefs.autoLawRaidToggle:Set(false)
-uiRefs.syncing = prev
+uiRefs.withSync(function() uiRefs.autoLawRaidToggle:Set(false) end)
 end
 if cfgMgr and cfgMgr.scheduleSave then cfgMgr.scheduleSave() end
 uiRefs.updateFarmStatus()
@@ -12948,13 +12961,12 @@ end
 runtime.hopCachedRegionValues = dropdownValues
 runtime.hopCachedMatchedLabel = matchedLabel
 if uiRefs.hopRegionDropdown then
-local prevSync = uiRefs.syncing
-uiRefs.syncing = true
+uiRefs.withSync(function()
 pcall(function() uiRefs.hopRegionDropdown:Refresh(dropdownValues) end)
 if matchedLabel then
 pcall(function() uiRefs.hopRegionDropdown:Set(matchedLabel) end)
 end
-uiRefs.syncing = prevSync
+end)
 end
 return list, #regionNames
 end
@@ -13980,10 +13992,7 @@ local sword = tostring(cfg.selectedBossSword or "Hallow Scythe")
 if features.hasInventoryItem(sword) then
 cfg.autoBossSwordEnabled = false
 if uiRefs.autoBossSwordToggle then
-local prev = uiRefs.syncing
-uiRefs.syncing = true
-uiRefs.autoBossSwordToggle:Set(false)
-uiRefs.syncing = prev
+uiRefs.withSync(function() uiRefs.autoBossSwordToggle:Set(false) end)
 end
 notify("San Kiem Boss", "Ban da co " .. sword .. "! Tu dong dung san.", nil, 5)
 return nil, nil, nil
@@ -15734,8 +15743,7 @@ runtime.pvpDropdownDirty = false
 local fresh = Hub.getPvpPlayerNames()
 if pvpTargetDropdown then pvpTargetDropdown:Refresh(fresh) end
 if pvpTweenTargetDropdown then pvpTweenTargetDropdown:Refresh(getPvpTweenPlayerNames()) end
-local prevSync = uiRefs.syncing
-uiRefs.syncing = true
+uiRefs.withSync(function()
 if pvpWhitelistDropdown then
 pvpWhitelistDropdown:Refresh(getPvpFilterValues(cfg.pvpWhitelist, "Mahiru2k10"))
 pvpWhitelistDropdown:Set(cfg.pvpWhitelist)
@@ -15744,7 +15752,7 @@ if pvpBlacklistDropdown then
 pvpBlacklistDropdown:Refresh(getPvpFilterValues(cfg.pvpBlacklist))
 pvpBlacklistDropdown:Set(cfg.pvpBlacklist)
 end
-uiRefs.syncing = prevSync
+end)
 return fresh
 end
 uiRefs.refreshPvpDropdowns = refreshPvpPlayerDropdowns
@@ -15800,9 +15808,7 @@ end
 table.clear(cfg.pvpWhitelist)
 for k in pairs(newSet) do cfg.pvpWhitelist[k] = true end
 if changedBlack and pvpBlacklistDropdown then
-local prevSync = uiRefs.syncing; uiRefs.syncing = true
-pvpBlacklistDropdown:Set(cfg.pvpBlacklist)
-uiRefs.syncing = prevSync
+uiRefs.withSync(function() pvpBlacklistDropdown:Set(cfg.pvpBlacklist) end)
 end
 runtime.pvpLastTargetScan = 0
 end,
@@ -15823,9 +15829,7 @@ end
 table.clear(cfg.pvpBlacklist)
 for k in pairs(newSet) do cfg.pvpBlacklist[k] = true end
 if changedWhite and pvpWhitelistDropdown then
-local prevSync = uiRefs.syncing; uiRefs.syncing = true
-pvpWhitelistDropdown:Set(cfg.pvpWhitelist)
-uiRefs.syncing = prevSync
+uiRefs.withSync(function() pvpWhitelistDropdown:Set(cfg.pvpWhitelist) end)
 end
 runtime.pvpLastTargetScan = 0
 end,
@@ -15983,10 +15987,10 @@ Title = "Lam Moi Danh Sach Boss",
 Desc = "Quet lai Boss tu EnemySpawns va giu nguyen cac Boss da tick",
 Callback = function()
 local fresh = collectBossNames()
-local prevSync = uiRefs.syncing; uiRefs.syncing = true
+uiRefs.withSync(function()
 bossDropdown:Refresh(fresh)
 bossDropdown:Set(cfgMgr.boolMapActiveCopy(cfg.selectedBosses))
-uiRefs.syncing = prevSync
+end)
 notify("Boss Scanner", "Da quet thay " .. #fresh .. " Boss.", "refresh-cw")
 end,
 })
@@ -16144,7 +16148,11 @@ Callback = function(v) cfg.islandEspList["Mirage Island"] = v end,
 uiRefs.islandTweenToggles["Mirage Island"] = bindSync(SecMirage:Toggle({
 Title = "Tween Mirage Island",
 Value = cfg.islandTweenEnabled["Mirage Island"],
-Callback = function(v) cfg.islandTweenEnabled["Mirage Island"] = v; uiRefs.updateFarmStatus() end,
+Callback = function(v)
+cfg.islandTweenEnabled["Mirage Island"] = v
+if runtime.savedFarmSnapshot then runtime.savedFarmSnapshot.islandTweenEnabled = nil end
+uiRefs.updateFarmStatus()
+end,
 }), function() return cfg.islandTweenEnabled["Mirage Island"] end)
 uiRefs.autoChestMirageToggle = SecMirage:CfgToggle("autoChestMirage", "Auto Chest Mirage (Fix do cao)", nil, function(v)
 if not v then runtime.chestTarget = nil; runtime.chestTargetSince = 0 end
@@ -16164,7 +16172,11 @@ Callback = function(v) cfg.islandEspList["Kitsune Island"] = v end,
 uiRefs.islandTweenToggles["Kitsune Island"] = bindSync(SecKitsune:Toggle({
 Title = "Tween Kitsune Island",
 Value = cfg.islandTweenEnabled["Kitsune Island"],
-Callback = function(v) cfg.islandTweenEnabled["Kitsune Island"] = v; uiRefs.updateFarmStatus() end,
+Callback = function(v)
+cfg.islandTweenEnabled["Kitsune Island"] = v
+if runtime.savedFarmSnapshot then runtime.savedFarmSnapshot.islandTweenEnabled = nil end
+uiRefs.updateFarmStatus()
+end,
 }), function() return cfg.islandTweenEnabled["Kitsune Island"] end)
 uiRefs.autoKitsuneToggle = SecKitsune:CfgToggle("autoKitsuneEmberEnabled", "Auto Kitsune Azure Ember", "Tu bay nhat Azure Ember khi Kitsune Island spawn", uiRefs.updateFarmStatus)
 SecKitsune:CfgToggle("autoKitsuneTradeEnabled", "Auto Trade Tai Kitsune Shrine", "Du so Ember toi thieu se tu bay ve Shrine doi qua")
@@ -16178,7 +16190,11 @@ Callback = function(v) cfg.islandEspList["Prehistoric Island"] = v end,
 uiRefs.islandTweenToggles["Prehistoric Island"] = bindSync(SecDragon:Toggle({
 Title = "Tween Prehistoric Island",
 Value = cfg.islandTweenEnabled["Prehistoric Island"],
-Callback = function(v) cfg.islandTweenEnabled["Prehistoric Island"] = v; uiRefs.updateFarmStatus() end,
+Callback = function(v)
+cfg.islandTweenEnabled["Prehistoric Island"] = v
+if runtime.savedFarmSnapshot then runtime.savedFarmSnapshot.islandTweenEnabled = nil end
+uiRefs.updateFarmStatus()
+end,
 }), function() return cfg.islandTweenEnabled["Prehistoric Island"] end)
 uiRefs.autoPrehistoricToggle = SecDragon:CfgToggle("autoPrehistoricEnabled", "Auto Prehistoric Volcano (Va Nut + Lava Golem)", "Tu va vet nut nui lua (Volcano Pressure), danh Lava Golem bao ve di tich", uiRefs.updateFarmStatus)
 SecDragon:CfgToggle("autoCollectDragonEgg", "Tu Nhat Dragon Egg & Dinosaur Bones")
@@ -16555,18 +16571,22 @@ local s = extractDropdownSingle(v)
 if not s then return end
 local map = { Self = "self", Players = "others", Mobs = "mob" }
 cfg.currentHBT = map[s] or "self"
-local prevSync = uiRefs.syncing; uiRefs.syncing = true
+uiRefs.withSync(function()
 if hbToggleUi then pcall(function() hbToggleUi:Set(cfg.hitboxEnabled[cfg.currentHBT]) end) end
 if hbSizeUi then pcall(function() hbSizeUi:Set(cfg.hitboxSize[cfg.currentHBT]) end) end
 if hbShowUi then pcall(function() hbShowUi:Set(cfg.showHitbox[cfg.currentHBT]) end) end
 for p, tog in pairs(partToggleUis) do pcall(function() tog:Set(cfg.selectedBodyParts[cfg.currentHBT][p] == true) end) end
-uiRefs.syncing = prevSync
+end)
 end,
 }), function() local rev = { self = "Self", others = "Players", mob = "Mobs" }; return rev[cfg.currentHBT] or "Self" end)
 hbToggleUi = bindSync(SecCfg:Toggle({
 Title = "Bat Hitbox",
 Value = cfg.hitboxEnabled[cfg.currentHBT],
-Callback = function(v) cfg.hitboxEnabled[cfg.currentHBT] = v; if not v then Hub.disableHitbox(cfg.currentHBT) end end,
+Callback = function(v)
+cfg.hitboxEnabled[cfg.currentHBT] = v
+if runtime.savedFarmSnapshot then runtime.savedFarmSnapshot.hitboxEnabled = nil end
+if not v then Hub.disableHitbox(cfg.currentHBT) end
+end,
 }), function() return cfg.hitboxEnabled[cfg.currentHBT] end)
 hbSizeUi = bindSync(SecCfg:Slider({
 Title = "Hitbox Size",
@@ -17823,7 +17843,7 @@ end
 end)
 local last2s, last10s = 0, 0
 spawnLoop(1.0, function()
-if Fluent and Fluent.Unloaded and state.alive then
+if state.alive and ((Fluent and Fluent.Unloaded) or (_G.J4F_BOOT_SEQ ~= myBootSeq)) then
 if cleanupSelf then pcall(cleanupSelf) end
 return
 end
