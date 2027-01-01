@@ -1,9 +1,56 @@
 {
-  "updatedAt": "2027-01-01T12:11:12.513Z",
+  "updatedAt": "2027-01-01T19:50:41.616Z",
   "source": "bloxfruitsvalues.com",
   "normal": {
-    "nextReset": "2027-01-01T16:00:00.000Z",
-    "changedAt": "2027-01-01T12:00:00.000Z",
+    "nextReset": "2027-01-01T20:00:00.000Z",
+    "changedAt": "2027-01-01T16:00:00.000Z",
+    "previous": [],
+    "fruits": [
+      {
+        "name": "Spring",
+        "rarity": "Common",
+        "color": "#8d8d8d",
+        "beli": "$60,000",
+        "robux": "R$ 180",
+        "image": "./img/items/spring.webp"
+      },
+      {
+        "name": "Flame",
+        "rarity": "Uncommon",
+        "color": "#1fc22d",
+        "beli": "$250,000",
+        "robux": "R$ 550",
+        "image": "./img/items/flame.webp"
+      },
+      {
+        "name": "Dark",
+        "rarity": "Uncommon",
+        "color": "#1fc22d",
+        "beli": "$500,000",
+        "robux": "R$ 950",
+        "image": "./img/items/dark.webp"
+      },
+      {
+        "name": "Light",
+        "rarity": "Rare",
+        "color": "#2d6fc2",
+        "beli": "$650,000",
+        "robux": "R$ 1,100",
+        "image": "./img/items/light.webp"
+      },
+      {
+        "name": "Blizzard",
+        "rarity": "Legendary",
+        "color": "#c22d6f",
+        "beli": "$2,400,000",
+        "robux": "R$ 2,250",
+        "image": "./img/items/blizzard.webp"
+      }
+    ]
+  },
+  "mirage": {
+    "nextReset": "2027-01-01T20:00:00.000Z",
+    "changedAt": "2027-01-01T18:00:00.000Z",
     "previous": [],
     "fruits": [
       {
@@ -23,12 +70,12 @@
         "image": "./img/items/flame.webp"
       },
       {
-        "name": "Sand",
-        "rarity": "Uncommon",
-        "color": "#1fc22d",
-        "beli": "$420,000",
-        "robux": "R$ 850",
-        "image": "./img/items/sand.webp"
+        "name": "Light",
+        "rarity": "Rare",
+        "color": "#2d6fc2",
+        "beli": "$650,000",
+        "robux": "R$ 1,100",
+        "image": "./img/items/light.webp"
       },
       {
         "name": "Rubber",
@@ -37,58 +84,48 @@
         "beli": "$750,000",
         "robux": "R$ 1,200",
         "image": "./img/items/rubber.webp"
-      }
-    ]
-  },
-  "mirage": {
-    "nextReset": "2027-01-01T14:00:00.000Z",
-    "changedAt": "2027-01-01T12:00:00.000Z",
-    "previous": [],
-    "fruits": [
-      {
-        "name": "Smoke",
-        "rarity": "Common",
-        "color": "#8d8d8d",
-        "beli": "$100,000",
-        "robux": "R$ 250",
-        "image": "./img/items/smoke.webp"
       },
       {
-        "name": "Spike",
-        "rarity": "Common",
-        "color": "#8d8d8d",
-        "beli": "$180,000",
-        "robux": "R$ 380",
-        "image": "./img/items/spike.webp"
-      },
-      {
-        "name": "Flame",
-        "rarity": "Uncommon",
-        "color": "#1fc22d",
-        "beli": "$250,000",
-        "robux": "R$ 550",
-        "image": "./img/items/flame.webp"
-      },
-      {
-        "name": "Dark",
-        "rarity": "Uncommon",
-        "color": "#1fc22d",
-        "beli": "$500,000",
-        "robux": "R$ 950",
-        "image": "./img/items/dark.webp"
-      },
-      {
-        "name": "Rubber",
-        "rarity": "Rare",
-        "color": "#2d6fc2",
-        "beli": "$750,000",
-        "robux": "R$ 1,200",
-        "image": "./img/items/rubber.webp"
+        "name": "Quake",
+        "rarity": "Legendary",
+        "color": "#c22d6f",
+        "beli": "$1,000,000",
+        "robux": "R$ 1,500",
+        "image": "./img/items/quake.webp"
       }
     ]
   },
   "history": {
     "normal": [
+      {
+        "at": "2027-01-01T12:00:00.000Z",
+        "fruits": [
+          {
+            "name": "Bomb",
+            "rarity": "Common",
+            "color": "#8d8d8d",
+            "image": "./img/items/bomb.webp"
+          },
+          {
+            "name": "Flame",
+            "rarity": "Uncommon",
+            "color": "#1fc22d",
+            "image": "./img/items/flame.webp"
+          },
+          {
+            "name": "Sand",
+            "rarity": "Uncommon",
+            "color": "#1fc22d",
+            "image": "./img/items/sand.webp"
+          },
+          {
+            "name": "Rubber",
+            "rarity": "Rare",
+            "color": "#2d6fc2",
+            "image": "./img/items/rubber.webp"
+          }
+        ]
+      },
       {
         "at": "2027-01-01T00:00:00.000Z",
         "fruits": [
@@ -923,26 +960,44 @@
             "image": "./img/items/shadow.webp"
           }
         ]
-      },
-      {
-        "at": "2026-12-22T16:00:00.000Z",
-        "fruits": [
-          {
-            "name": "Diamond",
-            "rarity": "Uncommon",
-            "color": "#1fc22d",
-            "image": "./img/items/diamond.webp"
-          },
-          {
-            "name": "Mammoth",
-            "rarity": "Mythical",
-            "color": "#c27a2d",
-            "image": "./img/items/mammoth.webp"
-          }
-        ]
       }
     ],
     "mirage": [
+      {
+        "at": "2027-01-01T12:00:00.000Z",
+        "fruits": [
+          {
+            "name": "Smoke",
+            "rarity": "Common",
+            "color": "#8d8d8d",
+            "image": "./img/items/smoke.webp"
+          },
+          {
+            "name": "Spike",
+            "rarity": "Common",
+            "color": "#8d8d8d",
+            "image": "./img/items/spike.webp"
+          },
+          {
+            "name": "Flame",
+            "rarity": "Uncommon",
+            "color": "#1fc22d",
+            "image": "./img/items/flame.webp"
+          },
+          {
+            "name": "Dark",
+            "rarity": "Uncommon",
+            "color": "#1fc22d",
+            "image": "./img/items/dark.webp"
+          },
+          {
+            "name": "Rubber",
+            "rarity": "Rare",
+            "color": "#2d6fc2",
+            "image": "./img/items/rubber.webp"
+          }
+        ]
+      },
       {
         "at": "2027-01-01T02:00:00.000Z",
         "fruits": [
@@ -2207,41 +2262,6 @@
             "rarity": "Rare",
             "color": "#2d6fc2",
             "image": "./img/items/rubber.webp"
-          }
-        ]
-      },
-      {
-        "at": "2026-12-22T18:00:00.000Z",
-        "fruits": [
-          {
-            "name": "Spring",
-            "rarity": "Common",
-            "color": "#8d8d8d",
-            "image": "./img/items/spring.webp"
-          },
-          {
-            "name": "Smoke",
-            "rarity": "Common",
-            "color": "#8d8d8d",
-            "image": "./img/items/smoke.webp"
-          },
-          {
-            "name": "Flame",
-            "rarity": "Uncommon",
-            "color": "#1fc22d",
-            "image": "./img/items/flame.webp"
-          },
-          {
-            "name": "Sand",
-            "rarity": "Uncommon",
-            "color": "#1fc22d",
-            "image": "./img/items/sand.webp"
-          },
-          {
-            "name": "Ghost",
-            "rarity": "Rare",
-            "color": "#2d6fc2",
-            "image": "./img/items/ghost.webp"
           }
         ]
       }
