@@ -12585,9 +12585,12 @@ local asiaRegionPriority = {
 ["Thailand"] = 9,
 ["India"] = 10,
 }
-local function scanServerBrowser(bucketsToScan)
+local function scanServerBrowser()
 if runtime.hopScanning then
 while runtime.hopScanning and state.alive do task.wait(0.05) end
+return runtime.hopScannedServers, runtime.hopLastRegionCount or 0
+end
+if #runtime.hopScannedServers > 0 and (os.clock() - (runtime.hopLastScanTime or 0)) < 3 then
 return runtime.hopScannedServers, runtime.hopLastRegionCount or 0
 end
 runtime.hopScanning = true
@@ -12598,7 +12601,7 @@ local maxP = Players.MaxPlayers or 12
 local merged = {}
 local list = {}
 local regionCounts = {}
-local function ingestBucket(bucketIdx, res)
+local function ingestList(res)
 if type(res) ~= "table" then return 0 end
 local added = 0
 for jobId, info in pairs(res) do
@@ -12624,51 +12627,21 @@ regionCounts[country] = (regionCounts[country] or 0) + 1
 end
 end
 end
-if added > 0 then
-runtime.hopLastGoodBucket = bucketIdx
-end
 return added
 end
 if sb and sb:IsA("RemoteFunction") then
-local fastHit = false
-if runtime.hopLastGoodBucket then
-local okFast, resFast = pcall(function() return sb:InvokeServer(runtime.hopLastGoodBucket) end)
-if okFast and ingestBucket(runtime.hopLastGoodBucket, resFast) >= 50 then
-fastHit = true
+local ok, res, curJob = pcall(function() return sb:InvokeServer("list") end)
+if state.alive and runtime.hopScanToken == myScanTok and (not ok or type(res) ~= "table") then
+task.wait(0.35)
+if state.alive and runtime.hopScanToken == myScanTok then
+ok, res, curJob = pcall(function() return sb:InvokeServer("list") end)
 end
 end
-if not fastHit then
-local countBuckets = bucketsToScan or 100
-local done = 0
-for i = 1, countBuckets do
-task.delay((i - 1) * 0.015, function()
-if not state.alive or runtime.hopScanToken ~= myScanTok then
-done += 1
-return
+if ok and state.alive and runtime.hopScanToken == myScanTok and type(res) == "table" then
+if type(curJob) == "string" and curJob ~= "" then
+runtime.hopCurrentJobId = curJob
 end
-local ok, res = pcall(function() return sb:InvokeServer(i) end)
-if not state.alive or runtime.hopScanToken ~= myScanTok then
-done += 1
-return
-end
-if not ok then
-task.wait(0.25)
-if not state.alive or runtime.hopScanToken ~= myScanTok then
-done += 1
-return
-end
-ok, res = pcall(function() return sb:InvokeServer(i) end)
-end
-if ok and state.alive and runtime.hopScanToken == myScanTok then
-ingestBucket(i, res)
-end
-done += 1
-end)
-end
-local t0 = os.clock()
-while state.alive and runtime.hopScanToken == myScanTok and done < countBuckets and os.clock() - t0 < 12 do
-task.wait(0.05)
-end
+ingestList(res)
 end
 end
 if runtime.hopScanToken ~= myScanTok then
@@ -12721,7 +12694,8 @@ local wantRegion = cfg.hopRegion or "All Regions"
 local maxP = Players.MaxPlayers or 12
 local candidates = {}
 for _, s in ipairs(runtime.hopScannedServers) do
-if s.id ~= game.JobId and not runtime.hoppedServers[s.id]
+if s.id ~= game.JobId and (not runtime.hopCurrentJobId or s.id ~= runtime.hopCurrentJobId)
+and not runtime.hoppedServers[s.id]
 and s.playing >= 1 and s.playing < (s.maxPlayers or maxP) then
 local regionOk = (wantRegion == "All Regions")
 or (s.country:lower() == wantRegion:lower())
@@ -12739,7 +12713,8 @@ end)
 else
 table.sort(candidates, function(a, b)
 if a.playing ~= b.playing then return a.playing < b.playing end
-return a.lastUpdate > b.lastUpdate
+if a.lastUpdate ~= b.lastUpdate then return a.lastUpdate > b.lastUpdate end
+return a.bounty < b.bounty
 end)
 end
 local out = {}
@@ -12826,9 +12801,9 @@ end
 end)
 end))
 local function triggerScanRegions()
-setHopStatus("Dang quet danh sach server & Region (1..100) tu __ServerBrowser...")
+setHopStatus("Dang quet danh sach server & Region tu __ServerBrowser...")
 task.spawn(function()
-local list, regionCount = scanServerBrowser(100)
+local list, regionCount = scanServerBrowser()
 if not state.alive then return end
 if #list == 0 then
 setHopStatus("Khong lay duoc danh sach server tu __ServerBrowser (thu lai sau vai giay).")
@@ -12870,7 +12845,7 @@ end
 task.spawn(function()
 if #runtime.hopScannedServers == 0 or (os.clock() - runtime.hopLastScanTime > 45) then
 setHopStatus("Dang quet server (" .. tostring(cfg.hopRegion) .. ")...")
-scanServerBrowser(100)
+scanServerBrowser()
 if not state.alive or not runtime.hopInProgress then return end
 end
 local list = filterAndSortServers(sortModeOverride)
