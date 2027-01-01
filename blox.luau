@@ -641,6 +641,7 @@ autoTradeBonesEnabled = false,
 autoEctoplasmEnabled = false,
 autoBossEnabled = false,
 autoBossHopEnabled = false,
+autoLawRaidEnabled = false,
 customBossEnabled = false,
 selectedBosses = {},
 autoQuestEliteEnabled = false,
@@ -1086,6 +1087,12 @@ fireFlowerTracked = setmetatable({}, { __mode = "k" }),
 lastFireFlowerScanAt = 0,
 lastFireFlowerTp = 0,
 fireFlowerClaimBusy = false,
+lawBuyBusy = false,
+lastLawBuyAt = 0,
+lastLawSummonAt = 0,
+lastLawBtnScanAt = 0,
+cachedLawBtn = nil,
+cachedLawBtnPart = nil,
 fishingConn = nil,
 fishingRemoteConn = nil,
 lastFishActionAt = 0,
@@ -1289,7 +1296,7 @@ cfgMgr.PREF_KEYS = {
 }
 cfgMgr.FARM_TOGGLE_KEYS = {
 "auraEnabled", "clickFastAttackEnabled", "auraFruitEnabled", "autoShootGunEnabled", "fastM1Enabled", "autoSkillEnabled", "smartMasteryEnabled",
-"autoEliteBossEnabled", "autoKatakuriEnabled", "autoFarmBonesEnabled", "autoEctoplasmEnabled", "autoBossEnabled", "autoRaidEnabled", "autoDungeonEnabled",
+"autoEliteBossEnabled", "autoKatakuriEnabled", "autoFarmBonesEnabled", "autoEctoplasmEnabled", "autoBossEnabled", "autoLawRaidEnabled", "autoRaidEnabled", "autoDungeonEnabled",
 "autoMaterialEnabled", "autoChestAllMap", "autoKitsuneEmberEnabled", "autoPrehistoricEnabled",
 "autoIndraEnabled", "autoSoulReaperEnabled", "autoTyrantEnabled", "autoDragonHunterEnabled",
 "autoYamaPullEnabled", "autoTushitaEnabled", "autoCdkHelperEnabled", "autoSoulGuitarEnabled",
@@ -7074,7 +7081,7 @@ end)
 end
 function uiRefs.stopAllFarm()
 local offKeys = {
-"autoEliteBossEnabled", "autoQuestEliteEnabled", "autoBossEnabled", "autoFarmBonesEnabled",
+"autoEliteBossEnabled", "autoQuestEliteEnabled", "autoBossEnabled", "autoLawRaidEnabled", "autoFarmBonesEnabled",
 "autoEctoplasmEnabled", "autoKatakuriEnabled", "autoRaidEnabled", "autoDungeonEnabled",
 "autoChestMirage", "autoMaterialEnabled", "autoChestAllMap", "autoKitsuneEmberEnabled",
 "autoPrehistoricEnabled", "autoIndraEnabled", "autoSoulReaperEnabled", "autoTyrantEnabled",
@@ -7105,6 +7112,9 @@ if features.stopSmartTeleport then features.stopSmartTeleport() end
 runtime.allChestTarget = nil
 runtime.allChestTargetSince = 0
 runtime.autoBossTarget = nil
+runtime.cachedLawBtn = nil
+runtime.cachedLawBtnPart = nil
+runtime.lastLawSummonAt = 0
 runtime.autoBoneTarget = nil
 runtime.autoEctoplasmTarget = nil
 runtime.autoKatakuriTarget = nil
@@ -7139,7 +7149,7 @@ releaseAllBroughtMobs()
 local prevSync = uiRefs.syncing
 uiRefs.syncing = true
 local stopToggleKeys = {
-"autoEliteBossToggle", "autoQuestEliteToggle", "autoBossToggle", "autoFarmBonesToggle", "autoEctoplasmToggle",
+"autoEliteBossToggle", "autoQuestEliteToggle", "autoBossToggle", "autoLawRaidToggle", "autoFarmBonesToggle", "autoEctoplasmToggle",
 "autoKatakuriToggle", "autoRaidToggle", "autoDungeonToggle", "autoChestMirageToggle",
 "autoMaterialToggle", "autoChestAllToggle", "autoKitsuneToggle", "autoPrehistoricToggle",
 "autoIndraToggle", "autoSoulReaperToggle", "autoTyrantToggle", "autoDragonHunterToggle",
@@ -7391,6 +7401,150 @@ end
 return nil, pedPos + Vector3.new(0, 4, 0), "Soul Reaper | Dat Hallow Essence trieu hoi"
 end
 return nil, nil, "Soul Reaper | Cho Soul Reaper spawn..."
+end
+local LAW_LAB_FALLBACK_POS = Vector3.new(-5558, 314, -2989)
+local function isOrderBossName(name)
+return type(name) == "string" and (name == "Order" or name:find("Order [", 1, true) ~= nil)
+end
+local function getLawMicrochipTool()
+local c = player.Character
+if c then
+for _, ch in ipairs(c:GetChildren()) do
+if ch:IsA("Tool") and ch.Name == "Microchip" then return ch end
+end
+end
+local bp = player:FindFirstChildOfClass("Backpack")
+if bp then
+for _, ch in ipairs(bp:GetChildren()) do
+if ch:IsA("Tool") and ch.Name == "Microchip" then return ch end
+end
+end
+return nil
+end
+local function getLawFragments()
+local data = player:FindFirstChild("Data")
+local fr = data and data:FindFirstChild("Fragments")
+return (fr and tonumber(fr.Value)) or nil
+end
+local function findLawRaidButton(circleIsland)
+local cachedBtn = runtime.cachedLawBtn
+local cachedPart = runtime.cachedLawBtnPart
+if cachedBtn and cachedBtn.Parent and cachedPart and cachedPart.Parent then
+return cachedBtn, cachedPart
+end
+runtime.cachedLawBtn = nil
+runtime.cachedLawBtnPart = nil
+if not circleIsland then return nil, nil end
+local rs2 = circleIsland:FindFirstChild("RaidSummon2")
+local btnModel = rs2 and rs2:FindFirstChild("Button")
+local mainPart = btnModel and btnModel:FindFirstChild("Main")
+local foundBtn = mainPart and (mainPart:FindFirstChildOfClass("ClickDetector") or mainPart:FindFirstChildOfClass("ProximityPrompt"))
+if foundBtn and mainPart then
+runtime.cachedLawBtn = foundBtn
+runtime.cachedLawBtnPart = mainPart
+return foundBtn, mainPart
+end
+local now = os.clock()
+if (now - (runtime.lastLawBtnScanAt or 0)) >= 2.0 then
+runtime.lastLawBtnScanAt = now
+local container = rs2 or circleIsland:FindFirstChild("RaidSummon")
+if container then
+local alt = container:FindFirstChildWhichIsA("ClickDetector", true)
+or container:FindFirstChildWhichIsA("ProximityPrompt", true)
+if alt then
+local p = alt.Parent
+if p and not p:IsA("BasePart") then p = resolvePart(p) end
+if p and p:IsA("BasePart") then
+runtime.cachedLawBtn = alt
+runtime.cachedLawBtnPart = p
+return alt, p
+end
+end
+end
+end
+return nil, nil
+end
+function features.scanLawRaid(myHRP)
+local map = workspace:FindFirstChild("Map")
+local circleIsland = map and map:FindFirstChild("CircleIsland")
+local wo = workspace:FindFirstChild("_WorldOrigin")
+local locs = wo and wo:FindFirstChild("Locations")
+local isSea2 = (Lighting:GetAttribute("MAP") == "Sea2")
+or (circleIsland ~= nil)
+or (locs and locs:FindFirstChild("Hot and Cold") ~= nil)
+if not isSea2 then
+return nil, nil, "Auto Law | Chi hoat dong o Sea 2 (Hot and Cold)"
+end
+local enemies = workspace:FindFirstChild("Enemies")
+if enemies then
+for _, e in ipairs(enemies:GetChildren()) do
+if isOrderBossName(e.Name) then
+local eHRP = e:FindFirstChild("HumanoidRootPart")
+local eHum = e:FindFirstChildOfClass("Humanoid")
+if eHRP and eHum and eHum.Health > 0 then
+return e, nil, "Auto Law | Dang danh " .. e.Name
+end
+end
+end
+end
+for _, obj in ipairs(ReplicatedStorage:GetChildren()) do
+if isOrderBossName(obj.Name) then
+local op = getInstancePos(obj)
+if op then
+return nil, op + Vector3.new(0, 15, 0), "Auto Law | Bay toi boss Order (Law)"
+end
+end
+end
+local lawBtn, lawBtnPart = findLawRaidButton(circleIsland)
+local roomPos = (lawBtnPart and (lawBtnPart.Position + Vector3.new(0, 3, 0))) or LAW_LAB_FALLBACK_POS
+local now = os.clock()
+local chip = getLawMicrochipTool()
+if not chip and (now - (runtime.lastLawSummonAt or 0)) < 6.0 then
+return nil, roomPos, "Auto Law | Dang cho boss Order (Law) xuat hien..."
+end
+if chip then
+local dist = (myHRP.Position - roomPos).Magnitude
+if dist > 18 then
+return nil, roomPos, string.format("Auto Law | Bay vao phong kich hoat Law (%dm)", math.floor(dist))
+end
+if chip.Parent ~= getChar() then
+pcall(function()
+local hum = getHum()
+if hum then hum:EquipTool(chip) end
+end)
+end
+if (now - (runtime.lastLawSummonAt or 0)) >= 2.5 then
+runtime.lastLawSummonAt = now
+if lawBtn and lawBtn:IsA("ClickDetector") and type(fireclickdetector) == "function" then
+pcall(fireclickdetector, lawBtn)
+elseif lawBtn and lawBtn:IsA("ProximityPrompt") and type(fireproximityprompt) == "function" then
+pcall(fireproximityprompt, lawBtn)
+end
+if lawBtnPart then
+features.triggerPromptOn(lawBtnPart.Parent or lawBtnPart)
+end
+end
+return nil, roomPos, "Auto Law | Kich hoat nut mo phong Law..."
+end
+local frags = getLawFragments()
+if frags ~= nil and frags < 1000 then
+return nil, nil, string.format("Auto Law | Thieu Fragments de mua Microchip (%d/1000)", math.floor(frags))
+end
+if not runtime.lawBuyBusy and (now - (runtime.lastLawBuyAt or 0)) >= 4.0 then
+runtime.lawBuyBusy = true
+runtime.lastLawBuyAt = now
+task.spawn(function()
+pcall(function()
+local commF = getCommF()
+if commF then
+pcall(function() commF:InvokeServer("BlackbeardReward", "Microchip", "1") end)
+pcall(function() commF:InvokeServer("BlackbeardReward", "Microchip", "2") end)
+end
+end)
+runtime.lawBuyBusy = false
+end)
+end
+return nil, roomPos, "Auto Law | Dang mua Microchip (1000 Frag) & bay vao phong..."
 end
 function features.scanTyrant(myHRP)
 local boss = features.findNamedBoss("tyrant of the skies")
@@ -13760,6 +13914,10 @@ if cfg.autoBossSwordEnabled then
 m, p, lbl = features.scanBossSword(myHRP)
 if m or p then return m, p, lbl end
 end
+if cfg.autoLawRaidEnabled then
+m, p, lbl = features.scanLawRaid(myHRP)
+if m or p or lbl then return m, p, lbl end
+end
 if cfg.autoIndraEnabled then
 m, p, lbl = features.scanIndra(myHRP)
 if m or p then return m, p, lbl end
@@ -15554,6 +15712,14 @@ uiRefs.syncing = prevSync
 notify("Boss Scanner", "Da quet thay " .. #fresh .. " Boss.", "refresh-cw")
 end,
 })
+uiRefs.autoLawRaidToggle = SecBoss:CfgToggle("autoLawRaidEnabled", "Auto Law Raid (Mua Chip + Mo Phong + Danh Order)", "Vong lap tu dong o Sea 2: mua Microchip (1000 Frag) -> bay vao phong Hot & Cold bam nut -> danh boss Order -> lap lai", function(v)
+if not v then
+runtime.cachedLawBtn = nil
+runtime.cachedLawBtnPart = nil
+runtime.lastLawSummonAt = 0
+end
+uiRefs.updateFarmStatus()
+end)
 local SecKata = TabFarm:Section("Katakuri / Bones / Ectoplasm (Haunted Ship)")
 uiRefs.autoKatakuriToggle = SecKata:CfgToggle("autoKatakuriEnabled", "Auto Farm Katakuri / Dough King", nil, function(v)
 if not v then runtime.autoKatakuriTarget = nil; features.resetPatrol("katakuri") end
@@ -16980,7 +17146,7 @@ or cfg.autoFarmCandyEnabled or cfg.autoDeliverGiftsEnabled or cfg.autoSummonKram
 or cfg.autoSeaEventEnabled or cfg.autoSharkAnchorEnabled or cfg.autoBerryEnabled
 or cfg.autoDojoTrainerEnabled or cfg.autoDragonTalonV2Enabled or cfg.autoDracoUpgradeEnabled
 or cfg.autoBossSwordEnabled
-or cfg.autoIndraEnabled or cfg.autoSoulReaperEnabled or cfg.autoMirageGearEnabled
+or cfg.autoIndraEnabled or cfg.autoSoulReaperEnabled or cfg.autoMirageGearEnabled or cfg.autoLawRaidEnabled
 or cfg.autoPrehistoricEnabled or cfg.autoKitsuneEmberEnabled or cfg.autoYamaPullEnabled
 or cfg.autoTushitaEnabled or cfg.autoCdkHelperEnabled or cfg.autoSoulGuitarEnabled
 or cfg.autoTyrantEnabled or cfg.autoDragonHunterEnabled or cfg.autoRaceV2Enabled
