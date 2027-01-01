@@ -264,6 +264,31 @@ end
 local p = resolvePart(obj)
 return p and p.Position or nil
 end
+local function isDroppedFruitObject(obj)
+if not obj or obj.Parent ~= workspace then return false end
+local isTool = obj:IsA("Tool")
+if not isTool and not obj:IsA("Model") then return false end
+local hasFruitTag = CollectionService:HasTag(obj, "Fruit")
+local hasOrigName = obj:GetAttribute("OriginalName") ~= nil
+if not hasFruitTag and not hasOrigName and not obj.Name:find("Fruit", 1, true) then
+return false
+end
+if obj:FindFirstChildOfClass("Humanoid") then return false end
+if not isTool then
+if obj:FindFirstChild("statue") or obj:FindFirstChild("podium") or obj:FindFirstChild("AuraRoot") then
+return false
+end
+end
+if hasFruitTag or hasOrigName then return true end
+local handle = obj:FindFirstChild("Handle")
+if isTool then
+return (handle ~= nil and handle:IsA("BasePart")) or obj:FindFirstChild("Fruit") ~= nil
+end
+if not handle or not handle:IsA("BasePart") then return false end
+return handle:FindFirstChildOfClass("TouchTransmitter") ~= nil
+or obj:FindFirstChild("Fruit") ~= nil
+or obj.Name == "Fruit "
+end
 function Hub.refreshSimRadius(neededRadius, allowUnlimited)
 if not sethiddenproperty then return end
 if not allowUnlimited then
@@ -5010,7 +5035,7 @@ end
 local hrp = getHRP()
 local active = {}
 for _, obj in ipairs(workspace:GetChildren()) do
-if (obj:IsA("Tool") or obj:IsA("Model")) and (obj.Name:find("Fruit") or obj:GetAttribute("OriginalName")) then
+if isDroppedFruitObject(obj) then
 local part = resolvePart(obj)
 if part then
 active[obj] = true
@@ -11294,8 +11319,9 @@ end
 function features.scanDroppedFruit(myHRP)
 local bestObj, bestPart, bestDist = nil, nil, math.huge
 for _, obj in ipairs(workspace:GetChildren()) do
-if (obj:IsA("Tool") or obj:IsA("Model")) and (obj.Name:find("Fruit") or obj:GetAttribute("OriginalName")) then
-local part = resolvePart(obj)
+if isDroppedFruitObject(obj) then
+local h = obj:FindFirstChild("Handle")
+local part = (h and h:IsA("BasePart")) and h or resolvePart(obj)
 if part then
 local d = (myHRP.Position - part.Position).Magnitude
 if d < bestDist then
@@ -11376,8 +11402,9 @@ local destCF = myHRP.CFrame
 local pulled = 0
 local farObj, farPart = nil, nil
 for _, obj in ipairs(workspace:GetChildren()) do
-if (obj:IsA("Tool") or obj:IsA("Model")) and (obj.Name:find("Fruit") or obj:GetAttribute("OriginalName")) then
-local part = resolvePart(obj)
+if isDroppedFruitObject(obj) then
+local handle = obj:FindFirstChild("Handle")
+local part = (handle and handle:IsA("BasePart")) and handle or resolvePart(obj)
 if part and part.Parent then
 if pulled == 0 then
 Hub.refreshSimRadius(1e9, true)
@@ -11397,7 +11424,6 @@ else
 part.CFrame = destCF
 end
 end)
-local handle = obj:FindFirstChild("Handle")
 if handle and handle:IsA("BasePart") and handle ~= part then
 pcall(function()
 handle.CanCollide = false
@@ -13469,7 +13495,7 @@ table.insert(islParts, "BLUE GEAR!")
 end
 local fruitNames = {}
 for _, obj in ipairs(workspace:GetChildren()) do
-if (obj:IsA("Tool") or obj:IsA("Model")) and (obj.Name:find("Fruit") or obj:GetAttribute("OriginalName")) then
+if isDroppedFruitObject(obj) then
 table.insert(fruitNames, tostring(obj:GetAttribute("OriginalName") or obj.Name))
 end
 end
@@ -13574,7 +13600,7 @@ end
 end
 if evs["Trai Roi / Nhat Trai"] then
 for _, obj in ipairs(workspace:GetChildren()) do
-if (obj:IsA("Tool") or obj:IsA("Model")) and (obj.Name:find("Fruit") or obj:GetAttribute("OriginalName")) then
+if isDroppedFruitObject(obj) then
 local fname = tostring(obj:GetAttribute("OriginalName") or obj.Name)
 features.sendWebhook("Trai Ac Quy Roi Tren Map!", "Phat hien trai: **" .. fname .. "**", 16753920, "fruit_" .. fname, 180)
 break
