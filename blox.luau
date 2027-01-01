@@ -7402,7 +7402,8 @@ return nil, pedPos + Vector3.new(0, 4, 0), "Soul Reaper | Dat Hallow Essence tri
 end
 return nil, nil, "Soul Reaper | Cho Soul Reaper spawn..."
 end
-local LAW_LAB_FALLBACK_POS = Vector3.new(-5558, 314, -2989)
+local LAW_LAB_FALLBACK_POS = Vector3.new(-5545, 225, -5937)
+local cachedLawStandPos = nil
 local function isOrderBossName(name)
 return type(name) == "string" and (name == "Order" or name:find("Order [", 1, true) ~= nil)
 end
@@ -7426,43 +7427,58 @@ local data = player:FindFirstChild("Data")
 local fr = data and data:FindFirstChild("Fragments")
 return (fr and tonumber(fr.Value)) or nil
 end
+local function resolveLawStandPos(rsModel, mainPart)
+local mr = rsModel and rsModel:FindFirstChild("MainRaid")
+if mr then
+local col = mr:FindFirstChild("Color")
+if col and col:IsA("BasePart") then
+return Vector3.new(col.Position.X, col.Position.Y - 4.5, col.Position.Z)
+end
+local okBB, cf, sz = pcall(function() return mr:GetBoundingBox() end)
+if okBB and cf and sz then
+return Vector3.new(cf.Position.X, cf.Position.Y - sz.Y * 0.5 + 4, cf.Position.Z)
+end
+end
+return mainPart and (mainPart.Position + Vector3.new(0, 3, 0)) or LAW_LAB_FALLBACK_POS
+end
 local function findLawRaidButton(circleIsland)
 local cachedBtn = runtime.cachedLawBtn
 local cachedPart = runtime.cachedLawBtnPart
 if cachedBtn and cachedBtn.Parent and cachedPart and cachedPart.Parent then
-return cachedBtn, cachedPart
+return cachedBtn, cachedPart, cachedLawStandPos or (cachedPart.Position + Vector3.new(0, 3, 0))
 end
 runtime.cachedLawBtn = nil
 runtime.cachedLawBtnPart = nil
-if not circleIsland then return nil, nil end
-local rs2 = circleIsland:FindFirstChild("RaidSummon2")
-local btnModel = rs2 and rs2:FindFirstChild("Button")
+cachedLawStandPos = nil
+if not circleIsland then return nil, nil, nil end
+local rs1 = circleIsland:FindFirstChild("RaidSummon")
+if not rs1 then return nil, nil, nil end
+local btnModel = rs1:FindFirstChild("Button")
 local mainPart = btnModel and btnModel:FindFirstChild("Main")
 local foundBtn = mainPart and (mainPart:FindFirstChildOfClass("ClickDetector") or mainPart:FindFirstChildOfClass("ProximityPrompt"))
 if foundBtn and mainPart then
+cachedLawStandPos = resolveLawStandPos(rs1, mainPart)
 runtime.cachedLawBtn = foundBtn
 runtime.cachedLawBtnPart = mainPart
-return foundBtn, mainPart
+return foundBtn, mainPart, cachedLawStandPos
 end
 local now = os.clock()
 if (now - (runtime.lastLawBtnScanAt or 0)) >= 2.0 then
 runtime.lastLawBtnScanAt = now
-local container = rs2 or circleIsland:FindFirstChild("RaidSummon")
-if container then
-local alt = container:FindFirstChildWhichIsA("ClickDetector", true)
-or container:FindFirstChildWhichIsA("ProximityPrompt", true)
+local alt = rs1:FindFirstChildWhichIsA("ClickDetector", true)
+or rs1:FindFirstChildWhichIsA("ProximityPrompt", true)
 if alt then
 local p = alt.Parent
 if p and not p:IsA("BasePart") then p = resolvePart(p) end
 if p and p:IsA("BasePart") then
+cachedLawStandPos = resolveLawStandPos(rs1, p)
 runtime.cachedLawBtn = alt
 runtime.cachedLawBtnPart = p
-return alt, p
+return alt, p, cachedLawStandPos
 end
 end
 end
-end
-return nil, nil
+return nil, nil, resolveLawStandPos(rs1, nil)
 end
 function features.scanLawRaid(myHRP)
 local map = workspace:FindFirstChild("Map")
@@ -7471,7 +7487,7 @@ local wo = workspace:FindFirstChild("_WorldOrigin")
 local locs = wo and wo:FindFirstChild("Locations")
 local isSea2 = (Lighting:GetAttribute("MAP") == "Sea2")
 or (circleIsland ~= nil)
-or (locs and locs:FindFirstChild("Hot and Cold") ~= nil)
+or (locs and (locs:FindFirstChild("Hot and Cold") ~= nil or locs:FindFirstChild("Hot  and Cold") ~= nil))
 if not isSea2 then
 return nil, nil, "Auto Law | Chi hoat dong o Sea 2 (Hot and Cold)"
 end
@@ -7495,8 +7511,8 @@ return nil, op + Vector3.new(0, 15, 0), "Auto Law | Bay toi boss Order (Law)"
 end
 end
 end
-local lawBtn, lawBtnPart = findLawRaidButton(circleIsland)
-local roomPos = (lawBtnPart and (lawBtnPart.Position + Vector3.new(0, 3, 0))) or LAW_LAB_FALLBACK_POS
+local lawBtn, lawBtnPart, standPos = findLawRaidButton(circleIsland)
+local roomPos = standPos or LAW_LAB_FALLBACK_POS
 local now = os.clock()
 local chip = getLawMicrochipTool()
 if not chip and (now - (runtime.lastLawSummonAt or 0)) < 6.0 then
@@ -7504,7 +7520,8 @@ return nil, roomPos, "Auto Law | Dang cho boss Order (Law) xuat hien..."
 end
 if chip then
 local dist = (myHRP.Position - roomPos).Magnitude
-if dist > 18 then
+local btnOk = (not lawBtnPart) or (myHRP.Position - lawBtnPart.Position).Magnitude <= 30
+if dist > 14 or not btnOk then
 return nil, roomPos, string.format("Auto Law | Bay vao phong kich hoat Law (%dm)", math.floor(dist))
 end
 if chip.Parent ~= getChar() then
@@ -7519,9 +7536,8 @@ if lawBtn and lawBtn:IsA("ClickDetector") and type(fireclickdetector) == "functi
 pcall(fireclickdetector, lawBtn)
 elseif lawBtn and lawBtn:IsA("ProximityPrompt") and type(fireproximityprompt) == "function" then
 pcall(fireproximityprompt, lawBtn)
-end
-if lawBtnPart then
-features.triggerPromptOn(lawBtnPart.Parent or lawBtnPart)
+elseif lawBtnPart then
+features.triggerPromptOn(lawBtnPart)
 end
 end
 return nil, roomPos, "Auto Law | Kich hoat nut mo phong Law..."
