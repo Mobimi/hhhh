@@ -14558,10 +14558,26 @@ if not fb.descConn then
 fb.descConn = workspace.DescendantAdded:Connect(function(inst)
 if not fb.active or not state.alive then return end
 local cn = inst.ClassName
-local isCandidate = (cn == "Clouds")
-or (FPS_BOOST_CLASSES[cn] == true)
-or (stripTextures and (cn == "Decal" or cn == "Texture" or cn == "SurfaceAppearance"))
-if not isCandidate then return end
+if cn == "Clouds" then
+if disableWeather then
+if fb.origCloudsEnabled == nil then fb.origCloudsEnabled = inst.Enabled end
+if inst.Enabled then inst.Enabled = false end
+end
+return
+end
+if FPS_BOOST_CLASSES[cn] then
+if not disableWeather and isWeatherInst(inst) then return end
+if inst.Enabled then
+if not isTransientDesc(inst) and fb.origEffects[inst] == nil then
+fb.origEffects[inst] = true
+end
+inst.Enabled = false
+end
+return
+end
+if not (stripTextures and (cn == "Decal" or cn == "Texture" or cn == "SurfaceAppearance")) then
+return
+end
 local q = fb.pendingQueue
 local tail = fb.pendingTail + 1
 fb.pendingTail = tail
