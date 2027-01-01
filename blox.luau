@@ -610,7 +610,6 @@ auraTargetMobs = true,
 auraTargetPlayers = false,
 auraRadius = 500,
 auraDelay = 0.1,
-auraSpeedStyle = "Super Fast (3-Phase)",
 auraMode = "Unencode",
 clickFastAttackEnabled = false,
 clickFastAttackRange = 80,
@@ -719,7 +718,6 @@ boatSpeedStyle = "ServerSim Turbo Assist (Boost + Boiler + Gio + Khong Da)",
 boatWindAssistEnabled = true,
 tpBoatEnabled = false,
 tpBoatSpeed = 280,
-oceanGlideHeight = 24,
 flyBoatEnabled = false,
 flyBoatSpeed = 250,
 flyBoatHeight = 135,
@@ -895,8 +893,6 @@ seedVal = nil,
 attackRemoteDirect = nil,
 hitRemoteDirect = nil,
 auraConnection = nil,
-auraRenderConnection = nil,
-auraSteppedConnection = nil,
 clickFastConn = nil,
 zeroSwapDelayConn = nil,
 lastClickFastAt = 0,
@@ -1286,7 +1282,7 @@ cfgMgr.PREF_KEYS = {
 "autoSaveConfig", "autoLoadConfig", "autoLoadFarmToggles", "savedTeam",
 "uiTheme", "uiTransparency", "uiAcrylic", "uiMinimizeKey", "autoGameFastModeEnabled", "fpsBoostEnabled", "fpsBoostDisableWeather", "fpsBoostStripTextures",
 "autoEquipEnabled", "autoEquipType",
-"auraTargetMobs", "auraTargetPlayers", "auraRadius", "auraDelay", "auraSpeedStyle", "auraMode",
+"auraTargetMobs", "auraTargetPlayers", "auraRadius", "auraDelay", "auraMode",
 "clickFastAttackRange", "clickFastAttackBurst",
 "autoEquipFruit", "auraFruitRadius", "auraFruitDelay", "fruitAimMode", "fruitSelectedSkill", "fruitSweep360", "fruitClusterMode",
 "autoEquipGun", "autoShootGunRange", "autoShootGunStyle",
@@ -1303,9 +1299,9 @@ cfgMgr.PREF_KEYS = {
 "flowerEspEnabled", "mirageGearEspEnabled",
 "islandEspList", "autoChestStyle", "autoChestType", "autoUpgradeRaceEnabled",
 "autoStoreFruitEnabled", "bringFruitMode", "autoRandomFruitEnabled", "fruitEspEnabled", "berryEspEnabled",
-"boatSpeed", "boatSpeedStyle", "boatWindAssistEnabled", "tpBoatSpeed", "oceanGlideHeight", "flyBoatSpeed", "flyBoatHeight", "flyBoatStyle", "flyBoatOffSeatMode", "selectedBoatName",
+"boatSpeed", "boatSpeedStyle", "boatWindAssistEnabled", "tpBoatSpeed", "flyBoatSpeed", "flyBoatHeight", "flyBoatStyle", "flyBoatOffSeatMode", "selectedBoatName",
 "hitboxSize", "showHitbox", "selectedBodyParts", "mobPath",
-"pvpAimMode", "pvpGunM1Style", "pvpTargetPriority", "pvpFovRadius", "pvpFovCenter", "pvpPrediction", "pvpCamSmooth",
+"pvpAimMode", "pvpGunM1Style", "pvpTargetPriority", "pvpShowFov", "pvpFovRadius", "pvpFovCenter", "pvpPrediction", "pvpCamSmooth",
 "pvpIgnoreTeamAllies", "pvpIgnoreSafeZone", "pvpTargetMobs",
 "pvpUseFilterList", "pvpWhitelist", "pvpBlacklist",
 "pvpEvadeHpPct", "pvpReturnHpPct", "pvpAutoEnablePvp",
@@ -2212,8 +2208,11 @@ if _G.J4F_WINDOW == Window then _G.J4F_WINDOW = nil end
 if _G.J4F_BF_CLEANUP_V2 == cleanupSelf then _G.J4F_BF_CLEANUP_V2 = nil end
 end
 _G.J4F_BF_CLEANUP_V2 = cleanupSelf
-if STATE and STATE.onCleanup then
-STATE.onCleanup(function()
+local okLiveState, liveState = pcall(function()
+return rawget(getfenv(1), "STATE")
+end)
+if okLiveState and type(liveState) == "table" and type(liveState.onCleanup) == "function" then
+liveState.onCleanup(function()
 if cleanupSelf then pcall(cleanupSelf) end
 end)
 end
@@ -3368,7 +3367,7 @@ if runtime.auraTargetCache
 and runtime.auraTargetCacheRange == maxRange
 and runtime.auraTargetCacheMobs == includeMobs
 and runtime.auraTargetCachePlayers == includePlayers
-and (now - runtime.auraTargetCacheAt) < 0.02 then
+and (now - runtime.auraTargetCacheAt) < 0.05 then
 table.clear(auraValidScratch)
 local n = 0
 local cached = runtime.auraTargetCache
@@ -3397,7 +3396,7 @@ if not (runtime.attackRemoteDirect and runtime.attackRemoteDirect.Parent and run
 refreshCombatRemotes(true)
 end
 local hrp = getHRP()
-local isBuddha = (hrp ~= nil and hrp:FindFirstChild("Buddha") ~= nil)
+local isBuddha = (hrp ~= nil and (hrp:FindFirstChild("Buddha") ~= nil or hrp:FindFirstChild("Buddha2") ~= nil))
 local nearCap = isBuddha and 125 or 75
 table.clear(auraNearPool)
 local poolCount = 0
@@ -4491,8 +4490,6 @@ end
 end
 local function syncCombatConnections()
 if runtime.auraConnection then pcall(function() runtime.auraConnection:Disconnect() end); runtime.auraConnection = nil end
-if runtime.auraRenderConnection then pcall(function() runtime.auraRenderConnection:Disconnect() end); runtime.auraRenderConnection = nil end
-if runtime.auraSteppedConnection then pcall(function() runtime.auraSteppedConnection:Disconnect() end); runtime.auraSteppedConnection = nil end
 if cfg.auraEnabled then
 runtime.auraConnection = RunService.Heartbeat:Connect(function() performMeleeAura(false) end)
 end
@@ -5465,9 +5462,10 @@ local st = (sk and sk.active and sk.part and sk.part.Parent) and sk or _G.J4F_SI
 if st and st.active and st.part and st.part.Parent then
 return st.part
 end
-if type(origIndex) == "function" then origIndex(self, "Target")
-elseif type(origIndex) == "table" then realState.target = origIndex["Target"] end
-return realState.target
+local origRes
+if type(origIndex) == "function" then origRes = origIndex(self, "Target")
+elseif type(origIndex) == "table" then origRes = origIndex["Target"] end
+return realState.target or origRes
 end
 if type(origIndex) == "function" then return origIndex(self, key)
 elseif type(origIndex) == "table" then return origIndex[key] end
@@ -9949,8 +9947,11 @@ end
 if type(chk.Price) == "table" and tonumber(chk.Price.Value) then
 runtime.winterGachaRollCost = tonumber(chk.Price.Value)
 end
-if type(chk.Cooldown) == "table" and tonumber(chk.Cooldown.TimeEnds) and chk.Cooldown.RequirementMet == false then
-setWinterGachaCooldownEnds(math.max(tonumber(chk.Cooldown.TimeEnds), workspace:GetServerTimeNow() + 60))
+if type(chk.Cooldown) == "table" and chk.Cooldown.RequirementMet == false then
+local timeEnds = tonumber(chk.Cooldown.TimeEnds)
+if timeEnds then
+setWinterGachaCooldownEnds(math.max(timeEnds, workspace:GetServerTimeNow() + 60))
+end
 end
 if chk.PaidRandomItemsRestricted and chk.PaidRandomItemsRestricted.Value == true then
 runtime.winterGachaLastResult = "Bi han che theo khu vuc (Region)"
@@ -12790,9 +12791,9 @@ local isEliteBossName = Hub.isEliteBossName
 local HOP_HISTORY_FILE = "j4f_bf_hop_history.json"
 local HOP_HISTORY_TTL = 1200 -- 20 phut
 local HUB_LOADSTRING_URLS = {
-"https://cdn.jsdelivr.net/gh/Mobimi/hhhh@main/blox.luau",
-"https://mobimi.github.io/hhhh/blox.luau",
 "https://raw.githubusercontent.com/Mobimi/hhhh/main/blox.luau",
+"https://mobimi.github.io/hhhh/blox.luau",
+"https://cdn.jsdelivr.net/gh/Mobimi/hhhh@main/blox.luau",
 }
 local function setHopStatus(msg)
 if uiRefs.hopStatusPara then
@@ -15182,7 +15183,7 @@ btn.Size = UDim2.fromOffset(180, 34)
 btn.Position = UDim2.new(0.5, -90, 0, 18)
 btn.BackgroundColor3 = isWhite and Color3.fromRGB(30, 30, 35) or Color3.fromRGB(235, 235, 240)
 btn.TextColor3 = isWhite and Color3.new(1, 1, 1) or Color3.new(0, 0, 0)
-btn.Font = Enum.Font.GothamSemibold
+btn.Font = Enum.Font.GothamMedium
 btn.TextSize = 13
 btn.Text = "Tat Man Hinh AFK"
 btn.AutoButtonColor = true
@@ -15566,10 +15567,6 @@ SecMelee:CfgToggle("auraTargetMobs", "Danh Quai (Mobs)")
 SecMelee:CfgToggle("auraTargetPlayers", "Danh Nguoi Choi (PvP)")
 SecMelee:CfgSlider("auraRadius", "Aura Melee Range (Toi da 500)", 15, 500, 5)
 SecMelee:CfgSlider("auraDelay", "Aura Melee Delay (giay)", 0.05, 1.0, 0.01, "Mac dinh 0.1s, toi thieu 0.05s", nil, { Float = true, MinClamp = 0.05 })
-SecMelee:CfgDropdown("auraSpeedStyle", "Kieu Toc Do Aura (Style)",
-{ "Super Fast (3-Phase)", "Nhanh (Render + Heartbeat)", "Thuong (Heartbeat)" },
-"Super Fast chay 3 pha (RenderStepped + Stepped + Heartbeat), tach khoi gioi han FPS",
-Hub.syncCombatConnections)
 bindSync(SecMelee:Dropdown({
 Title = "Melee Attack Mode",
 Values = { "Unencode (CombatUtil)", "Encode (Net Proxy XOR)" },
@@ -17583,7 +17580,8 @@ local timerActive = (raidTimer ~= nil and raidTimer.Visible == true)
 local raidSeconds = nil
 if timerActive and raidTimer:IsA("TextLabel") then
 local m, s = tostring(raidTimer.Text):match("(%d+):(%d+)")
-if m and s then raidSeconds = tonumber(m) * 60 + tonumber(s) end
+local mNum, sNum = tonumber(m), tonumber(s)
+if mNum and sNum then raidSeconds = mNum * 60 + sNum end
 end
 local allIslands, nearestAnyDist, nearestAnyInfo = {}, math.huge, nil
 if raidMap then
@@ -18134,8 +18132,6 @@ if runtime.pvpFovCircle then pcall(function() runtime.pvpFovCircle:Remove() end)
 Hub.restoreSpectateCamera()
 clearCharConns()
 if runtime.auraConnection then pcall(function() runtime.auraConnection:Disconnect() end); runtime.auraConnection = nil end
-if runtime.auraRenderConnection then pcall(function() runtime.auraRenderConnection:Disconnect() end); runtime.auraRenderConnection = nil end
-if runtime.auraSteppedConnection then pcall(function() runtime.auraSteppedConnection:Disconnect() end); runtime.auraSteppedConnection = nil end
 if runtime.clickFastConn then pcall(function() runtime.clickFastConn:Disconnect() end); runtime.clickFastConn = nil end
 if runtime.zeroSwapDelayConn then pcall(function() runtime.zeroSwapDelayConn:Disconnect() end); runtime.zeroSwapDelayConn = nil end
 if runtime.fruitConnection then pcall(function() runtime.fruitConnection:Disconnect() end); runtime.fruitConnection = nil end
