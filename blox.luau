@@ -144,6 +144,10 @@ origCloudsEnabled = nil,
 origTerrainDeco = nil,
 origEffects = setmetatable({}, { __mode = "k" }),
 origWoVfx = setmetatable({}, { __mode = "k" }),
+fxOrigEn = setmetatable({}, { __mode = "k" }),
+fxOrigRate = setmetatable({}, { __mode = "k" }),
+fxOrigLife = setmetatable({}, { __mode = "k" }),
+fxOrigEmit = setmetatable({}, { __mode = "k" }),
 origDragonstormFx = {},
 woConn = nil,
 woWeatherConn = nil,
@@ -718,6 +722,7 @@ mobPath = "workspace.Enemies",
 pvpAimEnabled = false,
 pvpAimMode = "Silent Aim",
 pvpSkillAimEnabled = false,
+pvpSkillAimMigratedV1 = true,
 pvpPingPrediction = true,
 pvpFaceOnCastEnabled = false,
 pvpGunM1Style = "Style 1: Normal / Fast (Raycast)",
@@ -1284,7 +1289,7 @@ cfgMgr.PREF_KEYS = {
 "islandEspList", "autoChestStyle", "autoChestType", "autoUpgradeRaceEnabled",
 "autoStoreFruitEnabled", "bringFruitMode", "autoRandomFruitEnabled", "fruitEspEnabled", "berryEspEnabled",
 "hitboxSize", "showHitbox", "selectedBodyParts", "mobPath",
-"pvpAimMode", "pvpSkillAimEnabled", "pvpPingPrediction", "pvpFaceOnCastEnabled", "pvpGunM1Style", "pvpTargetPriority", "pvpShowFov", "pvpFovRadius", "pvpFovCenter", "pvpPrediction", "pvpCamSmooth",
+"pvpAimMode", "pvpSkillAimEnabled", "pvpSkillAimMigratedV1", "pvpPingPrediction", "pvpFaceOnCastEnabled", "pvpGunM1Style", "pvpTargetPriority", "pvpShowFov", "pvpFovRadius", "pvpFovCenter", "pvpPrediction", "pvpCamSmooth",
 "pvpIgnoreTeamAllies", "pvpIgnoreSafeZone", "pvpTargetMobs",
 "pvpUseFilterList", "pvpWhitelist", "pvpBlacklist",
 "pvpEvadeHpPct", "pvpReturnHpPct", "pvpAutoEnablePvp",
@@ -1644,6 +1649,10 @@ end
 if data.autoEctoplasmEnabled == true and data.autoMaterialEnabled ~= true then
 data.selectedMaterial = "Ectoplasm (Haunted Ship)"
 data.autoMaterialEnabled = true
+end
+if data.pvpSkillAimMigratedV1 ~= true then
+data.pvpSkillAimEnabled = false
+data.pvpSkillAimMigratedV1 = true
 end
 for _, key in ipairs(cfgMgr.PREF_KEYS) do
 applyConfigKey(key, data[key])
@@ -3308,24 +3317,39 @@ local found = t:FindFirstChild("LeftClickRemote", true)
 fruitToolLcrCache[t] = found or false
 return found
 end
+local lastFruitTool = nil
 local function findFruitTool(equipIfNeeded)
 local c = getChar()
 if not c then return nil, nil end
+if lastFruitTool and lastFruitTool.Parent == c and not lastFruitTool:FindFirstChild("EatRemote") then
+local lcr = getCachedLeftClickRemote(lastFruitTool)
+if lastFruitTool.ToolTip == "Blox Fruit" or lastFruitTool:GetAttribute("WeaponType") == "Demon Fruit" or lcr ~= nil then
+return lastFruitTool, lcr
+end
+end
+local bp = player:FindFirstChild("Backpack")
+if not equipIfNeeded and bp and lastFruitTool and lastFruitTool.Parent == bp and not lastFruitTool:FindFirstChild("EatRemote") then
+local lcr = getCachedLeftClickRemote(lastFruitTool)
+if lastFruitTool.ToolTip == "Blox Fruit" or lastFruitTool:GetAttribute("WeaponType") == "Demon Fruit" or lcr ~= nil then
+return lastFruitTool, lcr
+end
+end
 for _, t in ipairs(c:GetChildren()) do
 if t:IsA("Tool") and not t:FindFirstChild("EatRemote") then
 local lcr = getCachedLeftClickRemote(t)
 if t.ToolTip == "Blox Fruit" or t:GetAttribute("WeaponType") == "Demon Fruit" or lcr ~= nil then
+lastFruitTool = t
 return t, lcr
 end
 end
 end
-local bp = player:FindFirstChild("Backpack")
 if bp then
 local hum = getHum(c)
 for _, t in ipairs(bp:GetChildren()) do
 if t:IsA("Tool") and not t:FindFirstChild("EatRemote") then
 local lcr = getCachedLeftClickRemote(t)
 if t.ToolTip == "Blox Fruit" or t:GetAttribute("WeaponType") == "Demon Fruit" or lcr ~= nil then
+lastFruitTool = t
 if equipIfNeeded and hum and hum.Health > 0 then
 hum:EquipTool(t)
 local ev = t:FindFirstChild("EquipEvent")
@@ -3338,6 +3362,7 @@ end
 end
 end
 end
+lastFruitTool = nil
 return nil, nil
 end
 local function getBodyPart(model)
@@ -4128,16 +4153,20 @@ if not _G.J4F_ORIG_GET_TARGET_POS then
 _G.J4F_ORIG_GET_TARGET_POS = cu.GetTargetPosition
 end
 local origGetTargetPos = _G.J4F_ORIG_GET_TARGET_POS
+local lastGunTool = nil
 local function computeStyle2AimPos(originPos, targetPart, range)
 local c = getChar()
 local gunTool = nil
-if c then
+if c and lastGunTool and lastGunTool.Parent == c then
+gunTool = lastGunTool
+elseif c then
 for _, t in ipairs(c:GetChildren()) do
 if t:IsA("Tool") and (t.ToolTip == "Gun" or t:GetAttribute("WeaponType") == "Gun") then
 gunTool = t
 break
 end
 end
+lastGunTool = gunTool
 end
 local gName = gunTool and gunTool.Name or ""
 local isProj = (range == nil)
@@ -4314,6 +4343,7 @@ end
 end
 Hub.ensureGunTargetHook = ensureGunTargetHook
 function Hub.cleanupCombatHooks()
+lastFruitTool = nil
 releaseFruitCasState(true)
 if runtime.zeroSwapDelayConn then
 pcall(function() runtime.zeroSwapDelayConn:Disconnect() end)
@@ -4894,7 +4924,7 @@ return tostring(math.floor(n))
 end
 local function refreshAllyCache()
 local now = os.clock()
-if now - (runtime.allyCacheAt or 0) < 0.5 then return end
+if now - (runtime.allyCacheAt or 0) < 2.0 then return end
 runtime.allyCacheAt = now
 local cache = runtime.allyCacheSet
 if not cache then
@@ -5062,10 +5092,21 @@ if lbl then
 if meta.lastShowText ~= wantText then meta.lastShowText = wantText; lbl.Visible = wantText end
 if wantText then
 local dist = myPos and math.floor((myPos - pHRP.Position).Magnitude) or 0
+if meta.lastText == nil
+or math.abs(dist - (meta.lastDist or -999)) >= 5
+or pctInt ~= meta.lastTextPct
+or statusTag ~= meta.lastStatusTag
+or wantIntel ~= meta.lastWantIntel then
+meta.lastDist = dist
+meta.lastTextPct = pctInt
+meta.lastStatusTag = statusTag
+meta.lastWantIntel = wantIntel
 local nextText = wantIntel
 and string.format("%s [%dm] • %d%% %s", p.DisplayName, dist, pctInt, statusTag)
 or string.format("%s [%dm] • %d%%", p.DisplayName, dist, pctInt)
-if meta.lastText ~= nextText then meta.lastText = nextText; lbl.Text = nextText end
+meta.lastText = nextText
+lbl.Text = nextText
+end
 local nextColor = wantIntel and statusColor or ESP_COLORS.white
 if meta.lastColor ~= nextColor then meta.lastColor = nextColor; lbl.TextColor3 = nextColor end
 end
@@ -5576,6 +5617,9 @@ if key == "Hit" then
 local sk = _G.J4F_SKILL_FARM_SILENT
 local st = (sk and sk.active and sk.pos) and sk or _G.J4F_SILENT_STATE
 if st and st.active and st.pos then
+if typeof(st.hitCF) == "CFrame" then
+return st.hitCF
+end
 local cam = workspace.CurrentCamera
 local camPos = cam and cam.CFrame.Position or (st.pos + Vector3.new(0, 5, 10))
 return CFrame.new(st.pos, camPos) * flip180
@@ -14164,6 +14208,7 @@ pcall(function() uiRefs.serverStatusPara:SetDesc(text) end)
 end
 end
 local FPS_BOOST_LIGHTS = { PointLight = true, SpotLight = true, SurfaceLight = true }
+local FPS_LEGACY_FX = { Fire = true, Smoke = true, Sparkles = true }
 local FPS_BOOST_POST_CLASSES = {
 BloomEffect = true, BlurEffect = true, SunRaysEffect = true, DepthOfFieldEffect = true,
 }
@@ -14171,10 +14216,13 @@ local FPS_WEATHER_FOLDERS = {
 SnowPrecipitation = true, RainPrecipitation = true, AshPrecipitation = true,
 Fireflies = true, LightningCache = true,
 }
+local VFX_SECONDARY_NAMES = {
+"Spark", "spark", "Debris", "debris", "Smoke", "smoke",
+"Glow", "glow", "Bullet", "bullet", "Crackle", "crackle",
+}
 local function detachVfxSpamGate()
 local gate = _G.J4F_VFX_GATE
 if type(gate) ~= "table" then return end
-gate.active = false
 gate.ultra = false
 if gate.proxyConn then
 pcall(function() gate.proxyConn:Disconnect() end)
@@ -14185,6 +14233,74 @@ pcall(function() gate.origConn:Enable() end)
 gate.origConn = nil
 end
 _G.J4F_VFX_GATE = nil
+end
+local function ensureDragonstormProxy()
+if type(getconnections) ~= "function" then return false end
+local eff = ReplicatedStorage:FindFirstChild("Effect")
+local bindable = eff and eff:FindFirstChild("Bindable")
+if not bindable or not bindable:IsA("BindableEvent") then return false end
+local ec = ReplicatedStorage:FindFirstChild("EffectContainer")
+local gm1 = ec and ec:FindFirstChild("Gun_M1")
+local reqM1Mod = gm1 and gm1:FindFirstChild("RequestM1")
+if not reqM1Mod or not reqM1Mod:IsA("ModuleScript") then return false end
+local existing = _G.J4F_VFX_GATE
+if type(existing) == "table" and existing.hooked and existing.bindable == bindable
+and existing.proxyConn and existing.proxyConn.Connected then
+existing.ultra = true
+existing.reqM1Mod = reqM1Mod
+return true
+end
+detachVfxSpamGate()
+local okConns, conns = pcall(getconnections, bindable.Event)
+if not okConns or type(conns) ~= "table" then return false end
+local targetConn = nil
+for i = 1, #conns do
+local c = conns[i]
+local fn = c and c.Function
+if type(fn) == "function" and type(c.Disable) == "function" then
+local okSrc, src = pcall(debug.info, fn, "s")
+if okSrc and type(src) == "string" and src:find("LocalRunner", 1, true) ~= nil then
+targetConn = c
+break
+end
+end
+end
+if not targetConn then return false end
+local targetFn = targetConn.Function
+local gate = {
+ultra = true,
+hooked = true,
+origConn = targetConn,
+proxyConn = nil,
+bindable = bindable,
+reqM1Mod = reqM1Mod,
+lastDsAt = 0,
+}
+local proxyConn = bindable.Event:Connect(function(a, b, c, d)
+local g = _G.J4F_VFX_GATE
+if g and g.ultra then
+local mod = (a == "spawn") and b or a
+if mod == g.reqM1Mod then
+local payload = (a == "spawn") and c or b
+if type(payload) == "table" and (payload.EffectModuleName == "Dragonstorm" or payload.Type == "Dragonstorm") then
+local now = os.clock()
+if (now - g.lastDsAt) < 0.20 then
+return
+end
+g.lastDsAt = now
+end
+end
+end
+return targetFn(a, b, c, d)
+end)
+local okDis = pcall(function() targetConn:Disable() end)
+if not okDis then
+pcall(function() proxyConn:Disconnect() end)
+return false
+end
+gate.proxyConn = proxyConn
+_G.J4F_VFX_GATE = gate
+return true
 end
 function uiRefs.setGameFastMode(enabled)
 state.gameFastModeSeq = (state.gameFastModeSeq or 0) + 1
@@ -14304,6 +14420,30 @@ end
 fb.origWoVfx[inst] = nil
 end
 end
+if fb.fxOrigEn then
+for inst, origEn in pairs(fb.fxOrigEn) do
+if inst and inst.Parent then pcall(function() inst.Enabled = origEn end) end
+end
+table.clear(fb.fxOrigEn)
+end
+if fb.fxOrigRate then
+for inst, origR in pairs(fb.fxOrigRate) do
+if inst and inst.Parent then pcall(function() inst.Rate = origR end) end
+end
+table.clear(fb.fxOrigRate)
+end
+if fb.fxOrigLife then
+for inst, origL in pairs(fb.fxOrigLife) do
+if inst and inst.Parent then pcall(function() inst.Lifetime = origL end) end
+end
+table.clear(fb.fxOrigLife)
+end
+if fb.fxOrigEmit then
+for inst, origE in pairs(fb.fxOrigEmit) do
+if inst and inst.Parent then pcall(function() inst:SetAttribute("EmitCount", origE) end) end
+end
+table.clear(fb.fxOrigEmit)
+end
 if fb.origDragonstormFx then
 for inst, orig in pairs(fb.origDragonstormFx) do
 if inst and inst.Parent then
@@ -14343,7 +14483,11 @@ restoreFpsState(fb, true)
 end
 fb.active = true
 fb.level = level
+if isUltra then
+ensureDragonstormProxy()
+else
 detachVfxSpamGate()
+end
 if fb.origGlobalShadows == nil then fb.origGlobalShadows = Lighting.GlobalShadows end
 Lighting.GlobalShadows = false
 if prevLevel == "Off" then
@@ -14413,12 +14557,57 @@ end
 local function tuneWoInst(inst)
 if not inst or not inst.Parent then return end
 local cn = inst.ClassName
-if FPS_BOOST_LIGHTS[cn] then
+if FPS_BOOST_LIGHTS[cn] or FPS_LEGACY_FX[cn] then
 if inst.Enabled then inst.Enabled = false end
-elseif isUltra and cn == "ParticleEmitter" then
+return
+end
+if cn == "Explosion" then
+if isUltra and inst.Visible then inst.Visible = false end
+return
+end
+if cn == "ParticleEmitter" then
 local r = inst.Rate
-if r > 4 then
-inst.Rate = math.max(r * 0.4, 2)
+local isEn = inst.Enabled
+if isUltra then
+if r > 2 then
+inst.Rate = math.min(math.max(r * 0.22, 0.5), 2)
+end
+if isEn or r > 0 then
+local lt = inst.Lifetime
+if lt.Max > 0.20 then
+inst.Lifetime = NumberRange.new(math.min(lt.Min, 0.08), 0.20)
+end
+end
+if inst:GetAttribute("VfxDrop") ~= true then
+local ec = tonumber(inst:GetAttribute("EmitCount"))
+if ec and ec > 1 then
+inst:SetAttribute("EmitCount", 1)
+end
+end
+else
+if r > 2 then
+inst.Rate = math.max(r * 0.40, 1)
+end
+if isEn or r > 0 then
+local lt = inst.Lifetime
+if lt.Max > 0.45 then
+inst.Lifetime = NumberRange.new(math.min(lt.Min, 0.15), 0.45)
+end
+end
+if inst:GetAttribute("VfxDrop") ~= true then
+local ec = tonumber(inst:GetAttribute("EmitCount"))
+if ec and ec > 2 then
+inst:SetAttribute("EmitCount", math.max(math.floor(ec * 0.45 + 0.5), 1))
+end
+end
+end
+elseif isUltra and (cn == "Trail" or cn == "Beam") and inst.Enabled then
+local nm = inst.Name
+for i = 1, #VFX_SECONDARY_NAMES do
+if nm:find(VFX_SECONDARY_NAMES[i], 1, true) ~= nil then
+inst.Enabled = false
+break
+end
 end
 end
 end
@@ -14651,17 +14840,107 @@ end
 end
 return dsM1 ~= nil
 end
+fb.fxOrigEn = fb.fxOrigEn or setmetatable({}, { __mode = "k" })
+fb.fxOrigRate = fb.fxOrigRate or setmetatable({}, { __mode = "k" })
+fb.fxOrigLife = fb.fxOrigLife or setmetatable({}, { __mode = "k" })
+fb.fxOrigEmit = fb.fxOrigEmit or setmetatable({}, { __mode = "k" })
+local function tuneFxInst(d)
+local cn = d.ClassName
+if FPS_BOOST_LIGHTS[cn] or FPS_LEGACY_FX[cn] then
+if d.Enabled then
+if fb.fxOrigEn[d] == nil then fb.fxOrigEn[d] = true end
+d.Enabled = false
+end
+return
+end
+if cn == "ParticleEmitter" then
+local r = d.Rate
+if r > 2 then
+if fb.fxOrigRate[d] == nil then fb.fxOrigRate[d] = r end
+local origR = fb.fxOrigRate[d]
+d.Rate = isUltra and math.min(math.max(origR * 0.22, 0.5), 2) or math.max(origR * 0.40, 1)
+end
+local lt = d.Lifetime
+local maxCap = isUltra and 0.20 or 0.45
+if lt.Max > maxCap then
+if fb.fxOrigLife[d] == nil then fb.fxOrigLife[d] = lt end
+local origL = fb.fxOrigLife[d]
+d.Lifetime = NumberRange.new(math.min(origL.Min, isUltra and 0.08 or 0.15), maxCap)
+end
+if d:GetAttribute("VfxDrop") ~= true then
+local ec = tonumber(d:GetAttribute("EmitCount"))
+local ecCap = isUltra and 1 or 2
+if ec and ec > ecCap then
+if fb.fxOrigEmit[d] == nil then fb.fxOrigEmit[d] = ec end
+local origE = fb.fxOrigEmit[d]
+d:SetAttribute("EmitCount", isUltra and 1 or math.max(math.floor(origE * 0.45 + 0.5), 1))
+end
+end
+elseif isUltra and (cn == "Trail" or cn == "Beam") and d.Enabled then
+local nm = d.Name
+for i = 1, #VFX_SECONDARY_NAMES do
+if nm:find(VFX_SECONDARY_NAMES[i], 1, true) ~= nil then
+if fb.fxOrigEn[d] == nil then fb.fxOrigEn[d] = true end
+d.Enabled = false
+break
+end
+end
+end
+end
+local function tuneFxFolder(folder)
+if not folder or folder.Name == "Dragonstorm" then return end
+local list = nil
+if folder.Name == "Gun_M1" then
+local scanned = 0
+for _, ch in ipairs(folder:GetChildren()) do
+if not fb.active or not state.alive or fb.token ~= myToken then return end
+if ch.Name ~= "Dragonstorm_M1" then
+local sub = ch:GetDescendants()
+for i = 1, #sub do
+if not fb.active or not state.alive or fb.token ~= myToken then return end
+tuneFxInst(sub[i])
+scanned += 1
+if scanned % 500 == 0 then task.wait() end
+end
+end
+end
+return
+end
+list = folder:GetDescendants()
+for i = 1, #list do
+if not fb.active or not state.alive or fb.token ~= myToken then return end
+tuneFxInst(list[i])
+if i % 500 == 0 then task.wait() end
+end
+end
 local fxRoot = ReplicatedStorage:FindFirstChild("FX")
-if fxRoot and not fb.fxChildConn then
+if fxRoot then
+if not fb.fxChildConn then
 fb.fxChildConn = fxRoot.ChildAdded:Connect(function(ch)
 if fb.active and state.alive and fb.token == myToken then
 if ch.Name == "Gun_M1" or ch.Name == "Dragonstorm" then
 task.delay(0.5, function()
 if fb.active and state.alive and fb.token == myToken then
 applyDragonstormFx()
+if ch.Name == "Gun_M1" then tuneFxFolder(ch) end
+end
+end)
+else
+task.delay(0.3, function()
+if fb.active and state.alive and fb.token == myToken then
+tuneFxFolder(ch)
 end
 end)
 end
+end
+end)
+end
+task.spawn(function()
+local kids = fxRoot:GetChildren()
+for i = 1, #kids do
+if not fb.active or not state.alive or fb.token ~= myToken then return end
+tuneFxFolder(kids[i])
+task.wait()
 end
 end)
 end
@@ -15882,14 +16161,14 @@ local SecAim = TabPvP:Section("Aimbot & Silent Aim")
 uiRefs.pvpStatusPara = SecAim:Paragraph({ Title = "Target", Desc = "No target locked." })
 SecAim:CfgToggle("pvpAimEnabled", "Enable Aimbot", nil, function(v)
 if not v then
-_G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil
+_G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.hitCF = nil
 if _G.J4F_SKILL_NAMECALL_ACTIVE then _G.J4F_SKILL_NAMECALL_ACTIVE.enabled = false; _G.J4F_SKILL_NAMECALL_ACTIVE.pos = nil end
 end
 Hub.syncSilentAimHook()
 end)
 SecAim:CfgDropdown("pvpAimMode", "Aim Mode", { "Silent Aim", "Camera Lock" }, nil, function(s)
 if s ~= "Silent Aim" then
-_G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil
+_G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.hitCF = nil
 if _G.J4F_SKILL_NAMECALL_ACTIVE then _G.J4F_SKILL_NAMECALL_ACTIVE.enabled = false; _G.J4F_SKILL_NAMECALL_ACTIVE.pos = nil end
 end
 Hub.syncSilentAimHook()
@@ -17438,7 +17717,7 @@ end
 end
 end
 if cfg.espEnabled or next(state.espBillboards) ~= nil then Hub.updatePlayerESP() end
-uiRefs.updateFarmStatus()
+if not (Window and Window.Minimized) then uiRefs.updateFarmStatus() end
 end)
 local function spawnCommAction(key, fn)
 local busyMap = runtime.commBusy
@@ -17637,6 +17916,7 @@ runtime.lastCachePruneAt = now
 if Hub.pruneRuntimeCaches then Hub.pruneRuntimeCaches() end
 end
 end)
+local PVP_FLIP_180 = CFrame.Angles(0, math.pi, 0)
 trackConn(RunService.RenderStepped:Connect(function()
 if not state.alive then return end
 if not cfg.pvpAimEnabled and not cfg.pvpSpectateEnabled and not runtime.pvpEvading and not cfg.pvpShowFov then
@@ -17645,7 +17925,7 @@ runtime.pvpCachedTarget = nil; runtime.pvpCachedHRP = nil; runtime.pvpCachedHum 
 runtime.pvpLastTargetScan = 0; runtime.pvpLockedPlayer = nil
 if runtime.pvpFovCircle then runtime.pvpFovCircle:SetVisible(false) end
 if _G.J4F_SILENT_STATE then
-_G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.part = nil
+_G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.part = nil; _G.J4F_SILENT_STATE.hitCF = nil
 end
 if _G.J4F_SKILL_NAMECALL_ACTIVE then
 _G.J4F_SKILL_NAMECALL_ACTIVE.enabled = false; _G.J4F_SKILL_NAMECALL_ACTIVE.pos = nil
@@ -17728,7 +18008,8 @@ Hub.ensureGunTargetHook()
 end
 if cfg.pvpAimMode == "Silent Aim" then
 Hub.ensureSilentAimHook()
-_G.J4F_SILENT_STATE.active = true; _G.J4F_SILENT_STATE.pos = predPos; _G.J4F_SILENT_STATE.part = tHRP
+local hitCF = cam and (CFrame.new(predPos, cam.CFrame.Position) * PVP_FLIP_180) or nil
+_G.J4F_SILENT_STATE.active = true; _G.J4F_SILENT_STATE.pos = predPos; _G.J4F_SILENT_STATE.part = tHRP; _G.J4F_SILENT_STATE.hitCF = hitCF
 local cNow = getChar()
 local tool = cNow and cNow:FindFirstChildOfClass("Tool")
 local mp = tool and tool:FindFirstChild("MousePos")
@@ -17743,7 +18024,7 @@ elseif _G.J4F_SKILL_NAMECALL_ACTIVE then
 _G.J4F_SKILL_NAMECALL_ACTIVE.enabled = false; _G.J4F_SKILL_NAMECALL_ACTIVE.pos = nil
 end
 else
-_G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.part = nil
+_G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.part = nil; _G.J4F_SILENT_STATE.hitCF = nil
 if _G.J4F_SKILL_NAMECALL_ACTIVE then _G.J4F_SKILL_NAMECALL_ACTIVE.enabled = false; _G.J4F_SKILL_NAMECALL_ACTIVE.pos = nil end
 if cam and not cfg.pvpSpectateEnabled then
 local goalCF = CFrame.lookAt(cam.CFrame.Position, predPos)
@@ -17751,7 +18032,7 @@ cam.CFrame = cam.CFrame:Lerp(goalCF, math.clamp(cfg.pvpCamSmooth or 0.35, 0.05, 
 end
 end
 else
-_G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.part = nil
+_G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.part = nil; _G.J4F_SILENT_STATE.hitCF = nil
 if _G.J4F_SKILL_NAMECALL_ACTIVE then _G.J4F_SKILL_NAMECALL_ACTIVE.enabled = false; _G.J4F_SKILL_NAMECALL_ACTIVE.pos = nil end
 if _G.J4F_PVP_GUN_LOCK then
 _G.J4F_PVP_GUN_LOCK.active = false; _G.J4F_PVP_GUN_LOCK.style2 = false
@@ -17811,7 +18092,7 @@ runtime.pvpCachedTarget = nil; runtime.pvpCachedHRP = nil; runtime.pvpCachedHum 
 runtime.pvpLastTargetScan = 0
 clearPvpTweenCache()
 if features.resetPresentDropState then features.resetPresentDropState() end
-if _G.J4F_SILENT_STATE then _G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.part = nil end
+if _G.J4F_SILENT_STATE then _G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.part = nil; _G.J4F_SILENT_STATE.hitCF = nil end
 if _G.J4F_SKILL_NAMECALL_ACTIVE then _G.J4F_SKILL_NAMECALL_ACTIVE.enabled = false; _G.J4F_SKILL_NAMECALL_ACTIVE.pos = nil; _G.J4F_SKILL_NAMECALL_ACTIVE.fKeyDown = false end
 if _G.J4F_PVP_GUN_LOCK then
 _G.J4F_PVP_GUN_LOCK.active = false; _G.J4F_PVP_GUN_LOCK.style2 = false
