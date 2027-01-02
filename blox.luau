@@ -15894,7 +15894,7 @@ if _G.J4F_SKILL_NAMECALL_ACTIVE then _G.J4F_SKILL_NAMECALL_ACTIVE.enabled = fals
 end
 Hub.syncSilentAimHook()
 end)
-SecAim:CfgToggle("pvpSkillAimEnabled", "Skill Aim Hook (No F)", "Hook __namecall toan game (ton CPU khi xoay cam/chay nhay) - chi bat khi PvP can aim skill Tool rieng", Hub.syncSilentAimHook)
+SecAim:CfgToggle("pvpSkillAimEnabled", "Skill Aim Hook (No F)", "Global __namecall hook (PvP only, heavier CPU)", Hub.syncSilentAimHook)
 SecAim:CfgToggle("pvpPingPrediction", "Ping-Aware Prediction")
 SecAim:CfgToggle("pvpFaceOnCastEnabled", "Face Target on Cast (Z/X/C/V)")
 SecAim:CfgDropdown("pvpGunM1Style", "Gun M1 Style", {
@@ -16590,7 +16590,7 @@ end
 end,
 }), function() return cfg.uiMinimizeKey end)
 SecUi:CfgDropdown("fpsBoostLevel", "FPS Boost Level", { "Off", "Balanced", "Ultra", "Potato AFK" },
-"Off / Balanced / Ultra / Potato AFK (Native FastMode + Shadows/PostFX/Weather/Lights + Dragonstorm FX; giu nguyen VFX chieu)",
+"FastMode + Lights/Weather/Dragonstorm FX (keeps skill VFX)",
 function(level) uiRefs.setFpsBoostLevel(level) end)
 SecUi:CfgToggle("removeFogEnabled", "Remove Fog (Sea 1-6)", nil, uiRefs.setRemoveFog)
 SecUi:CfgDropdown("afkRenderMode", "AFK Screen", { "Off", "Black Screen", "White Screen" }, nil, uiRefs.setAfkRenderMode, { NoAutoSave = true })
