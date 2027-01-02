@@ -723,7 +723,7 @@ selectedBodyParts = { self = {}, others = {}, mob = {} },
 mobPath = "workspace.Enemies",
 pvpAimEnabled = false,
 pvpAimMode = "Silent Aim",
-pvpSkillAimEnabled = true,
+pvpSkillAimEnabled = false,
 pvpPingPrediction = true,
 pvpFaceOnCastEnabled = false,
 pvpGunM1Style = "Style 1: Normal / Fast (Raycast)",
@@ -883,6 +883,13 @@ seedVal = nil,
 attackRemoteDirect = nil,
 hitRemoteDirect = nil,
 auraConnection = nil,
+combatHeartbeatConn = nil,
+prevFruitAuraOn = false,
+prevGunShootOn = false,
+prevMasteryOn = false,
+raceV3Conns = {},
+raceV3BoundBtn = nil,
+lastRaceV3FireAt = 0,
 clickFastConn = nil,
 zeroSwapDelayConn = nil,
 lastClickFastAt = 0,
@@ -3368,6 +3375,24 @@ entry.hum = hum
 entry.dist = d
 outTbl[idx] = entry
 end
+local auraRigCache = setmetatable({}, { __mode = "k" })
+local function getAuraRigParts(model)
+local c = auraRigCache[model]
+if c and c.hrp and c.hrp.Parent == model and c.hum and c.hum.Parent == model then
+return c.hrp, c.hum
+end
+local hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+local hum = model:FindFirstChildOfClass("Humanoid")
+if hrp and hum then
+if c then
+c.hrp = hrp
+c.hum = hum
+else
+auraRigCache[model] = { hrp = hrp, hum = hum }
+end
+end
+return hrp, hum
+end
 local function getAuraTargetsInto(maxRange, includeMobs, includePlayers, outTbl, entryPool)
 table.clear(outTbl)
 local hrp = getHRP()
@@ -3381,8 +3406,7 @@ local enemies = workspace:FindFirstChild("Enemies")
 if enemies then
 for _, e in ipairs(enemies:GetChildren()) do
 if e:IsA("Model") and isValidEnemyName(e) then
-local eHRP = e:FindFirstChild("HumanoidRootPart") or e.PrimaryPart
-local eHum = e:FindFirstChildOfClass("Humanoid")
+local eHRP, eHum = getAuraRigParts(e)
 if eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
 local ep = eHRP.Position
 local dx, dy, dz = mx - ep.X, my - ep.Y, mz - ep.Z
@@ -3400,8 +3424,7 @@ if includePlayers then
 for _, p in ipairs(Players:GetPlayers()) do
 if p ~= player and p.Character then
 local pChar = p.Character
-local pHRP = pChar:FindFirstChild("HumanoidRootPart")
-local pHum = pChar:FindFirstChildOfClass("Humanoid")
+local pHRP, pHum = getAuraRigParts(pChar)
 if pHRP and pHum and pHum.Health > 0 then
 local pp = pHRP.Position
 local dx, dy, dz = mx - pp.X, my - pp.Y, mz - pp.Z
@@ -3442,11 +3465,13 @@ return cachedSendHitsFn or nil
 end
 local function getAuraTargetsCached(maxRange, includeMobs, includePlayers)
 local now = os.clock()
-if runtime.auraTargetCache
+local cachedTbl = runtime.auraTargetCache
+local ttl = (cachedTbl and #cachedTbl == 0) and 0.10 or 0.05
+if cachedTbl
 and runtime.auraTargetCacheRange == maxRange
 and runtime.auraTargetCacheMobs == includeMobs
 and runtime.auraTargetCachePlayers == includePlayers
-and (now - runtime.auraTargetCacheAt) < 0.05 then
+and (now - runtime.auraTargetCacheAt) < ttl then
 table.clear(auraValidScratch)
 local n = 0
 local cached = runtime.auraTargetCache
@@ -4567,42 +4592,77 @@ else
 performMeleeAura(true)
 end
 end
+local function stepCombatHeartbeat()
+if cfg.auraEnabled then
+performMeleeAura(false)
+end
+if cfg.auraFruitEnabled then
+performFruitAura(false)
+end
+if cfg.autoShootGunEnabled then
+performAutoShootGun(false)
+end
+if cfg.smartMasteryEnabled then
+performSmartMasteryAttack()
+end
+if cfg.zeroSwapDelayEnabled then
+local g = getGlobalTable()
+if g then
+local eq = g.equipTimer
+if type(eq) == "number" and eq > 0 and eq ~= math.huge then
+g.equipTimer = 0
+end
+if not g.busy then
+local tc = g.tapCooldown
+if type(tc) == "number" then
+local rem = tc - os.clock()
+if rem > 0 and rem <= 1.0 then
+g.tapCooldown = 0
+end
+end
+end
+end
+end
+end
 local function syncCombatConnections()
 if runtime.auraConnection then pcall(function() runtime.auraConnection:Disconnect() end); runtime.auraConnection = nil end
-if cfg.auraEnabled then
-runtime.auraConnection = RunService.Heartbeat:Connect(function() performMeleeAura(false) end)
-end
-if cfg.auraFruitEnabled and not runtime.fruitConnection then
-runtime.fruitConnection = RunService.Heartbeat:Connect(function() performFruitAura(false) end)
+if runtime.fruitConnection then pcall(function() runtime.fruitConnection:Disconnect() end); runtime.fruitConnection = nil end
+if runtime.gunShootConnection then pcall(function() runtime.gunShootConnection:Disconnect() end); runtime.gunShootConnection = nil end
+if runtime.masteryConnection then pcall(function() runtime.masteryConnection:Disconnect() end); runtime.masteryConnection = nil end
+if runtime.zeroSwapDelayConn then pcall(function() runtime.zeroSwapDelayConn:Disconnect() end); runtime.zeroSwapDelayConn = nil end
+local fruitOn = (cfg.auraFruitEnabled == true)
+if fruitOn and not runtime.prevFruitAuraOn then
 applyFastM1()
-elseif not cfg.auraFruitEnabled and runtime.fruitConnection then
-pcall(function() runtime.fruitConnection:Disconnect() end)
-runtime.fruitConnection = nil
+elseif not fruitOn and runtime.prevFruitAuraOn then
 runtime.fruitClusterAnchor = nil
 releaseFruitCasState(false)
 applyFastM1()
 end
+runtime.prevFruitAuraOn = fruitOn
 if not cfg.auraEnabled and not cfg.auraFruitEnabled then
 pruneCombatPools()
 end
-if cfg.autoShootGunEnabled and not runtime.gunShootConnection then
-runtime.gunShootConnection = RunService.Heartbeat:Connect(function() performAutoShootGun(false) end)
-elseif not cfg.autoShootGunEnabled and runtime.gunShootConnection then
-pcall(function() runtime.gunShootConnection:Disconnect() end)
-runtime.gunShootConnection = nil
+local gunOn = (cfg.autoShootGunEnabled == true)
+if not gunOn and runtime.prevGunShootOn then
 if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
 clearGunFarmSilent()
 end
-if cfg.smartMasteryEnabled and not runtime.masteryConnection then
-runtime.masteryConnection = RunService.Heartbeat:Connect(performSmartMasteryAttack)
-elseif not cfg.smartMasteryEnabled and runtime.masteryConnection then
-pcall(function() runtime.masteryConnection:Disconnect() end)
-runtime.masteryConnection = nil
+runtime.prevGunShootOn = gunOn
+local masteryOn = (cfg.smartMasteryEnabled == true)
+if not masteryOn and runtime.prevMasteryOn then
 runtime.masteryFinishActive = false
-if not cfg.autoShootGunEnabled then
+if not gunOn then
 if runtime.gunGatlingStop then pcall(runtime.gunGatlingStop) end
 clearGunFarmSilent()
 end
+end
+runtime.prevMasteryOn = masteryOn
+local needCombatHB = (cfg.auraEnabled == true) or fruitOn or gunOn or masteryOn or (cfg.zeroSwapDelayEnabled == true)
+if needCombatHB and not runtime.combatHeartbeatConn then
+runtime.combatHeartbeatConn = RunService.Heartbeat:Connect(stepCombatHeartbeat)
+elseif not needCombatHB and runtime.combatHeartbeatConn then
+pcall(function() runtime.combatHeartbeatConn:Disconnect() end)
+runtime.combatHeartbeatConn = nil
 end
 if cfg.clickFastAttackEnabled and not runtime.clickFastConn then
 runtime.clickFastConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
@@ -4617,28 +4677,6 @@ elseif not cfg.clickFastAttackEnabled and runtime.clickFastConn then
 pcall(function() runtime.clickFastConn:Disconnect() end)
 runtime.clickFastConn = nil
 applyFastM1()
-end
-if cfg.zeroSwapDelayEnabled and not runtime.zeroSwapDelayConn then
-runtime.zeroSwapDelayConn = RunService.Heartbeat:Connect(function()
-local g = getGlobalTable()
-if not g then return end
-local eq = g.equipTimer
-if type(eq) == "number" and eq > 0 and eq ~= math.huge then
-g.equipTimer = 0
-end
-if not g.busy then
-local tc = g.tapCooldown
-if type(tc) == "number" then
-local rem = tc - os.clock()
-if rem > 0 and rem <= 1.0 then
-g.tapCooldown = 0
-end
-end
-end
-end)
-elseif not cfg.zeroSwapDelayEnabled and runtime.zeroSwapDelayConn then
-pcall(function() runtime.zeroSwapDelayConn:Disconnect() end)
-runtime.zeroSwapDelayConn = nil
 end
 if cfg.auraEnabled or cfg.clickFastAttackEnabled or cfg.auraFruitEnabled or cfg.autoShootGunEnabled or cfg.smartMasteryEnabled then
 local missingDirect = not (runtime.attackRemoteDirect and runtime.attackRemoteDirect.Parent and runtime.hitRemoteDirect and runtime.hitRemoteDirect.Parent)
@@ -5657,11 +5695,26 @@ return oldNamecall(self, table.unpack(args, 1, nArgs))
 end
 return oldNamecall(self, ...)
 end))
+_G.J4F_SKILL_NAMECALL_ORIG = oldNamecall
 _G.J4F_SKILL_NAMECALL_HOOKED = true
 end)
 if not ok then _G.J4F_SKILL_NAMECALL_ACTIVE.enabled = false end
 end
 Hub.ensureSkillNamecallHook = ensureSkillNamecallHook
+local function unhookSkillNamecallHook()
+if _G.J4F_SKILL_NAMECALL_ACTIVE then
+_G.J4F_SKILL_NAMECALL_ACTIVE.enabled = false
+_G.J4F_SKILL_NAMECALL_ACTIVE.pos = nil
+end
+if _G.J4F_SKILL_NAMECALL_HOOKED and type(_G.J4F_SKILL_NAMECALL_ORIG) == "function" and type(hookmetamethod) == "function" then
+local ok = pcall(hookmetamethod, game, "__namecall", _G.J4F_SKILL_NAMECALL_ORIG)
+if ok then
+_G.J4F_SKILL_NAMECALL_HOOKED = false
+_G.J4F_SKILL_NAMECALL_ORIG = nil
+end
+end
+end
+Hub.unhookSkillNamecallHook = unhookSkillNamecallHook
 local function syncSilentAimHook()
 local isStyle2Gun = cfg.pvpAimEnabled and tostring(cfg.pvpGunM1Style or ""):find("Style 2", 1, true) ~= nil
 if isStyle2Gun and Hub.ensureGunTargetHook then
@@ -5680,9 +5733,8 @@ end
 elseif state.silentAimHooked then
 unhookSilentAim()
 end
-if not (cfg.pvpAimEnabled and cfg.pvpAimMode == "Silent Aim" and cfg.pvpSkillAimEnabled) and _G.J4F_SKILL_NAMECALL_ACTIVE then
-_G.J4F_SKILL_NAMECALL_ACTIVE.enabled = false
-_G.J4F_SKILL_NAMECALL_ACTIVE.pos = nil
+if not (cfg.pvpAimEnabled and cfg.pvpAimMode == "Silent Aim" and cfg.pvpSkillAimEnabled) then
+unhookSkillNamecallHook()
 end
 end
 Hub.syncSilentAimHook = syncSilentAimHook
@@ -9764,7 +9816,7 @@ runtime.presentDropPickedAny = false
 end
 function features.scanPresentDrop(myHRP)
 if not cfg.autoPresentDropEnabled then
-if runtime.presentDropOverrideActive then features.resetPresentDropState() end
+if runtime.presentDropOverrideActive or (runtime.presentHighlightConns and #runtime.presentHighlightConns > 0) then features.resetPresentDropState() end
 return false
 end
 local now = os.clock()
@@ -9773,7 +9825,7 @@ local leadSec = math.clamp(tonumber(cfg.presentDropLeadMinutes) or 5, 0.5, 10) *
 local inPreWindow = (remSec ~= nil and remSec <= leadSec and remSec > -10)
 local inDropWindow = (lastDropped > 0 and sinceDrop >= -2 and sinceDrop <= 95 and runtime.lastPresentRoundDone ~= lastDropped)
 if not inPreWindow and not inDropWindow then
-if runtime.presentDropOverrideActive then features.resetPresentDropState() end
+if runtime.presentDropOverrideActive or (runtime.presentHighlightConns and #runtime.presentHighlightConns > 0) then features.resetPresentDropState() end
 return false
 end
 runtime.presentDropOverrideActive = true
@@ -14335,8 +14387,9 @@ task.wait(0.25)
 end
 if not state.alive or state.gameFastModeSeq ~= mySeq then return end
 local vfxOn = vfxInst and vfxInst:GetAttribute("FastMode") == true
-if g and g.FastMode == true and not vfxOn and not g.reducing then
+if g and (g.FastMode == true or g.reducing == true) and not vfxOn then
 g.FastMode = false
+g.reducing = false
 end
 if sm and type(sm.Perform) == "function" then
 pcall(sm.Perform, sm, { Type = "FastMode", On = true })
@@ -14348,15 +14401,25 @@ pcall(fmt, true)
 end
 end
 else
-if not g or g.FastMode ~= true then return end
+local smFastOn = (sm and type(sm._state) == "table" and sm._state.FastModeOn == true)
+local vfxOn = (vfxInst and vfxInst:GetAttribute("FastMode") == true)
+local needOff = (g and (g.FastMode == true or g.reducing == true)) or smFastOn or vfxOn
+if not needOff then
+if g then g.reducing = false end
+return
+end
 if sm and type(sm.Perform) == "function" then
 pcall(sm.Perform, sm, { Type = "FastMode", On = false })
 end
-if g and g.FastMode == true then
+if g and (g.FastMode == true or g.reducing == true) then
 local okFmt, fmt = pcall(function() return fmtMod and require(fmtMod) or nil end)
 if okFmt and type(fmt) == "function" then
 pcall(fmt, false)
 end
+end
+if g then
+g.FastMode = false
+g.reducing = false
 end
 end
 end)
@@ -14372,15 +14435,9 @@ end
 local function restoreFpsState(fb, keepGameFastMode)
 if not keepGameFastMode then
 detachVfxSpamGate()
-if fb.origFastMode ~= nil then
-pcall(function()
-local gMod = ReplicatedStorage:FindFirstChild("Global")
-local g = gMod and require(gMod)
-if type(g) == "table" then g.FastMode = fb.origFastMode end
-end)
+local restoreFastMode = (fb.origFastMode == true)
 fb.origFastMode = nil
-end
-uiRefs.setGameFastMode(false)
+uiRefs.setGameFastMode(restoreFastMode)
 uiRefs.setDisableDamageCounter(false)
 end
 if fb.origGlobalShadows ~= nil then
@@ -14489,9 +14546,8 @@ if prevLevel == "Off" then
 pcall(function()
 local gMod = ReplicatedStorage:FindFirstChild("Global")
 local g = gMod and require(gMod)
-if type(g) == "table" then
-if fb.origFastMode == nil then fb.origFastMode = (g.FastMode == true) end
-g.FastMode = true
+if type(g) == "table" and fb.origFastMode == nil then
+fb.origFastMode = (g.FastMode == true)
 end
 end)
 uiRefs.setGameFastMode(true)
@@ -14558,8 +14614,10 @@ if inst.Enabled then inst.Enabled = false end
 return
 end
 if cn == "ParticleEmitter" then
-if isUltra then
 local r = inst.Rate
+local isEn = inst.Enabled
+if isUltra then
+if isEn or r > 0 then
 if r > 0 then
 local nr = math.min(math.max(r * 0.25, 0.5), 4)
 if nr ~= r then inst.Rate = nr end
@@ -14568,6 +14626,7 @@ local lt = inst.Lifetime
 if lt.Max > 0.28 then
 inst.Lifetime = NumberRange.new(math.min(lt.Min, 0.15), 0.28)
 end
+end
 if inst:GetAttribute("VfxDrop") ~= true then
 local ec = tonumber(inst:GetAttribute("EmitCount"))
 if ec and ec > 2 then
@@ -14575,9 +14634,8 @@ inst:SetAttribute("EmitCount", math.clamp(math.floor(ec * 0.25 + 0.5), 1, 2))
 end
 end
 else
-local r = inst.Rate
 if r > 2 then inst.Rate = math.max(r * 0.4, 1) end
-if inst:GetAttribute("VfxDrop") ~= true then
+if (not isEn or r > 0) and inst:GetAttribute("VfxDrop") ~= true then
 local ec = tonumber(inst:GetAttribute("EmitCount"))
 if ec and ec > 2 then
 inst:SetAttribute("EmitCount", math.max(math.floor(ec * 0.45 + 0.5), 1))
@@ -14600,11 +14658,6 @@ local cn = inst.ClassName
 if cn == "Decal" or cn == "Texture" then
 if fb.origTextures[inst] == nil then fb.origTextures[inst] = inst.Transparency end
 if inst.Transparency ~= 1 then inst.Transparency = 1 end
-elseif cn == "SurfaceAppearance" and fb.saStorage then
-if fb.origSurfaceApps[inst] == nil and inst.Parent then
-fb.origSurfaceApps[inst] = inst.Parent
-pcall(function() inst.Parent = fb.saStorage end)
-end
 end
 end
 local function attachWoWatcher(wo)
@@ -15057,24 +15110,6 @@ for fx in pairs(fogState.postFX) do
 if fx and fx.Parent and fx.Enabled then fx.Enabled = false end
 end
 end
-if fogState.hiddenParts then
-for part in pairs(fogState.hiddenParts) do
-if part and part.Parent then
-if part.LocalTransparencyModifier ~= 1 then part.LocalTransparencyModifier = 1 end
-else
-fogState.hiddenParts[part] = nil
-end
-end
-end
-if fogState.hiddenVfx then
-for vfx in pairs(fogState.hiddenVfx) do
-if vfx and vfx.Parent then
-if vfx.Enabled then vfx.Enabled = false end
-else
-fogState.hiddenVfx[vfx] = nil
-end
-end
-end
 if fogState.hiddenGuis then
 for gui in pairs(fogState.hiddenGuis) do
 if gui and gui.Parent then
@@ -15106,7 +15141,7 @@ fogState.loopToken = (fogState.loopToken or 0) + 1
 local myFogTok = fogState.loopToken
 task.spawn(function()
 while state.alive and state.origFog == fogState and fogState.loopToken == myFogTok do
-task.wait(0.5)
+task.wait(1.0)
 if not state.alive or state.origFog ~= fogState or fogState.loopToken ~= myFogTok then break end
 pcall(applyFogNow)
 end
@@ -15565,6 +15600,108 @@ local extractDropdownSingle = Hub.extractDropdownSingle
 local extractDropdownItems = Hub.extractDropdownItems
 local bindSync = Hub.bindSync
 local loadStartedAt = os.clock()
+local RACE_V3_TOOLS = {
+["Last Resort"] = true, ["Agility"] = true, ["Water Body"] = true,
+["Heavenly Blood"] = true, ["Heightened Senses"] = true,
+["Energy Core"] = true, ["Primordial Reign"] = true,
+}
+local function detachRaceV3Conns()
+local conns = runtime.raceV3Conns
+if conns then
+for i = 1, #conns do
+pcall(function() conns[i]:Disconnect() end)
+end
+table.clear(conns)
+end
+runtime.raceV3BoundBtn = nil
+end
+local function getRaceV3Btn()
+local pg = player:FindFirstChild("PlayerGui")
+local main = pg and pg:FindFirstChild("Main")
+local bottom = main and main:FindFirstChild("BottomHUDList")
+local ucb = bottom and bottom:FindFirstChild("UniversalContextButtons")
+return ucb and ucb:FindFirstChild("BoundActionRaceAbility") or nil
+end
+local function hasRaceV3Ability()
+if getRaceV3Btn() ~= nil then return true end
+local bp = player:FindFirstChild("Backpack")
+if bp then
+for name in pairs(RACE_V3_TOOLS) do
+if bp:FindFirstChild(name) then return true end
+end
+end
+local c = getChar()
+if c then
+for name in pairs(RACE_V3_TOOLS) do
+if c:FindFirstChild(name) then return true end
+end
+end
+return false
+end
+local function isRaceV3BtnReady(btn)
+if not btn or not btn.Parent then return false end
+local locked = btn:FindFirstChild("LockedFrame")
+if locked and locked:IsA("GuiObject") and locked.Visible then return false end
+local cd = btn:FindFirstChild("Cooldown")
+if cd and cd:IsA("GuiObject") and cd.Visible then return false end
+local cdLbl = btn:FindFirstChild("CooldownLabel")
+if cdLbl and cdLbl:IsA("TextLabel") and cdLbl.Visible and cdLbl.Text ~= "" then return false end
+return true
+end
+local function tryFireRaceV3()
+if not state.alive or not cfg.autoRaceV3Enabled then return end
+local hum = getHum()
+if not hum or hum.Health <= 0 then return end
+local now = os.clock()
+if (now - (runtime.lastRaceV3FireAt or 0)) < 0.8 then return end
+local commE = getCommE()
+if not commE then return end
+runtime.lastRaceV3FireAt = now
+pcall(commE.FireServer, commE, "ActivateAbility")
+end
+local function syncAutoRaceV3(forceVal)
+local wantOn = (cfg.autoRaceV3Enabled == true)
+if forceVal ~= nil then wantOn = (forceVal == true) end
+if not wantOn or not state.alive then
+detachRaceV3Conns()
+return
+end
+local btn = getRaceV3Btn()
+if not btn then
+if runtime.raceV3BoundBtn ~= nil then detachRaceV3Conns() end
+return
+end
+if runtime.raceV3BoundBtn == btn and runtime.raceV3Conns and #runtime.raceV3Conns > 0 then
+return
+end
+detachRaceV3Conns()
+runtime.raceV3BoundBtn = btn
+local conns = runtime.raceV3Conns or {}
+runtime.raceV3Conns = conns
+local function onStateChanged()
+if state.alive and cfg.autoRaceV3Enabled and isRaceV3BtnReady(btn) then
+tryFireRaceV3()
+end
+end
+local cd = btn:FindFirstChild("Cooldown")
+if cd and cd:IsA("GuiObject") then
+table.insert(conns, cd:GetPropertyChangedSignal("Visible"):Connect(onStateChanged))
+end
+local cdLbl = btn:FindFirstChild("CooldownLabel")
+if cdLbl and cdLbl:IsA("TextLabel") then
+table.insert(conns, cdLbl:GetPropertyChangedSignal("Visible"):Connect(onStateChanged))
+table.insert(conns, cdLbl:GetPropertyChangedSignal("Text"):Connect(onStateChanged))
+end
+table.insert(conns, btn.AncestryChanged:Connect(function(_, parent)
+if not parent then
+detachRaceV3Conns()
+end
+end))
+if isRaceV3BtnReady(btn) then
+tryFireRaceV3()
+end
+end
+Hub.syncAutoRaceV3 = syncAutoRaceV3
 uiRefs.registerTab(1, "Status", "home", function(TabStatus)
 local SecQuick = TabStatus:Section("Quick Actions")
 SecQuick:Button({
@@ -15797,7 +15934,7 @@ local SecBuffs = TabCombat:Section("Haki & Race Buffs")
 SecBuffs:CfgToggle("autoBusoEnabled", "Auto Buso Haki")
 SecBuffs:CfgToggle("autoObservationEnabled", "Auto Observation (Ken)", nil, function(v) if v then Hub.tryActivateObservation(getChar()) end end)
 SecBuffs:CfgToggle("removeKenEffectEnabled", "Remove Ken Blur", nil, uiRefs.setRemoveKenEffect)
-SecBuffs:CfgToggle("autoRaceV3Enabled", "Auto Race V3")
+SecBuffs:CfgToggle("autoRaceV3Enabled", "Auto Race V3", nil, syncAutoRaceV3)
 SecBuffs:CfgToggle("autoActiveV4Enabled", "Auto Race V4", nil, function(v) if v then Hub.tryActivateRaceV4(getChar()) end end)
 end)
 uiRefs.registerTab(3, "Farm", "layers", function(TabFarm)
@@ -17650,6 +17787,7 @@ else
 runtime.chestTarget = nil; runtime.chestTargetSince = 0
 end
 end)
+if cfg.autoRaceV3Enabled then syncAutoRaceV3(true) end
 local last2s, last10s = 0, 0
 spawnLoop(1.0, function()
 if state.alive and ((Fluent and Fluent.Unloaded) or (_G.J4F_BOOT_SEQ ~= myBootSeq)) then
@@ -17704,8 +17842,15 @@ end
 end)
 end
 if cfg.autoRaceV3Enabled then
-local commE = getCommE()
-if commE then pcall(commE.FireServer, commE, "ActivateAbility") end
+Hub.syncAutoRaceV3(true)
+local btn = runtime.raceV3BoundBtn
+if btn and btn.Parent then
+if isRaceV3BtnReady(btn) then
+tryFireRaceV3()
+end
+elseif hasRaceV3Ability() and (now - (runtime.lastRaceV3FireAt or 0)) >= 1.5 then
+tryFireRaceV3()
+end
 end
 if cfg.autoStoreFruitEnabled then spawnCommAction("storeFruit", Hub.storeAllFruits) end
 if cfg.autoPresentStoreEnabled and features.storeAllHolidayGifts then
@@ -17820,7 +17965,8 @@ local cachedT = runtime.pvpCachedTarget
 local cachedHRP = runtime.pvpCachedHRP
 local cachedHum = runtime.pvpCachedHum
 local cachedValid = cachedT ~= nil and cachedHRP ~= nil and cachedHRP.Parent ~= nil and cachedHum ~= nil and cachedHum.Parent ~= nil and cachedHum.Health > 0
-if not cachedValid or (nowRs - (runtime.pvpLastTargetScan or 0)) >= 0.055 then
+local lostTarget = (cachedT ~= nil) and (not cachedValid)
+if lostTarget or (nowRs - (runtime.pvpLastTargetScan or 0)) >= 0.055 then
 tPlayer, tHRP, tHum = Hub.findPvpTarget(cam, refX, refY)
 runtime.pvpCachedTarget, runtime.pvpCachedHRP, runtime.pvpCachedHum = tPlayer, tHRP, tHum
 runtime.pvpLastTargetScan = nowRs
@@ -17862,14 +18008,16 @@ end
 if cfg.pvpAimMode == "Silent Aim" then
 Hub.ensureSilentAimHook()
 _G.J4F_SILENT_STATE.active = true; _G.J4F_SILENT_STATE.pos = predPos; _G.J4F_SILENT_STATE.part = tHRP
-if cfg.pvpSkillAimEnabled and Hub.ensureSkillNamecallHook then
-Hub.ensureSkillNamecallHook()
-local nc = _G.J4F_SKILL_NAMECALL_ACTIVE
-if nc then nc.enabled = true; nc.pos = predPos end
 local cNow = getChar()
 local tool = cNow and cNow:FindFirstChildOfClass("Tool")
 local mp = tool and tool:FindFirstChild("MousePos")
 if mp and mp:IsA("Vector3Value") then mp.Value = predPos end
+if cfg.pvpSkillAimEnabled and Hub.ensureSkillNamecallHook then
+Hub.ensureSkillNamecallHook()
+local nc = _G.J4F_SKILL_NAMECALL_ACTIVE
+if nc then nc.enabled = true; nc.pos = predPos end
+elseif _G.J4F_SKILL_NAMECALL_HOOKED and Hub.unhookSkillNamecallHook then
+Hub.unhookSkillNamecallHook()
 elseif _G.J4F_SKILL_NAMECALL_ACTIVE then
 _G.J4F_SKILL_NAMECALL_ACTIVE.enabled = false; _G.J4F_SKILL_NAMECALL_ACTIVE.pos = nil
 end
@@ -17955,9 +18103,12 @@ _G.J4F_GUN_FARM_SILENT.part = nil; _G.J4F_GUN_FARM_SILENT.rig = nil; _G.J4F_GUN_
 end
 if _G.J4F_SKILL_FARM_SILENT then _G.J4F_SKILL_FARM_SILENT.active = false; _G.J4F_SKILL_FARM_SILENT.pos = nil; _G.J4F_SKILL_FARM_SILENT.part = nil end
 Hub.unhookSilentAim()
+if Hub.unhookSkillNamecallHook then Hub.unhookSkillNamecallHook() end
+detachRaceV3Conns()
 if runtime.pvpFovCircle then pcall(function() runtime.pvpFovCircle:Remove() end); runtime.pvpFovCircle = nil end
 Hub.restoreSpectateCamera()
 clearCharConns()
+if runtime.combatHeartbeatConn then pcall(function() runtime.combatHeartbeatConn:Disconnect() end); runtime.combatHeartbeatConn = nil end
 if runtime.auraConnection then pcall(function() runtime.auraConnection:Disconnect() end); runtime.auraConnection = nil end
 if runtime.clickFastConn then pcall(function() runtime.clickFastConn:Disconnect() end); runtime.clickFastConn = nil end
 if runtime.zeroSwapDelayConn then pcall(function() runtime.zeroSwapDelayConn:Disconnect() end); runtime.zeroSwapDelayConn = nil end
