@@ -149,6 +149,8 @@ origSurfaceApps = {},
 origDragonstormFx = {},
 saStorage = nil,
 woConn = nil,
+woWeatherConn = nil,
+fxChildConn = nil,
 mapConn = nil,
 wsChildConn = nil,
 lightingConn = nil,
@@ -14134,6 +14136,182 @@ local FPS_WEATHER_FOLDERS = {
 SnowPrecipitation = true, RainPrecipitation = true, AshPrecipitation = true,
 Fireflies = true, LightningCache = true,
 }
+local VFX_WHITELIST = {
+"Transform", "Portal", "Tori", "BossIndicator", "BossNotification",
+"ActivateAura", "Relic", "Race", "Awaken", "Alert", "AimGuide",
+}
+local VFX_SECONDARY_NAMES = {
+"Spark", "spark", "Debris", "debris", "Smoke", "smoke",
+"Glow", "glow", "Bullet", "bullet", "Crackle", "crackle",
+}
+local function getVfxGate()
+local gate = _G.J4F_VFX_GATE
+if type(gate) ~= "table" then
+gate = {
+active = false,
+ultra = false,
+hooked = false,
+origConn = nil,
+proxyConn = nil,
+bindable = nil,
+origFn = nil,
+lastByMod = setmetatable({}, { __mode = "k" }),
+nilSentinel = {},
+burstStart = 0,
+burstCount = 0,
+}
+_G.J4F_VFX_GATE = gate
+end
+return gate
+end
+local function evalVfxGate(gate, a, b, c, d)
+local mod, payload, meta = a, b, c
+if a == "spawn" then
+mod, payload, meta = b, c, d
+end
+if typeof(mod) ~= "Instance" or mod.ClassName ~= "ModuleScript" then
+return true
+end
+local modName = mod.Name
+local metaIsTbl = (type(meta) == "table")
+local fullName = (metaIsTbl and type(meta.Name) == "string" and meta.Name) or modName
+if gate.ultra and (modName == "BlindCam" or fullName == "BlindCam") then
+return false
+end
+for i = 1, #VFX_WHITELIST do
+if fullName:find(VFX_WHITELIST[i], 1, true) ~= nil then
+return true
+end
+end
+local payloadIsTbl = (type(payload) == "table")
+local pos = nil
+if metaIsTbl then
+local origins = meta.Origins
+if type(origins) == "table" then
+local o1 = origins[1]
+if typeof(o1) == "Vector3" then pos = o1 end
+end
+end
+if not pos and payloadIsTbl then
+local origPos = payload.origin
+if typeof(origPos) == "Vector3" then
+pos = origPos
+else
+local part = payload.HRP or payload.hrp
+if typeof(part) == "Instance" and part:IsA("BasePart") then
+pos = part.Position
+end
+end
+end
+local cam = workspace.CurrentCamera
+local dist = (pos and cam) and (pos - cam.CFrame.Position).Magnitude or nil
+local maxDist = gate.ultra and 200 or 320
+if dist and dist > maxDist then
+return false
+end
+local isRapidM1 = (modName == "Dragonstorm")
+or (fullName:find("Gun_M1", 1, true) ~= nil)
+or (fullName:find("RequestM1", 1, true) ~= nil)
+or (fullName:find("_M1", 1, true) ~= nil)
+or (fullName:find("M1.", 1, true) ~= nil)
+local sender = (metaIsTbl and (meta.Sender or meta.Player))
+or (payloadIsTbl and (payload.HRP or payload.hrp or payload.Character or payload.char))
+local senderKey = (type(sender) == "table" or typeof(sender) == "Instance") and sender or gate.nilSentinel
+local modMap = gate.lastByMod[mod]
+if not modMap then
+modMap = setmetatable({}, { __mode = "k" })
+gate.lastByMod[mod] = modMap
+end
+local cd = isRapidM1 and (gate.ultra and 0.25 or 0.11) or (gate.ultra and 0.15 or 0.08)
+local now = os.clock()
+local lastAt = modMap[senderKey]
+if lastAt and (now - lastAt) < cd then
+return false
+end
+if (now - gate.burstStart) >= 0.20 then
+gate.burstStart = now
+gate.burstCount = 0
+end
+local maxBurst = gate.ultra and 8 or 14
+if gate.burstCount >= maxBurst then
+if isRapidM1 or (dist and dist > 100) then
+return false
+end
+end
+modMap[senderKey] = now
+gate.burstCount += 1
+return true
+end
+local function detachVfxSpamGate()
+local gate = _G.J4F_VFX_GATE
+if type(gate) ~= "table" then return end
+gate.active = false
+gate.ultra = false
+gate.burstStart = 0
+gate.burstCount = 0
+if gate.lastByMod then table.clear(gate.lastByMod) end
+if gate.proxyConn then
+pcall(function() gate.proxyConn:Disconnect() end)
+gate.proxyConn = nil
+end
+if gate.origConn then
+pcall(function() gate.origConn:Enable() end)
+gate.origConn = nil
+end
+gate.hooked = false
+gate.origFn = nil
+gate.bindable = nil
+end
+local function ensureVfxSpamGate()
+local gate = getVfxGate()
+if type(getconnections) ~= "function" then
+return false
+end
+local eff = ReplicatedStorage:FindFirstChild("Effect")
+local bindable = eff and eff:FindFirstChild("Bindable")
+if not bindable or not bindable:IsA("BindableEvent") then return false end
+if gate.hooked and gate.bindable == bindable and gate.proxyConn and gate.proxyConn.Connected then
+return true
+end
+detachVfxSpamGate()
+local okConns, conns = pcall(getconnections, bindable.Event)
+if not okConns or type(conns) ~= "table" then return false end
+local targetConn = nil
+for i = 1, #conns do
+local c = conns[i]
+local fn = c and c.Function
+if type(fn) == "function" and type(c.Disable) == "function" then
+local okSrc, src = pcall(debug.info, fn, "s")
+if okSrc and type(src) == "string" and src:find("LocalRunner", 1, true) ~= nil then
+targetConn = c
+break
+end
+end
+end
+if not targetConn then return false end
+local targetFn = targetConn.Function
+local proxyConn = bindable.Event:Connect(function(a, b, c, d)
+local g = _G.J4F_VFX_GATE
+if g and g.active then
+local okAllow, allow = pcall(evalVfxGate, g, a, b, c, d)
+if okAllow and allow == false then
+return
+end
+end
+return targetFn(a, b, c, d)
+end)
+local okDis = pcall(function() targetConn:Disable() end)
+if not okDis then
+pcall(function() proxyConn:Disconnect() end)
+return false
+end
+gate.origConn = targetConn
+gate.proxyConn = proxyConn
+gate.bindable = bindable
+gate.origFn = targetFn
+gate.hooked = true
+return true
+end
 function uiRefs.setGameFastMode(enabled)
 state.gameFastModeSeq = (state.gameFastModeSeq or 0) + 1
 local mySeq = state.gameFastModeSeq
@@ -14184,14 +14362,16 @@ end
 end)
 end
 local function disconnectFpsConns(fb)
-for _, k in ipairs({ "woConn", "mapConn", "wsChildConn", "lightingConn" }) do
+for _, k in ipairs({ "woConn", "woWeatherConn", "fxChildConn", "mapConn", "wsChildConn", "lightingConn" }) do
 if fb[k] then
 pcall(function() fb[k]:Disconnect() end)
 fb[k] = nil
 end
 end
 end
-local function restoreFpsState(fb)
+local function restoreFpsState(fb, keepGameFastMode)
+if not keepGameFastMode then
+detachVfxSpamGate()
 if fb.origFastMode ~= nil then
 pcall(function()
 local gMod = ReplicatedStorage:FindFirstChild("Global")
@@ -14202,6 +14382,7 @@ fb.origFastMode = nil
 end
 uiRefs.setGameFastMode(false)
 uiRefs.setDisableDamageCounter(false)
+end
 if fb.origGlobalShadows ~= nil then
 pcall(function() Lighting.GlobalShadows = fb.origGlobalShadows end)
 fb.origGlobalShadows = nil
@@ -14284,7 +14465,7 @@ disconnectFpsConns(fb)
 if level == "Off" then
 fb.active = false
 fb.level = "Off"
-restoreFpsState(fb)
+restoreFpsState(fb, false)
 if prevLevel == "Potato AFK" and uiRefs.setAfkRenderMode then
 cfg.afkRenderMode = "Off"
 uiRefs.setAfkRenderMode("Off")
@@ -14293,12 +14474,18 @@ return
 end
 local isUltra = (level == "Ultra" or level == "Potato AFK")
 if fb.active and prevLevel ~= level then
-restoreFpsState(fb)
+restoreFpsState(fb, true)
 end
 fb.active = true
 fb.level = level
+local gate = getVfxGate()
+if ensureVfxSpamGate() then
+gate.active = true
+gate.ultra = isUltra
+end
 if fb.origGlobalShadows == nil then fb.origGlobalShadows = Lighting.GlobalShadows end
 Lighting.GlobalShadows = false
+if prevLevel == "Off" then
 pcall(function()
 local gMod = ReplicatedStorage:FindFirstChild("Global")
 local g = gMod and require(gMod)
@@ -14309,6 +14496,7 @@ end
 end)
 uiRefs.setGameFastMode(true)
 uiRefs.setDisableDamageCounter(true)
+end
 for _, ch in ipairs(Lighting:GetChildren()) do
 if FPS_BOOST_POST_CLASSES[ch.ClassName] then
 if fb.origEffects[ch] == nil then fb.origEffects[ch] = ch.Enabled end
@@ -14348,80 +14536,60 @@ pcall(sethiddenproperty, terrain, "Decoration", false)
 end
 end
 fb.origWoVfx = fb.origWoVfx or setmetatable({}, { __mode = "k" })
+local function disableWeatherFolder(folder)
+if not folder or not FPS_WEATHER_FOLDERS[folder.Name] then return end
+local sub = folder:GetDescendants()
+for i = 1, #sub do
+local d = sub[i]
+local cn = d.ClassName
+if cn == "ParticleEmitter" or cn == "Beam" or cn == "Trail" then
+if d.Enabled then
+if fb.origWoVfx[d] == nil then fb.origWoVfx[d] = { enabled = true } end
+d.Enabled = false
+end
+end
+end
+end
 local function tuneWoInst(inst)
 if not inst or not inst.Parent then return end
 local cn = inst.ClassName
 if FPS_BOOST_LIGHTS[cn] then
-if inst.Enabled then
-if fb.origWoVfx[inst] == nil then fb.origWoVfx[inst] = { enabled = true } end
-inst.Enabled = false
-end
+if inst.Enabled then inst.Enabled = false end
 return
-end
-local anc = inst.Parent
-local inWeather = false
-while anc and anc.Parent do
-if FPS_WEATHER_FOLDERS[anc.Name] then inWeather = true break end
-if anc.Name == "_WorldOrigin" then break end
-anc = anc.Parent
-end
-if inWeather and (cn == "ParticleEmitter" or cn == "Beam" or cn == "Trail") then
-if inst.Enabled then
-if fb.origWoVfx[inst] == nil then fb.origWoVfx[inst] = { enabled = true } end
-inst.Enabled = false
-end
-return
-end
-local fullLow = ""
-if isUltra and (cn == "ParticleEmitter" or cn == "Trail" or cn == "Beam") then
-local p = inst.Parent
-local pn = (p and p.Name:lower()) or ""
-fullLow = inst.Name:lower() .. " " .. pn
-if fullLow:find("dragonstorm", 1, true) or fullLow:find("minicrackle", 1, true) then
-if fb.origWoVfx[inst] == nil then
-fb.origWoVfx[inst] = {
-enabled = inst.Enabled,
-rate = (cn == "ParticleEmitter") and inst.Rate or nil,
-emitCount = (cn == "ParticleEmitter") and inst:GetAttribute("EmitCount") or nil,
-}
-end
-pcall(function()
-inst.Enabled = false
-if cn == "ParticleEmitter" then
-inst.Rate = 0
-if inst:GetAttribute("EmitCount") ~= nil then inst:SetAttribute("EmitCount", 0) end
-end
-end)
-return
-end
 end
 if cn == "ParticleEmitter" then
-if fb.origWoVfx[inst] == nil then
-fb.origWoVfx[inst] = {
-enabled = inst.Enabled,
-rate = inst.Rate,
-lifetime = inst.Lifetime,
-emitCount = inst:GetAttribute("EmitCount"),
-}
-end
-local orig = fb.origWoVfx[inst]
-local r = orig.rate or 0
-local ec = tonumber(orig.emitCount)
 if isUltra then
-if r > 0 then inst.Rate = math.min(math.max(r * 0.25, 0.5), 4) end
-if ec and ec > 0 then inst:SetAttribute("EmitCount", math.clamp(math.floor(ec * 0.25 + 0.5), 1, 2)) end
-local lt = orig.lifetime
-if lt then inst.Lifetime = NumberRange.new(math.min(lt.Min, 0.15), math.min(lt.Max, 0.28)) end
-else
-if r > 0 then inst.Rate = math.max(r * 0.4, 1) end
-if ec and ec > 0 then inst:SetAttribute("EmitCount", math.max(math.floor(ec * 0.45 + 0.5), 1)) end
+local r = inst.Rate
+if r > 0 then
+local nr = math.min(math.max(r * 0.25, 0.5), 4)
+if nr ~= r then inst.Rate = nr end
 end
-elseif isUltra and (cn == "Trail" or cn == "Beam") then
-local nm = inst.Name:lower()
-if nm:find("spark", 1, true) or nm:find("debris", 1, true) or nm:find("smoke", 1, true) or nm:find("glow", 1, true) or nm:find("bullet", 1, true) then
-if inst.Enabled then
-if fb.origWoVfx[inst] == nil then fb.origWoVfx[inst] = { enabled = true } end
+local lt = inst.Lifetime
+if lt.Max > 0.28 then
+inst.Lifetime = NumberRange.new(math.min(lt.Min, 0.15), 0.28)
+end
+if inst:GetAttribute("VfxDrop") ~= true then
+local ec = tonumber(inst:GetAttribute("EmitCount"))
+if ec and ec > 2 then
+inst:SetAttribute("EmitCount", math.clamp(math.floor(ec * 0.25 + 0.5), 1, 2))
+end
+end
+else
+local r = inst.Rate
+if r > 2 then inst.Rate = math.max(r * 0.4, 1) end
+if inst:GetAttribute("VfxDrop") ~= true then
+local ec = tonumber(inst:GetAttribute("EmitCount"))
+if ec and ec > 2 then
+inst:SetAttribute("EmitCount", math.max(math.floor(ec * 0.45 + 0.5), 1))
+end
+end
+end
+elseif isUltra and (cn == "Trail" or cn == "Beam") and inst.Enabled then
+local nm = inst.Name
+for i = 1, #VFX_SECONDARY_NAMES do
+if nm:find(VFX_SECONDARY_NAMES[i], 1, true) ~= nil then
 inst.Enabled = false
+break
 end
 end
 end
@@ -14441,17 +14609,33 @@ end
 end
 local function attachWoWatcher(wo)
 if not wo or fb.woConn then return end
+local topKids = wo:GetChildren()
+for _, ch in ipairs(topKids) do
+if FPS_WEATHER_FOLDERS[ch.Name] then disableWeatherFolder(ch) end
+end
+fb.woWeatherConn = wo.ChildAdded:Connect(function(ch)
+if fb.active and state.alive and fb.token == myToken and FPS_WEATHER_FOLDERS[ch.Name] then
+task.defer(disableWeatherFolder, ch)
+end
+end)
 fb.woConn = wo.DescendantAdded:Connect(function(inst)
 if fb.active and state.alive and fb.token == myToken then
 tuneWoInst(inst)
 end
 end)
 task.spawn(function()
-local sub = wo:GetDescendants()
+local scanned = 0
+for _, ch in ipairs(topKids) do
+if not fb.active or not state.alive or fb.token ~= myToken then return end
+if not FPS_WEATHER_FOLDERS[ch.Name] then
+local sub = ch:GetDescendants()
 for i = 1, #sub do
 if not fb.active or not state.alive or fb.token ~= myToken then return end
 tuneWoInst(sub[i])
-if i % 600 == 0 then task.wait() end
+scanned += 1
+if scanned % 600 == 0 then task.wait() end
+end
+end
 end
 end)
 end
@@ -14496,18 +14680,25 @@ fb.wsChildConn = nil
 end
 end)
 end
-local function applyDragonstormFx()
-local fx = ReplicatedStorage:FindFirstChild("FX")
-local gm1 = fx and fx:FindFirstChild("Gun_M1")
-local dsM1 = gm1 and gm1:FindFirstChild("Dragonstorm_M1")
-if not dsM1 then return false end
-fb.origDragonstormFx = fb.origDragonstormFx or {}
-local savedMap = fb.origDragonstormFx
-local explode = dsM1:FindFirstChild("Explode")
-if explode then
+local function saveDsOrig(savedMap, d)
+if savedMap[d] ~= nil then return savedMap[d] end
+local isPe = d:IsA("ParticleEmitter")
+local isVfxDrop = isPe and (d:GetAttribute("VfxDrop") == true)
+local orig = { enabled = d.Enabled }
+if isPe then
+orig.rate = d.Rate
+orig.lifetime = d.Lifetime
+if not isVfxDrop then
+orig.emitCount = d:GetAttribute("EmitCount")
+end
+end
+savedMap[d] = orig
+return orig
+end
+local function pickKeepImpact(container)
 local emitters = {}
 local keep = nil
-for _, d in ipairs(explode:GetDescendants()) do
+for _, d in ipairs(container:GetDescendants()) do
 if d:IsA("ParticleEmitter") and d:GetAttribute("VfxDrop") ~= true then
 table.insert(emitters, d)
 if not keep and d.Name == "Impact" then keep = d end
@@ -14515,24 +14706,38 @@ end
 end
 if not keep then
 for _, d in ipairs(emitters) do
-if (tonumber(d:GetAttribute("EmitCount")) or 0) > 0 then keep = d break end
+local ec = tonumber(d:GetAttribute("EmitCount"))
+if ec and ec > 0 then keep = d; break end
 end
 end
+return emitters, keep
+end
+local function applyDragonstormFx()
+local fx = ReplicatedStorage:FindFirstChild("FX")
+if not fx then return false end
+fb.origDragonstormFx = fb.origDragonstormFx or {}
+local savedMap = fb.origDragonstormFx
+local gm1 = fx:FindFirstChild("Gun_M1")
+local dsM1 = gm1 and gm1:FindFirstChild("Dragonstorm_M1")
+local dsSkills = fx:FindFirstChild("Dragonstorm")
+if dsM1 then
+local explode = dsM1:FindFirstChild("Explode")
+if explode then
+local emitters, keep = pickKeepImpact(explode)
 for _, d in ipairs(emitters) do
-if savedMap[d] == nil then
-savedMap[d] = { emitCount = d:GetAttribute("EmitCount"), lifetime = d.Lifetime }
-end
-local orig = savedMap[d]
-local ec = tonumber(orig.emitCount) or 0
+local orig = saveDsOrig(savedMap, d)
+local ec = tonumber(orig.emitCount)
 pcall(function()
 if isUltra then
 if d == keep then
 d:SetAttribute("EmitCount", 1)
-d.Lifetime = NumberRange.new(0.05, 0.09)
+d.Lifetime = NumberRange.new(0.05, 0.08)
 else
-d:SetAttribute("EmitCount", 0)
+d.Enabled = false
+d.Rate = 0
+if orig.emitCount ~= nil then d:SetAttribute("EmitCount", 0) end
 end
-elseif ec > 0 then
+elseif ec and ec > 0 then
 d:SetAttribute("EmitCount", math.max(math.floor(ec * 0.45 + 0.5), 1))
 end
 end)
@@ -14540,37 +14745,151 @@ end
 end
 for _, child in ipairs(dsM1:GetChildren()) do
 local nLow = child.Name:lower()
-local isBulletChild = (nLow:find("minicrackle", 1, true) ~= nil) or (nLow:find("bullet", 1, true) ~= nil) or (nLow:find("projectile", 1, true) ~= nil)
-if isBulletChild then
-for _, d in ipairs(child:GetDescendants()) do
-if d:IsA("ParticleEmitter") then
-local isVfxDrop = (d:GetAttribute("VfxDrop") == true)
-local origEmit = (not isVfxDrop) and d:GetAttribute("EmitCount") or nil
-if savedMap[d] == nil then
-savedMap[d] = { enabled = d.Enabled, rate = d.Rate, emitCount = origEmit }
-end
-local orig = savedMap[d]
+if nLow:find("muzzel", 1, true) ~= nil or nLow:find("muzzle", 1, true) ~= nil then
+local emitters, keep = pickKeepImpact(child)
+for _, d in ipairs(emitters) do
+local orig = saveDsOrig(savedMap, d)
+local ec = tonumber(orig.emitCount)
 pcall(function()
 if isUltra then
 d.Enabled = false
 d.Rate = 0
-if not isVfxDrop and origEmit ~= nil then d:SetAttribute("EmitCount", 0) end
+if d == keep then
+d:SetAttribute("EmitCount", 1)
+d.Lifetime = NumberRange.new(0.04, 0.08)
+elseif orig.emitCount ~= nil then
+d:SetAttribute("EmitCount", 0)
+end
 else
-if orig.rate and orig.rate > 0 then d.Rate = math.max(orig.rate * 0.45, 0.5) end
-local origEmitNum = (not isVfxDrop) and tonumber(origEmit) or nil
-if origEmitNum and origEmitNum > 0 then
-d:SetAttribute("EmitCount", math.max(math.floor(origEmitNum * 0.45 + 0.5), 1))
+local dn = d.Name
+if dn == "Fire" or dn == "Glow" or dn == "Impact" then
+if orig.rate and orig.rate > 0 then d.Rate = math.max(orig.rate * 0.4, 1) end
+if ec and ec > 0 then d:SetAttribute("EmitCount", math.max(math.floor(ec * 0.4 + 0.5), 1)) end
+else
+d.Enabled = false
+d.Rate = 0
+if orig.emitCount ~= nil then d:SetAttribute("EmitCount", 0) end
+end
+end
+end)
+end
+for _, d in ipairs(child:GetDescendants()) do
+if d:GetAttribute("VfxDrop") == true and d:IsA("ParticleEmitter") then
+saveDsOrig(savedMap, d)
+pcall(function() d.Enabled = false; d.Rate = 0 end)
+end
+end
+elseif nLow:find("crackle", 1, true) ~= nil then
+for _, d in ipairs(child:GetDescendants()) do
+if d:IsA("ParticleEmitter") then
+local isVfxDrop = (d:GetAttribute("VfxDrop") == true)
+local orig = saveDsOrig(savedMap, d)
+local ec = (not isVfxDrop) and tonumber(orig.emitCount) or nil
+pcall(function()
+if isUltra then
+d.Enabled = false
+d.Rate = 0
+if not isVfxDrop and orig.emitCount ~= nil then d:SetAttribute("EmitCount", 0) end
+else
+if orig.rate and orig.rate > 0 then d.Rate = math.max(orig.rate * 0.35, 0.5) end
+if ec and ec > 0 then d:SetAttribute("EmitCount", math.max(math.floor(ec * 0.4 + 0.5), 1)) end
+local lt = orig.lifetime
+if lt and lt.Max > 0.25 then
+d.Lifetime = NumberRange.new(math.min(lt.Min, 0.15), 0.25)
 end
 end
 end)
 elseif isUltra and (d:IsA("Trail") or d:IsA("Beam")) then
-if savedMap[d] == nil then savedMap[d] = { enabled = d.Enabled } end
+saveDsOrig(savedMap, d)
+pcall(function() d.Enabled = false end)
+end
+end
+elseif nLow:find("bullet", 1, true) ~= nil or nLow:find("projectile", 1, true) ~= nil then
+for _, d in ipairs(child:GetDescendants()) do
+if d:IsA("ParticleEmitter") then
+local isVfxDrop = (d:GetAttribute("VfxDrop") == true)
+local orig = saveDsOrig(savedMap, d)
+local ec = (not isVfxDrop) and tonumber(orig.emitCount) or nil
+pcall(function()
+if isUltra then
+d.Enabled = false
+d.Rate = 0
+if not isVfxDrop and orig.emitCount ~= nil then d:SetAttribute("EmitCount", 0) end
+else
+if orig.rate and orig.rate > 0 then d.Rate = math.max(orig.rate * 0.45, 0.5) end
+if ec and ec > 0 then d:SetAttribute("EmitCount", math.max(math.floor(ec * 0.45 + 0.5), 1)) end
+end
+end)
+elseif isUltra and (d:IsA("Trail") or d:IsA("Beam")) then
+saveDsOrig(savedMap, d)
+pcall(function() d.Enabled = false end)
+end
+end
+elseif nLow:find("overheat", 1, true) ~= nil then
+for _, d in ipairs(child:GetDescendants()) do
+if d:IsA("ParticleEmitter") then
+local isVfxDrop = (d:GetAttribute("VfxDrop") == true)
+local orig = saveDsOrig(savedMap, d)
+local ec = (not isVfxDrop) and tonumber(orig.emitCount) or nil
+pcall(function()
+if isUltra then
+d.Enabled = false
+d.Rate = 0
+if not isVfxDrop and orig.emitCount ~= nil then d:SetAttribute("EmitCount", 0) end
+else
+if orig.rate and orig.rate > 0 then d.Rate = math.min(orig.rate, 20) end
+if ec and ec > 0 then d:SetAttribute("EmitCount", math.min(ec, 3)) end
+d.Lifetime = NumberRange.new(0.4, 0.6)
+end
+end)
+end
+end
+end
+end
+end
+if dsSkills then
+for _, d in ipairs(dsSkills:GetDescendants()) do
+if d:IsA("ParticleEmitter") then
+local isVfxDrop = (d:GetAttribute("VfxDrop") == true)
+local orig = saveDsOrig(savedMap, d)
+local ec = (not isVfxDrop) and tonumber(orig.emitCount) or nil
+pcall(function()
+if isUltra then
+if orig.rate and orig.rate > 0 then d.Rate = math.min(math.max(orig.rate * 0.25, 0.5), 4) end
+if ec and ec > 0 then d:SetAttribute("EmitCount", math.clamp(math.floor(ec * 0.25 + 0.5), 1, 2)) end
+local lt = orig.lifetime
+if lt and lt.Max > 0.25 then
+d.Lifetime = NumberRange.new(math.min(lt.Min, 0.15), 0.25)
+end
+else
+if orig.rate and orig.rate > 0 then d.Rate = math.max(orig.rate * 0.45, 0.5) end
+if ec and ec > 0 then d:SetAttribute("EmitCount", math.max(math.floor(ec * 0.45 + 0.5), 1)) end
+end
+end)
+elseif isUltra and (d:IsA("Trail") or d:IsA("Beam")) then
+local nm = d.Name:lower()
+if nm:find("spark", 1, true) or nm:find("smoke", 1, true) or nm:find("debris", 1, true) or nm:find("glow", 1, true) then
+saveDsOrig(savedMap, d)
 pcall(function() d.Enabled = false end)
 end
 end
 end
 end
-return true
+return dsM1 ~= nil
+end
+local fxRoot = ReplicatedStorage:FindFirstChild("FX")
+if fxRoot and not fb.fxChildConn then
+fb.fxChildConn = fxRoot.ChildAdded:Connect(function(ch)
+if fb.active and state.alive and fb.token == myToken then
+if ch.Name == "Gun_M1" or ch.Name == "Dragonstorm" then
+task.delay(0.5, function()
+if fb.active and state.alive and fb.token == myToken then
+applyDragonstormFx()
+end
+end)
+end
+end
+end)
 end
 if not applyDragonstormFx() then
 task.delay(3, function()
@@ -15587,7 +15906,7 @@ uiRefs.autoTyrantToggle = SecWorldBoss:CfgToggle("autoTyrantEnabled", "Auto Tyra
 uiRefs.autoIndraToggle = SecWorldBoss:CfgToggle("autoIndraEnabled", "Auto Rip_Indra", nil, uiRefs.updateFarmStatus)
 uiRefs.autoSoulReaperToggle = SecWorldBoss:CfgToggle("autoSoulReaperEnabled", "Auto Soul Reaper", nil, uiRefs.updateFarmStatus)
 end)
-uiRefs.registerTab(5, "Raid & Race V4", "zap", function(TabRaid)
+uiRefs.registerTab(5, "Raid & Race V4", "cloud-lightning", function(TabRaid)
 local SecRaid = TabRaid:Section("Raid & Dungeon")
 uiRefs.autoRaidToggle = SecRaid:CfgToggle("autoRaidEnabled", "Auto Raid", nil, function(v)
 runtime.raidIslandEmptySince = 0; runtime.raidLaneX = nil; table.clear(runtime.clearedRaidIslands)
@@ -15700,7 +16019,7 @@ if inp.KeyCode == Enum.KeyCode.F and _G.J4F_SKILL_NAMECALL_ACTIVE then
 _G.J4F_SKILL_NAMECALL_ACTIVE.fKeyDown = false
 end
 end))
-uiRefs.registerTab(6, "PvP & ESP", "crosshair", function(TabPvP)
+uiRefs.registerTab(6, "PvP & ESP", "target", function(TabPvP)
 local SecAim = TabPvP:Section("Aimbot & Silent Aim")
 uiRefs.pvpStatusPara = SecAim:Paragraph({ Title = "Target", Desc = "No target locked." })
 SecAim:CfgToggle("pvpAimEnabled", "Enable Aimbot", nil, function(v)
@@ -16413,7 +16732,7 @@ end
 end,
 }), function() return cfg.uiMinimizeKey end)
 SecUi:CfgDropdown("fpsBoostLevel", "FPS Boost Level", { "Off", "Balanced", "Ultra", "Potato AFK" },
-"Balanced ~65% cut | Ultra ~80% cut + no Dragonstorm bullets",
+"Balanced ~65% + anti-spam | Ultra ~80% + no bullets/blind",
 function(level) uiRefs.setFpsBoostLevel(level) end)
 SecUi:CfgToggle("removeFogEnabled", "Remove Fog (Sea 1-6)", nil, uiRefs.setRemoveFog)
 SecUi:CfgDropdown("afkRenderMode", "AFK Screen", { "Off", "Black Screen", "White Screen" }, nil, uiRefs.setAfkRenderMode, { NoAutoSave = true })
