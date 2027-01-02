@@ -143,15 +143,11 @@ origFastMode = nil,
 origCloudsEnabled = nil,
 origTerrainDeco = nil,
 origEffects = setmetatable({}, { __mode = "k" }),
-origTextures = setmetatable({}, { __mode = "k" }),
 origWoVfx = setmetatable({}, { __mode = "k" }),
-origSurfaceApps = {},
 origDragonstormFx = {},
-saStorage = nil,
 woConn = nil,
 woWeatherConn = nil,
 fxChildConn = nil,
-mapConn = nil,
 wsChildConn = nil,
 lightingConn = nil,
 },
@@ -301,9 +297,7 @@ end
 function Hub.refreshSimRadius(neededRadius, allowUnlimited)
 if not sethiddenproperty then return end
 if not allowUnlimited then
-if cfg.bringFruitEnabled then
-allowUnlimited = true
-elseif cfg.bringMobEnabled and (runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil or next(runtime.bringPendingMobs) ~= nil) then
+if cfg.bringMobEnabled and (runtime.bringAnchorPos ~= nil or next(runtime.broughtMobs) ~= nil or next(runtime.bringPendingMobs) ~= nil) then
 local mobRad = (Hub.isMobileBringMob and Hub.isMobileBringMob())
 and math.clamp(tonumber(cfg.bringMobMobileRadius) or 80, 20, 300)
 or (tonumber(cfg.bringMobRadius) or 400)
@@ -13030,17 +13024,6 @@ if runtime.cachedBlueGearPart and not runtime.cachedBlueGearPart.Parent then run
 if runtime.cachedMirageHighPart and not runtime.cachedMirageHighPart.Parent then runtime.cachedMirageHighPart = nil end
 if runtime.cachedBlizzardCrystals and not runtime.cachedBlizzardCrystals.Parent then runtime.cachedBlizzardCrystals = nil end
 if runtime.cachedKenBtn and not runtime.cachedKenBtn.Parent then runtime.cachedKenBtn = nil end
-local fb = state.fpsBoost
-if fb and fb.origSurfaceApps then
-for sa, origParent in pairs(fb.origSurfaceApps) do
-if not sa or not sa.Parent or not origParent or not origParent:IsDescendantOf(workspace) then
-fb.origSurfaceApps[sa] = nil
-if sa and sa.Parent and sa.Parent == fb.saStorage then
-pcall(function() sa:Destroy() end)
-end
-end
-end
-end
 if Hub.pruneCombatPools then Hub.pruneCombatPools() end
 if (now - (runtime.lastHopPruneAt or 0)) >= 300 then
 runtime.lastHopPruneAt = now
@@ -14188,120 +14171,11 @@ local FPS_WEATHER_FOLDERS = {
 SnowPrecipitation = true, RainPrecipitation = true, AshPrecipitation = true,
 Fireflies = true, LightningCache = true,
 }
-local VFX_WHITELIST = {
-"Transform", "Portal", "Tori", "BossIndicator", "BossNotification",
-"ActivateAura", "Relic", "Race", "Awaken", "Alert", "AimGuide",
-}
-local VFX_SECONDARY_NAMES = {
-"Spark", "spark", "Debris", "debris", "Smoke", "smoke",
-"Glow", "glow", "Bullet", "bullet", "Crackle", "crackle",
-}
-local function getVfxGate()
-local gate = _G.J4F_VFX_GATE
-if type(gate) ~= "table" then
-gate = {
-active = false,
-ultra = false,
-hooked = false,
-origConn = nil,
-proxyConn = nil,
-bindable = nil,
-origFn = nil,
-lastByMod = setmetatable({}, { __mode = "k" }),
-nilSentinel = {},
-burstStart = 0,
-burstCount = 0,
-}
-_G.J4F_VFX_GATE = gate
-end
-return gate
-end
-local function evalVfxGate(gate, a, b, c, d)
-local mod, payload, meta = a, b, c
-if a == "spawn" then
-mod, payload, meta = b, c, d
-end
-if typeof(mod) ~= "Instance" or mod.ClassName ~= "ModuleScript" then
-return true
-end
-local modName = mod.Name
-local metaIsTbl = (type(meta) == "table")
-local fullName = (metaIsTbl and type(meta.Name) == "string" and meta.Name) or modName
-if gate.ultra and (modName == "BlindCam" or fullName == "BlindCam") then
-return false
-end
-for i = 1, #VFX_WHITELIST do
-if fullName:find(VFX_WHITELIST[i], 1, true) ~= nil then
-return true
-end
-end
-local payloadIsTbl = (type(payload) == "table")
-local pos = nil
-if metaIsTbl then
-local origins = meta.Origins
-if type(origins) == "table" then
-local o1 = origins[1]
-if typeof(o1) == "Vector3" then pos = o1 end
-end
-end
-if not pos and payloadIsTbl then
-local origPos = payload.origin
-if typeof(origPos) == "Vector3" then
-pos = origPos
-else
-local part = payload.HRP or payload.hrp
-if typeof(part) == "Instance" and part:IsA("BasePart") then
-pos = part.Position
-end
-end
-end
-local cam = workspace.CurrentCamera
-local dist = (pos and cam) and (pos - cam.CFrame.Position).Magnitude or nil
-local maxDist = gate.ultra and 200 or 320
-if dist and dist > maxDist then
-return false
-end
-local isRapidM1 = (modName == "Dragonstorm")
-or (fullName:find("Gun_M1", 1, true) ~= nil)
-or (fullName:find("RequestM1", 1, true) ~= nil)
-or (fullName:find("_M1", 1, true) ~= nil)
-or (fullName:find("M1.", 1, true) ~= nil)
-local sender = (metaIsTbl and (meta.Sender or meta.Player))
-or (payloadIsTbl and (payload.HRP or payload.hrp or payload.Character or payload.char))
-local senderKey = (type(sender) == "table" or typeof(sender) == "Instance") and sender or gate.nilSentinel
-local modMap = gate.lastByMod[mod]
-if not modMap then
-modMap = setmetatable({}, { __mode = "k" })
-gate.lastByMod[mod] = modMap
-end
-local cd = isRapidM1 and (gate.ultra and 0.25 or 0.11) or (gate.ultra and 0.15 or 0.08)
-local now = os.clock()
-local lastAt = modMap[senderKey]
-if lastAt and (now - lastAt) < cd then
-return false
-end
-if (now - gate.burstStart) >= 0.20 then
-gate.burstStart = now
-gate.burstCount = 0
-end
-local maxBurst = gate.ultra and 8 or 14
-if gate.burstCount >= maxBurst then
-if isRapidM1 or (dist and dist > 100) then
-return false
-end
-end
-modMap[senderKey] = now
-gate.burstCount += 1
-return true
-end
 local function detachVfxSpamGate()
 local gate = _G.J4F_VFX_GATE
 if type(gate) ~= "table" then return end
 gate.active = false
 gate.ultra = false
-gate.burstStart = 0
-gate.burstCount = 0
-if gate.lastByMod then table.clear(gate.lastByMod) end
 if gate.proxyConn then
 pcall(function() gate.proxyConn:Disconnect() end)
 gate.proxyConn = nil
@@ -14310,59 +14184,7 @@ if gate.origConn then
 pcall(function() gate.origConn:Enable() end)
 gate.origConn = nil
 end
-gate.hooked = false
-gate.origFn = nil
-gate.bindable = nil
-end
-local function ensureVfxSpamGate()
-local gate = getVfxGate()
-if type(getconnections) ~= "function" then
-return false
-end
-local eff = ReplicatedStorage:FindFirstChild("Effect")
-local bindable = eff and eff:FindFirstChild("Bindable")
-if not bindable or not bindable:IsA("BindableEvent") then return false end
-if gate.hooked and gate.bindable == bindable and gate.proxyConn and gate.proxyConn.Connected then
-return true
-end
-detachVfxSpamGate()
-local okConns, conns = pcall(getconnections, bindable.Event)
-if not okConns or type(conns) ~= "table" then return false end
-local targetConn = nil
-for i = 1, #conns do
-local c = conns[i]
-local fn = c and c.Function
-if type(fn) == "function" and type(c.Disable) == "function" then
-local okSrc, src = pcall(debug.info, fn, "s")
-if okSrc and type(src) == "string" and src:find("LocalRunner", 1, true) ~= nil then
-targetConn = c
-break
-end
-end
-end
-if not targetConn then return false end
-local targetFn = targetConn.Function
-local proxyConn = bindable.Event:Connect(function(a, b, c, d)
-local g = _G.J4F_VFX_GATE
-if g and g.active then
-local okAllow, allow = pcall(evalVfxGate, g, a, b, c, d)
-if okAllow and allow == false then
-return
-end
-end
-return targetFn(a, b, c, d)
-end)
-local okDis = pcall(function() targetConn:Disable() end)
-if not okDis then
-pcall(function() proxyConn:Disconnect() end)
-return false
-end
-gate.origConn = targetConn
-gate.proxyConn = proxyConn
-gate.bindable = bindable
-gate.origFn = targetFn
-gate.hooked = true
-return true
+_G.J4F_VFX_GATE = nil
 end
 function uiRefs.setGameFastMode(enabled)
 state.gameFastModeSeq = (state.gameFastModeSeq or 0) + 1
@@ -14425,7 +14247,7 @@ end
 end)
 end
 local function disconnectFpsConns(fb)
-for _, k in ipairs({ "woConn", "woWeatherConn", "fxChildConn", "mapConn", "wsChildConn", "lightingConn" }) do
+for _, k in ipairs({ "woConn", "woWeatherConn", "fxChildConn", "wsChildConn", "lightingConn" }) do
 if fb[k] then
 pcall(function() fb[k]:Disconnect() end)
 fb[k] = nil
@@ -14482,16 +14304,6 @@ end
 fb.origWoVfx[inst] = nil
 end
 end
-for inst, origTrans in pairs(fb.origTextures) do
-if inst and inst.Parent then pcall(function() inst.Transparency = origTrans end) end
-fb.origTextures[inst] = nil
-end
-for sa, origParent in pairs(fb.origSurfaceApps) do
-if sa and origParent and origParent.Parent then
-pcall(function() sa.Parent = origParent end)
-end
-fb.origSurfaceApps[sa] = nil
-end
 if fb.origDragonstormFx then
 for inst, orig in pairs(fb.origDragonstormFx) do
 if inst and inst.Parent then
@@ -14504,10 +14316,6 @@ end)
 end
 fb.origDragonstormFx[inst] = nil
 end
-end
-if fb.saStorage then
-pcall(function() fb.saStorage:Destroy() end)
-fb.saStorage = nil
 end
 end
 function uiRefs.setFpsBoostLevel(level)
@@ -14535,11 +14343,7 @@ restoreFpsState(fb, true)
 end
 fb.active = true
 fb.level = level
-local gate = getVfxGate()
-if ensureVfxSpamGate() then
-gate.active = true
-gate.ultra = isUltra
-end
+detachVfxSpamGate()
 if fb.origGlobalShadows == nil then fb.origGlobalShadows = Lighting.GlobalShadows end
 Lighting.GlobalShadows = false
 if prevLevel == "Off" then
@@ -14611,53 +14415,11 @@ if not inst or not inst.Parent then return end
 local cn = inst.ClassName
 if FPS_BOOST_LIGHTS[cn] then
 if inst.Enabled then inst.Enabled = false end
-return
-end
-if cn == "ParticleEmitter" then
+elseif isUltra and cn == "ParticleEmitter" then
 local r = inst.Rate
-local isEn = inst.Enabled
-if isUltra then
-if isEn or r > 0 then
-if r > 0 then
-local nr = math.min(math.max(r * 0.25, 0.5), 4)
-if nr ~= r then inst.Rate = nr end
+if r > 4 then
+inst.Rate = math.max(r * 0.4, 2)
 end
-local lt = inst.Lifetime
-if lt.Max > 0.28 then
-inst.Lifetime = NumberRange.new(math.min(lt.Min, 0.15), 0.28)
-end
-end
-if inst:GetAttribute("VfxDrop") ~= true then
-local ec = tonumber(inst:GetAttribute("EmitCount"))
-if ec and ec > 2 then
-inst:SetAttribute("EmitCount", math.clamp(math.floor(ec * 0.25 + 0.5), 1, 2))
-end
-end
-else
-if r > 2 then inst.Rate = math.max(r * 0.4, 1) end
-if (not isEn or r > 0) and inst:GetAttribute("VfxDrop") ~= true then
-local ec = tonumber(inst:GetAttribute("EmitCount"))
-if ec and ec > 2 then
-inst:SetAttribute("EmitCount", math.max(math.floor(ec * 0.45 + 0.5), 1))
-end
-end
-end
-elseif isUltra and (cn == "Trail" or cn == "Beam") and inst.Enabled then
-local nm = inst.Name
-for i = 1, #VFX_SECONDARY_NAMES do
-if nm:find(VFX_SECONDARY_NAMES[i], 1, true) ~= nil then
-inst.Enabled = false
-break
-end
-end
-end
-end
-local function applyMapStrip(inst)
-if not isUltra or not inst or not inst.Parent then return end
-local cn = inst.ClassName
-if cn == "Decal" or cn == "Texture" then
-if fb.origTextures[inst] == nil then fb.origTextures[inst] = inst.Transparency end
-if inst.Transparency ~= 1 then inst.Transparency = 1 end
 end
 end
 local function attachWoWatcher(wo)
@@ -14676,60 +14438,19 @@ if fb.active and state.alive and fb.token == myToken then
 tuneWoInst(inst)
 end
 end)
-task.spawn(function()
-local scanned = 0
-for _, ch in ipairs(topKids) do
-if not fb.active or not state.alive or fb.token ~= myToken then return end
-if not FPS_WEATHER_FOLDERS[ch.Name] then
-local sub = ch:GetDescendants()
-for i = 1, #sub do
-if not fb.active or not state.alive or fb.token ~= myToken then return end
-tuneWoInst(sub[i])
-scanned += 1
-if scanned % 600 == 0 then task.wait() end
-end
-end
-end
-end)
-end
-local function attachMapWatcher(mapFolder)
-if not isUltra or not mapFolder or fb.mapConn then return end
-if not fb.saStorage then
-local storage = Instance.new("Folder")
-storage.Name = "J4F_SurfaceAppCache"
-fb.saStorage = storage
-end
-fb.mapConn = mapFolder.DescendantAdded:Connect(function(inst)
-if fb.active and state.alive and fb.token == myToken then
-applyMapStrip(inst)
-end
-end)
-task.spawn(function()
-local scanned = 0
-for _, islandChild in ipairs(mapFolder:GetChildren()) do
-if not fb.active or not state.alive or fb.token ~= myToken then return end
-local sub = islandChild:GetDescendants()
-for i = 1, #sub do
-if not fb.active or not state.alive or fb.token ~= myToken then return end
-applyMapStrip(sub[i])
-scanned += 1
-if scanned % 800 == 0 then task.wait() end
-end
-end
-end)
 end
 local wo = workspace:FindFirstChild("_WorldOrigin")
-local mapFolder = workspace:FindFirstChild("Map")
-if wo then attachWoWatcher(wo) end
-if isUltra and mapFolder then attachMapWatcher(mapFolder) end
-if not wo or (isUltra and not mapFolder) then
+if wo then
+attachWoWatcher(wo)
+else
 fb.wsChildConn = workspace.ChildAdded:Connect(function(ch)
 if not fb.active or not state.alive or fb.token ~= myToken then return end
-if ch.Name == "_WorldOrigin" then attachWoWatcher(ch)
-elseif isUltra and ch.Name == "Map" then attachMapWatcher(ch) end
-if fb.woConn and (not isUltra or fb.mapConn) and fb.wsChildConn then
+if ch.Name == "_WorldOrigin" then
+attachWoWatcher(ch)
+if fb.wsChildConn then
 pcall(function() fb.wsChildConn:Disconnect() end)
 fb.wsChildConn = nil
+end
 end
 end)
 end
@@ -16173,7 +15894,7 @@ if _G.J4F_SKILL_NAMECALL_ACTIVE then _G.J4F_SKILL_NAMECALL_ACTIVE.enabled = fals
 end
 Hub.syncSilentAimHook()
 end)
-SecAim:CfgToggle("pvpSkillAimEnabled", "Skill Aim Hook (No F)", "Lazy __namecall + Tool.MousePos", Hub.syncSilentAimHook)
+SecAim:CfgToggle("pvpSkillAimEnabled", "Skill Aim Hook (No F)", "Hook __namecall toan game (ton CPU khi xoay cam/chay nhay) - chi bat khi PvP can aim skill Tool rieng", Hub.syncSilentAimHook)
 SecAim:CfgToggle("pvpPingPrediction", "Ping-Aware Prediction")
 SecAim:CfgToggle("pvpFaceOnCastEnabled", "Face Target on Cast (Z/X/C/V)")
 SecAim:CfgDropdown("pvpGunM1Style", "Gun M1 Style", {
@@ -16869,7 +16590,7 @@ end
 end,
 }), function() return cfg.uiMinimizeKey end)
 SecUi:CfgDropdown("fpsBoostLevel", "FPS Boost Level", { "Off", "Balanced", "Ultra", "Potato AFK" },
-"Balanced ~65% + anti-spam | Ultra ~80% + no bullets/blind",
+"Off / Balanced / Ultra / Potato AFK (Native FastMode + Shadows/PostFX/Weather/Lights + Dragonstorm FX; giu nguyen VFX chieu)",
 function(level) uiRefs.setFpsBoostLevel(level) end)
 SecUi:CfgToggle("removeFogEnabled", "Remove Fog (Sea 1-6)", nil, uiRefs.setRemoveFog)
 SecUi:CfgDropdown("afkRenderMode", "AFK Screen", { "Off", "Black Screen", "White Screen" }, nil, uiRefs.setAfkRenderMode, { NoAutoSave = true })
