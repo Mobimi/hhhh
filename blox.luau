@@ -142,15 +142,18 @@ origWater = nil,
 origFastMode = nil,
 origCloudsEnabled = nil,
 origTerrainDeco = nil,
-origEffects = setmetatable({}, { __mode = "k" }),
-origWoVfx = setmetatable({}, { __mode = "k" }),
-fxOrigEn = setmetatable({}, { __mode = "k" }),
-fxOrigRate = setmetatable({}, { __mode = "k" }),
-fxOrigLife = setmetatable({}, { __mode = "k" }),
-fxOrigEmit = setmetatable({}, { __mode = "k" }),
-origDragonstormFx = {},
+origEffects = {},
+origWoVfx = {},
+fxOrigEn = {},
+fxOrigRate = {},
+fxOrigLife = {},
+fxOrigEmit = {},
+fxOrigBeamSeg = {},
+origAllyVfx = nil,
 woConn = nil,
 woWeatherConn = nil,
+cutPartsConn = nil,
+twisterDebrisConn = nil,
 fxChildConn = nil,
 wsChildConn = nil,
 lightingConn = nil,
@@ -4972,7 +4975,45 @@ fovIdle = Color3.fromRGB(96, 165, 250),
 }
 Hub.ESP_COLORS = ESP_COLORS
 local espIntelScratch = {}
-local function getPlayerPvpIntel(p, c)
+local pvpPartCache = setmetatable({}, { __mode = "k" })
+local function getCachedRigParts(model)
+if not model then return nil, nil, nil, nil end
+local entry = pvpPartCache[model]
+if not entry then
+entry = {}
+pvpPartCache[model] = entry
+end
+local hrp = entry.hrp
+if not (hrp and hrp.Parent == model) then
+local found = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+hrp = (found and found:IsA("BasePart")) and found or nil
+entry.hrp = hrp
+end
+local hum = entry.hum
+if not (hum and hum.Parent == model) then
+hum = model:FindFirstChildOfClass("Humanoid")
+entry.hum = hum
+end
+local head = entry.head
+if head == nil or (head ~= false and head.Parent ~= model) then
+local found = model:FindFirstChild("Head")
+head = (found and found:IsA("BasePart")) and found or false
+entry.head = head
+end
+local torso = entry.torso
+if torso == nil or (torso ~= false and torso.Parent ~= model) then
+local found = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso")
+torso = (found and found:IsA("BasePart")) and found or false
+entry.torso = torso
+end
+if entry.isInvalidMob == nil then
+local lower = model.Name:lower()
+entry.lowerName = lower
+entry.isInvalidMob = (lower:find("shadow", 1, true) ~= nil) or (lower:find("blank", 1, true) ~= nil)
+end
+return hrp, hum, (head or nil), (torso or nil), entry.isInvalidMob
+end
+local function getPlayerPvpIntel(p, c, meta, now)
 local isSafe = (c:FindFirstChildOfClass("ForceField") ~= nil) or (c:GetAttribute("InSafeZone") == true)
 local inCombat = (c:GetAttribute("InCombat") == true)
 local pvpDisabled = (p:GetAttribute("PvpDisabled") == true)
@@ -4986,8 +5027,19 @@ elseif inCombat then statusTag, statusColor = "[COMBAT]", ESP_COLORS.combat
 elseif isAlly then statusTag, statusColor = "[ALLY]", ESP_COLORS.ally
 else statusTag, statusColor = "[PvP ON]", ESP_COLORS.pvpOn end
 table.clear(espIntelScratch)
+local bountyVal = meta and meta.bountyVal or nil
+if not (bountyVal and bountyVal.Parent) then
+if not meta or (now - (meta.lastBountyLookup or 0)) >= 5.0 then
 local ls = p:FindFirstChild("leaderstats")
-local bountyVal = ls and (ls:FindFirstChild("Bounty/Honor") or ls:FindFirstChild("Bounty"))
+bountyVal = ls and (ls:FindFirstChild("Bounty/Honor") or ls:FindFirstChild("Bounty")) or nil
+if meta then
+meta.bountyVal = bountyVal
+meta.lastBountyLookup = now
+end
+else
+bountyVal = nil
+end
+end
 if bountyVal and bountyVal:IsA("ValueBase") then
 local num = tonumber(bountyVal.Value) or 0
 if num > 0 then table.insert(espIntelScratch, "B:" .. formatShortNum(num)) end
@@ -5027,11 +5079,11 @@ local wantText = cfg.espShowText == true
 local wantBar = cfg.espShowBar == true
 local wantIntel = cfg.espShowIntel == true
 local anyVisual = wantText or wantBar or wantIntel
+local now = os.clock()
 for _, p in ipairs(Players:GetPlayers()) do
 if p ~= player then
 local pChar = p.Character
-local pHRP = pChar and pChar:FindFirstChild("HumanoidRootPart")
-local pHum = pChar and pChar:FindFirstChildOfClass("Humanoid")
+local pHRP, pHum, pHead = getCachedRigParts(pChar)
 if pChar and pHRP and pHum and pHum.Health > 0 then
 local bb = state.espBillboards[p]
 local meta = bb and espMetaByBB[bb] or nil
@@ -5065,7 +5117,7 @@ intelLbl.TextColor3 = Color3.fromRGB(215, 230, 255)
 intelLbl.TextStrokeTransparency = 0.25
 intelLbl.Text = ""
 intelLbl.Parent = newBB
-newBB.Adornee = pChar:FindFirstChild("Head") or pHRP
+newBB.Adornee = pHead or pHRP
 newBB.Parent = pChar
 state.espBillboards[p] = newBB
 bb = newBB
@@ -5073,6 +5125,8 @@ meta = {
 lbl = lbl, barBg = barBg, barFill = barFill, intelLbl = intelLbl,
 lastEnabled = true, lastShowText = nil, lastShowBar = nil, lastShowIntel = nil,
 lastText = nil, lastColor = nil, lastPctInt = -1, lastIntel = nil,
+bountyVal = nil, lastBountyLookup = 0,
+lastIntelAt = 0, cachedStatusTag = nil, cachedStatusColor = ESP_COLORS.white, cachedIntelText = "",
 }
 espMetaByBB[bb] = meta
 end
@@ -5085,7 +5139,17 @@ local pct = math.clamp(pHum.Health / math.max(pHum.MaxHealth, 1), 0, 1)
 local pctInt = math.floor(pct * 100 + 0.5)
 local statusTag, statusColor, intelText = nil, ESP_COLORS.white, ""
 if wantIntel then
-statusTag, statusColor, intelText = getPlayerPvpIntel(p, pChar)
+if meta.lastIntelAt == 0 or (now - meta.lastIntelAt) >= 0.8 then
+statusTag, statusColor, intelText = getPlayerPvpIntel(p, pChar, meta, now)
+meta.cachedStatusTag = statusTag
+meta.cachedStatusColor = statusColor
+meta.cachedIntelText = intelText
+meta.lastIntelAt = now
+else
+statusTag = meta.cachedStatusTag
+statusColor = meta.cachedStatusColor or ESP_COLORS.white
+intelText = meta.cachedIntelText or ""
+end
 end
 local lbl = meta.lbl
 if lbl then
@@ -5195,18 +5259,56 @@ end
 end
 end
 Hub.updateIslandESP = updateIslandESP
+local droppedFruitsSet = {}
+local fruitEspWatching = false
+local fruitEspAddedConn = nil
+local fruitEspRemovedConn = nil
+local function cleanupFruitEspConns()
+if fruitEspAddedConn then pcall(function() fruitEspAddedConn:Disconnect() end); fruitEspAddedConn = nil end
+if fruitEspRemovedConn then pcall(function() fruitEspRemovedConn:Disconnect() end); fruitEspRemovedConn = nil end
+fruitEspWatching = false
+table.clear(droppedFruitsSet)
+end
+Hub.cleanupFruitEspConns = cleanupFruitEspConns
 local function updateFruitESP()
 if not cfg.fruitEspEnabled then
+if fruitEspWatching then cleanupFruitEspConns() end
 if next(state.fruitEspBillboards) ~= nil then clearBillboardMap(state.fruitEspBillboards) end
 return
 end
-local hrp = getHRP()
-local active = {}
+if not fruitEspWatching then
+fruitEspWatching = true
 for _, obj in ipairs(workspace:GetChildren()) do
-if isDroppedFruitObject(obj) then
+if isDroppedFruitObject(obj) then droppedFruitsSet[obj] = true end
+end
+fruitEspAddedConn = workspace.ChildAdded:Connect(function(ch)
+if cfg.fruitEspEnabled and state.alive and isDroppedFruitObject(ch) then
+droppedFruitsSet[ch] = true
+end
+end)
+fruitEspRemovedConn = workspace.ChildRemoved:Connect(function(ch)
+droppedFruitsSet[ch] = nil
+local bb = state.fruitEspBillboards[ch]
+if bb then
+pcall(function() bb:Destroy() end)
+state.fruitEspBillboards[ch] = nil
+end
+end)
+end
+if next(droppedFruitsSet) == nil and next(state.fruitEspBillboards) == nil then return end
+local hrp = getHRP()
+local myPos = hrp and hrp.Position or nil
+for obj in pairs(droppedFruitsSet) do
+if obj.Parent ~= workspace then
+droppedFruitsSet[obj] = nil
+local bb = state.fruitEspBillboards[obj]
+if bb then
+pcall(function() bb:Destroy() end)
+state.fruitEspBillboards[obj] = nil
+end
+else
 local part = resolvePart(obj)
 if part then
-active[obj] = true
 local bb = state.fruitEspBillboards[obj]
 if not bb or not bb.Parent then
 local newBB = createLabelBillboard("J4F_FruitESP", part, Color3.fromRGB(255, 220, 90))
@@ -5216,11 +5318,16 @@ bb = newBB
 end
 local meta = espMetaByBB[bb]
 local lbl = (meta and meta.lbl) or bb:FindFirstChild("InfoLabel")
-if lbl and hrp then
-local fname = obj:GetAttribute("OriginalName") or obj.Name
-local nextText = string.format("Fruit: %s [%dm]", tostring(fname), math.floor((hrp.Position - part.Position).Magnitude))
-if not meta or meta.lastText ~= nextText then
-if meta then meta.lastText = nextText end
+if lbl and myPos then
+local fname = tostring(obj:GetAttribute("OriginalName") or obj.Name)
+local dist = math.floor((myPos - part.Position).Magnitude)
+if not meta or meta.lastDist == nil or math.abs(dist - meta.lastDist) >= 5 or meta.lastName ~= fname then
+local nextText = string.format("Fruit: %s [%dm]", fname, dist)
+if meta then
+meta.lastDist = dist
+meta.lastName = fname
+meta.lastText = nextText
+end
 lbl.Text = nextText
 end
 end
@@ -5228,7 +5335,7 @@ end
 end
 end
 for obj, bb in pairs(state.fruitEspBillboards) do
-if not active[obj] then
+if not droppedFruitsSet[obj] then
 if bb then bb:Destroy() end
 state.fruitEspBillboards[obj] = nil
 end
@@ -5419,41 +5526,6 @@ end
 return list
 end
 Hub.getPvpPlayerNames = getPvpPlayerNames
-local pvpPartCache = setmetatable({}, { __mode = "k" })
-local function getCachedRigParts(model)
-if not model then return nil, nil, nil, nil end
-local entry = pvpPartCache[model]
-if not entry then
-entry = {}
-pvpPartCache[model] = entry
-end
-local hrp = entry.hrp
-if not (hrp and hrp.Parent == model) then
-hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
-entry.hrp = hrp
-end
-local hum = entry.hum
-if not (hum and hum.Parent == model) then
-hum = model:FindFirstChildOfClass("Humanoid")
-entry.hum = hum
-end
-local head = entry.head
-if head == nil or (head ~= false and head.Parent ~= model) then
-head = model:FindFirstChild("Head") or false
-entry.head = head
-end
-local torso = entry.torso
-if torso == nil or (torso ~= false and torso.Parent ~= model) then
-torso = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or false
-entry.torso = torso
-end
-if entry.isInvalidMob == nil then
-local lower = model.Name:lower()
-entry.lowerName = lower
-entry.isInvalidMob = (lower:find("shadow", 1, true) ~= nil) or (lower:find("blank", 1, true) ~= nil)
-end
-return hrp, hum, (head or nil), (torso or nil), entry.isInvalidMob
-end
 local function syncPvpModeFlags()
 local prioMode = tostring(cfg.pvpTargetPriority or "Nearest Cursor (FOV)")
 runtime.pvpPrioNearest = prioMode:find("Distance", 1, true) ~= nil
@@ -5493,7 +5565,7 @@ return Vector2.new(cx, cy)
 end
 Hub.getFovCenter = getFovCenter
 local function fovPartDistSq(part, cam, refX, refY)
-if not (part and part:IsA("BasePart")) then return math.huge end
+if not part then return math.huge end
 local sp = cam:WorldToViewportPoint(part.Position)
 if sp.Z > 0 then
 local dx = sp.X - refX
@@ -5502,8 +5574,22 @@ return dx * dx + dy * dy
 end
 return math.huge
 end
-local function getTargetFovDistSq(hrp, head, torso, cam, refX, refY, fovSq)
-local best = fovPartDistSq(hrp, cam, refX, refY)
+local function getTargetFovDistSq(hrp, head, torso, cam, refX, refY, fovSq, fovMarginSq, scoreByFov)
+if not hrp then return nil end
+local sp = cam:WorldToViewportPoint(hrp.Position)
+if sp.Z < -15 then return nil end
+local best = math.huge
+if sp.Z > 0 then
+local dx = sp.X - refX
+local dy = sp.Y - refY
+best = dx * dx + dy * dy
+if not scoreByFov and best <= fovSq then
+return best
+end
+if best > fovMarginSq then
+return nil
+end
+end
 if head and head ~= hrp then
 local d = fovPartDistSq(head, cam, refX, refY)
 if d < best then best = d end
@@ -5533,8 +5619,11 @@ refX, refY = getFovCenterXY(cam)
 end
 local fovLimit = cfg.pvpFovRadius or 220
 local fovSq = fovLimit * fovLimit
+local fovMargin = fovLimit + 250
+local fovMarginSq = fovMargin * fovMargin
 local useNearest = (runtime.pvpPrioNearest == true)
 local useLowestHp = (runtime.pvpPrioLowest == true)
+local scoreByFov = (not useNearest) and (not useLowestHp)
 local bestP, bestHRP, bestHum, bestScore = nil, nil, nil, math.huge
 local bestBlackP, bestBlackHRP, bestBlackHum, bestBlackScore = nil, nil, nil, math.huge
 for _, p in ipairs(Players:GetPlayers()) do
@@ -5542,7 +5631,7 @@ local ok, pHRP, pHum, isBlacklisted, pHead, pTorso = isValidPvpPlayer(p)
 if ok then
 local worldDist = (myHRP.Position - pHRP.Position).Magnitude
 if worldDist <= 1200 then
-local distSq = getTargetFovDistSq(pHRP, pHead, pTorso, cam, refX, refY, fovSq)
+local distSq = getTargetFovDistSq(pHRP, pHead, pTorso, cam, refX, refY, fovSq, fovMarginSq, scoreByFov)
 if distSq then
 local score = useLowestHp and pHum.Health or (useNearest and worldDist or distSq)
 if isBlacklisted then
@@ -5566,7 +5655,7 @@ local eHRP, eHum, eHead, eTorso, isInvalidMob = getCachedRigParts(e)
 if not isInvalidMob and eHRP and eHum and eHum.Health > 0 and eHum:GetState() ~= Enum.HumanoidStateType.Dead then
 local worldDist = (myHRP.Position - eHRP.Position).Magnitude
 if worldDist <= 1200 then
-local distSq = getTargetFovDistSq(eHRP, eHead, eTorso, cam, refX, refY, fovSq)
+local distSq = getTargetFovDistSq(eHRP, eHead, eTorso, cam, refX, refY, fovSq, fovMarginSq, scoreByFov)
 if distSq then
 local score = useLowestHp and eHum.Health or (useNearest and worldDist or distSq)
 if score < bestScore then
@@ -5673,6 +5762,7 @@ local function ensureSkillNamecallHook()
 if not _G.J4F_SKILL_NAMECALL_ACTIVE then
 _G.J4F_SKILL_NAMECALL_ACTIVE = { enabled = false, pos = nil, fKeyDown = false }
 end
+local ncState = _G.J4F_SKILL_NAMECALL_ACTIVE
 if _G.J4F_SKILL_NAMECALL_HOOKED then return end
 if type(hookmetamethod) ~= "function" then return end
 local wrapFn = (type(newcclosure) == "function") and newcclosure or function(f) return f end
@@ -5681,15 +5771,14 @@ if not getMethod then return end
 local ok = pcall(function()
 local oldNamecall
 oldNamecall = hookmetamethod(game, "__namecall", wrapFn(function(self, ...)
-local st = _G.J4F_SKILL_NAMECALL_ACTIVE
-if not st or not st.enabled or st.fKeyDown or checkcaller() then
+if not ncState.enabled or ncState.fKeyDown or checkcaller() then
 return oldNamecall(self, ...)
 end
 local method = getMethod()
 if method ~= "FireServer" and method ~= "InvokeServer" then
 return oldNamecall(self, ...)
 end
-local targetPos = st.pos
+local targetPos = ncState.pos
 if not targetPos or typeof(self) ~= "Instance" then
 return oldNamecall(self, ...)
 end
@@ -14212,6 +14301,13 @@ local FPS_LEGACY_FX = { Fire = true, Smoke = true, Sparkles = true }
 local FPS_BOOST_POST_CLASSES = {
 BloomEffect = true, BlurEffect = true, SunRaysEffect = true, DepthOfFieldEffect = true,
 }
+local FX_POST_CLASSES = { BlurEffect = true, ColorCorrectionEffect = true }
+local ZERO_LIFETIME = NumberRange.new(0)
+local VFX_ULTRA_DROP_NAMES = {
+BlindCam = true, WhitescreenFlash = true, LightningFlash = true,
+UselessRocksShouldntEvenBeUsedForGravity = true, Crater = true,
+CraterModes = true, IceRockExplosion = true, quakeRocks = true,
+}
 local FPS_WEATHER_FOLDERS = {
 SnowPrecipitation = true, RainPrecipitation = true, AshPrecipitation = true,
 Fireflies = true, LightningCache = true,
@@ -14242,7 +14338,7 @@ if not bindable or not bindable:IsA("BindableEvent") then return false end
 local ec = ReplicatedStorage:FindFirstChild("EffectContainer")
 local gm1 = ec and ec:FindFirstChild("Gun_M1")
 local reqM1Mod = gm1 and gm1:FindFirstChild("RequestM1")
-if not reqM1Mod or not reqM1Mod:IsA("ModuleScript") then return false end
+if not (reqM1Mod and reqM1Mod:IsA("ModuleScript")) then reqM1Mod = nil end
 local existing = _G.J4F_VFX_GATE
 if type(existing) == "table" and existing.hooked and existing.bindable == bindable
 and existing.proxyConn and existing.proxyConn.Connected then
@@ -14277,17 +14373,19 @@ reqM1Mod = reqM1Mod,
 lastDsAt = 0,
 }
 local proxyConn = bindable.Event:Connect(function(a, b, c, d)
-local g = _G.J4F_VFX_GATE
-if g and g.ultra then
+if gate.ultra then
 local mod = (a == "spawn") and b or a
-if mod == g.reqM1Mod then
+if typeof(mod) == "Instance" and VFX_ULTRA_DROP_NAMES[mod.Name] then
+return
+end
+if gate.reqM1Mod and mod == gate.reqM1Mod then
 local payload = (a == "spawn") and c or b
 if type(payload) == "table" and (payload.EffectModuleName == "Dragonstorm" or payload.Type == "Dragonstorm") then
 local now = os.clock()
-if (now - g.lastDsAt) < 0.20 then
+if (now - gate.lastDsAt) < 0.20 then
 return
 end
-g.lastDsAt = now
+gate.lastDsAt = now
 end
 end
 end
@@ -14362,8 +14460,22 @@ end
 end
 end)
 end
+function uiRefs.setGameAllyVfx(enabled)
+local wantOn = (enabled == true)
+pcall(function()
+local smMod = ReplicatedStorage:FindFirstChild("Controllers")
+and ReplicatedStorage.Controllers:FindFirstChild("UI")
+and ReplicatedStorage.Controllers.UI:FindFirstChild("SettingsMenu")
+local sm = smMod and require(smMod)
+if type(sm) == "table" and type(sm.Perform) == "function" then
+sm:Perform({ Type = "AllyVfx", On = wantOn })
+return
+end
+player:SetAttribute("DisableAllyEffects", not wantOn)
+end)
+end
 local function disconnectFpsConns(fb)
-for _, k in ipairs({ "woConn", "woWeatherConn", "fxChildConn", "wsChildConn", "lightingConn" }) do
+for _, k in ipairs({ "woConn", "woWeatherConn", "cutPartsConn", "twisterDebrisConn", "fxChildConn", "wsChildConn", "lightingConn" }) do
 if fb[k] then
 pcall(function() fb[k]:Disconnect() end)
 fb[k] = nil
@@ -14376,6 +14488,11 @@ detachVfxSpamGate()
 local restoreFastMode = (fb.origFastMode == true)
 fb.origFastMode = nil
 uiRefs.setGameFastMode(restoreFastMode)
+if fb.origAllyVfx ~= nil then
+local restoreAlly = fb.origAllyVfx
+fb.origAllyVfx = nil
+uiRefs.setGameAllyVfx(restoreAlly)
+end
 uiRefs.setDisableDamageCounter(false)
 end
 if fb.origGlobalShadows ~= nil then
@@ -14405,8 +14522,8 @@ fb.origCloudsEnabled = nil
 end
 for inst, origEnabled in pairs(fb.origEffects) do
 if inst and inst.Parent then pcall(function() inst.Enabled = origEnabled end) end
-fb.origEffects[inst] = nil
 end
+table.clear(fb.origEffects)
 if fb.origWoVfx then
 for inst, orig in pairs(fb.origWoVfx) do
 if inst and inst.Parent then
@@ -14417,8 +14534,8 @@ if orig.lifetime ~= nil then inst.Lifetime = orig.lifetime end
 if orig.emitCount ~= nil then inst:SetAttribute("EmitCount", orig.emitCount) end
 end)
 end
-fb.origWoVfx[inst] = nil
 end
+table.clear(fb.origWoVfx)
 end
 if fb.fxOrigEn then
 for inst, origEn in pairs(fb.fxOrigEn) do
@@ -14444,18 +14561,11 @@ if inst and inst.Parent then pcall(function() inst:SetAttribute("EmitCount", ori
 end
 table.clear(fb.fxOrigEmit)
 end
-if fb.origDragonstormFx then
-for inst, orig in pairs(fb.origDragonstormFx) do
-if inst and inst.Parent then
-pcall(function()
-if orig.enabled ~= nil then inst.Enabled = orig.enabled end
-if orig.rate ~= nil then inst.Rate = orig.rate end
-if orig.lifetime ~= nil then inst.Lifetime = orig.lifetime end
-if orig.emitCount ~= nil then inst:SetAttribute("EmitCount", orig.emitCount) end
-end)
+if fb.fxOrigBeamSeg then
+for inst, origSeg in pairs(fb.fxOrigBeamSeg) do
+if inst and inst.Parent then pcall(function() inst.Segments = origSeg end) end
 end
-fb.origDragonstormFx[inst] = nil
-end
+table.clear(fb.fxOrigBeamSeg)
 end
 end
 function uiRefs.setFpsBoostLevel(level)
@@ -14498,7 +14608,11 @@ if type(g) == "table" and fb.origFastMode == nil then
 fb.origFastMode = (g.FastMode == true)
 end
 end)
+if fb.origAllyVfx == nil then
+fb.origAllyVfx = (player:GetAttribute("DisableAllyEffects") ~= true)
+end
 uiRefs.setGameFastMode(true)
+uiRefs.setGameAllyVfx(false)
 uiRefs.setDisableDamageCounter(true)
 end
 for _, ch in ipairs(Lighting:GetChildren()) do
@@ -14539,7 +14653,7 @@ end
 pcall(sethiddenproperty, terrain, "Decoration", false)
 end
 end
-fb.origWoVfx = fb.origWoVfx or setmetatable({}, { __mode = "k" })
+fb.origWoVfx = fb.origWoVfx or {}
 local function disableWeatherFolder(folder)
 if not folder or not FPS_WEATHER_FOLDERS[folder.Name] then return end
 local sub = folder:GetDescendants()
@@ -14557,7 +14671,7 @@ end
 local function tuneWoInst(inst)
 if not inst or not inst.Parent then return end
 local cn = inst.ClassName
-if FPS_BOOST_LIGHTS[cn] or FPS_LEGACY_FX[cn] then
+if FPS_BOOST_LIGHTS[cn] or FPS_LEGACY_FX[cn] or FX_POST_CLASSES[cn] then
 if inst.Enabled then inst.Enabled = false end
 return
 end
@@ -14566,42 +14680,39 @@ if isUltra and inst.Visible then inst.Visible = false end
 return
 end
 if cn == "ParticleEmitter" then
-local r = inst.Rate
-local isEn = inst.Enabled
 if isUltra then
-if r > 2 then
-inst.Rate = math.min(math.max(r * 0.22, 0.5), 2)
-end
-if isEn or r > 0 then
 local lt = inst.Lifetime
-if lt.Max > 0.20 then
-inst.Lifetime = NumberRange.new(math.min(lt.Min, 0.08), 0.20)
+if lt.Max > 0 or lt.Min > 0 then inst.Lifetime = ZERO_LIFETIME end
+if inst.Rate > 0 then inst.Rate = 0 end
+else
+local r = inst.Rate
+if r > 1 then
+inst.Rate = math.max(r * 0.35, 0.5)
 end
+local lt = inst.Lifetime
+if lt.Max > 0.40 then
+inst.Lifetime = NumberRange.new(math.min(lt.Min, 0.15), 0.40)
 end
 if inst:GetAttribute("VfxDrop") ~= true then
 local ec = tonumber(inst:GetAttribute("EmitCount"))
 if ec and ec > 1 then
-inst:SetAttribute("EmitCount", 1)
-end
-end
-else
-if r > 2 then
-inst.Rate = math.max(r * 0.40, 1)
-end
-if isEn or r > 0 then
-local lt = inst.Lifetime
-if lt.Max > 0.45 then
-inst.Lifetime = NumberRange.new(math.min(lt.Min, 0.15), 0.45)
-end
-end
-if inst:GetAttribute("VfxDrop") ~= true then
-local ec = tonumber(inst:GetAttribute("EmitCount"))
-if ec and ec > 2 then
-inst:SetAttribute("EmitCount", math.max(math.floor(ec * 0.45 + 0.5), 1))
+inst:SetAttribute("EmitCount", math.max(math.floor(ec * 0.40 + 0.5), 1))
 end
 end
 end
-elseif isUltra and (cn == "Trail" or cn == "Beam") and inst.Enabled then
+elseif cn == "Beam" then
+local segCap = isUltra and 2 or 4
+if inst.Segments > segCap then inst.Segments = segCap end
+if isUltra and inst.Enabled then
+local nm = inst.Name
+for i = 1, #VFX_SECONDARY_NAMES do
+if nm:find(VFX_SECONDARY_NAMES[i], 1, true) ~= nil then
+inst.Enabled = false
+break
+end
+end
+end
+elseif isUltra and cn == "Trail" and inst.Enabled then
 local nm = inst.Name
 for i = 1, #VFX_SECONDARY_NAMES do
 if nm:find(VFX_SECONDARY_NAMES[i], 1, true) ~= nil then
@@ -14628,35 +14739,74 @@ tuneWoInst(inst)
 end
 end)
 end
-local wo = workspace:FindFirstChild("_WorldOrigin")
-if wo then
-attachWoWatcher(wo)
-else
-fb.wsChildConn = workspace.ChildAdded:Connect(function(ch)
-if not fb.active or not state.alive or fb.token ~= myToken then return end
-if ch.Name == "_WorldOrigin" then
-attachWoWatcher(ch)
-if fb.wsChildConn then
-pcall(function() fb.wsChildConn:Disconnect() end)
-fb.wsChildConn = nil
+local function hideDebrisChild(ch)
+if not ch then return end
+if ch:IsA("BasePart") then
+if ch.LocalTransparencyModifier ~= 1 then ch.LocalTransparencyModifier = 1 end
+if ch.CastShadow then ch.CastShadow = false end
+elseif ch:IsA("Model") then
+local kids = ch:GetChildren()
+for i = 1, #kids do
+local p = kids[i]
+if p:IsA("BasePart") then
+if p.LocalTransparencyModifier ~= 1 then p.LocalTransparencyModifier = 1 end
+if p.CastShadow then p.CastShadow = false end
 end
+end
+end
+end
+local function attachDebrisWatcher(folder, connKey)
+if not isUltra or not folder or fb[connKey] then return end
+local kids = folder:GetChildren()
+for i = 1, #kids do hideDebrisChild(kids[i]) end
+fb[connKey] = folder.ChildAdded:Connect(function(ch)
+if fb.active and state.alive and fb.token == myToken then
+hideDebrisChild(ch)
 end
 end)
 end
-local function saveDsOrig(savedMap, d)
-if savedMap[d] ~= nil then return savedMap[d] end
-local isPe = d:IsA("ParticleEmitter")
-local isVfxDrop = isPe and (d:GetAttribute("VfxDrop") == true)
-local orig = { enabled = d.Enabled }
-if isPe then
-orig.rate = d.Rate
-orig.lifetime = d.Lifetime
-if not isVfxDrop then
-orig.emitCount = d:GetAttribute("EmitCount")
+local wo = workspace:FindFirstChild("_WorldOrigin")
+if wo then attachWoWatcher(wo) end
+local cutParts = isUltra and workspace:FindFirstChild("CutParts") or nil
+local twisterDebris = isUltra and workspace:FindFirstChild("TwisterDebris") or nil
+if cutParts then attachDebrisWatcher(cutParts, "cutPartsConn") end
+if twisterDebris then attachDebrisWatcher(twisterDebris, "twisterDebrisConn") end
+if not wo or (isUltra and (not cutParts or not twisterDebris)) then
+fb.wsChildConn = workspace.ChildAdded:Connect(function(ch)
+if not fb.active or not state.alive or fb.token ~= myToken then return end
+local name = ch.Name
+if name == "_WorldOrigin" then
+attachWoWatcher(ch)
+elseif isUltra and name == "CutParts" then
+attachDebrisWatcher(ch, "cutPartsConn")
+elseif isUltra and name == "TwisterDebris" then
+attachDebrisWatcher(ch, "twisterDebrisConn")
 end
+if fb.woConn and (not isUltra or (fb.cutPartsConn and fb.twisterDebrisConn)) and fb.wsChildConn then
+pcall(function() fb.wsChildConn:Disconnect() end)
+fb.wsChildConn = nil
 end
-savedMap[d] = orig
-return orig
+end)
+end
+fb.fxOrigEn = fb.fxOrigEn or {}
+fb.fxOrigRate = fb.fxOrigRate or {}
+fb.fxOrigLife = fb.fxOrigLife or {}
+fb.fxOrigEmit = fb.fxOrigEmit or {}
+fb.fxOrigBeamSeg = fb.fxOrigBeamSeg or {}
+local function saveFxEn(d)
+if fb.fxOrigEn[d] == nil then fb.fxOrigEn[d] = d.Enabled end
+end
+local function saveFxRate(d)
+if fb.fxOrigRate[d] == nil then fb.fxOrigRate[d] = d.Rate end
+end
+local function saveFxLife(d)
+if fb.fxOrigLife[d] == nil then fb.fxOrigLife[d] = d.Lifetime end
+end
+local function saveFxEmit(d, ec)
+if fb.fxOrigEmit[d] == nil then fb.fxOrigEmit[d] = ec end
+end
+local function saveFxBeamSeg(d)
+if fb.fxOrigBeamSeg[d] == nil then fb.fxOrigBeamSeg[d] = d.Segments end
 end
 local function pickKeepImpact(container)
 local emitters = {}
@@ -14675,35 +14825,44 @@ end
 end
 return emitters, keep
 end
-local function applyDragonstormFx()
+local function applyDragonstormM1Fx()
 local fx = ReplicatedStorage:FindFirstChild("FX")
 if not fx then return false end
-fb.origDragonstormFx = fb.origDragonstormFx or {}
-local savedMap = fb.origDragonstormFx
 local gm1 = fx:FindFirstChild("Gun_M1")
 local dsM1 = gm1 and gm1:FindFirstChild("Dragonstorm_M1")
-local dsSkills = fx:FindFirstChild("Dragonstorm")
-if dsM1 then
+if not dsM1 then return false end
 local explode = dsM1:FindFirstChild("Explode")
 if explode then
 local emitters, keep = pickKeepImpact(explode)
 for _, d in ipairs(emitters) do
-local orig = saveDsOrig(savedMap, d)
-local ec = tonumber(orig.emitCount)
+local ec = tonumber(d:GetAttribute("EmitCount"))
 pcall(function()
 if isUltra then
 if d == keep then
-d:SetAttribute("EmitCount", 1)
-d.Lifetime = NumberRange.new(0.05, 0.08)
+if ec ~= nil then saveFxEmit(d, ec); d:SetAttribute("EmitCount", 1) end
+saveFxLife(d); d.Lifetime = NumberRange.new(0.05, 0.08)
+if d.Rate > 0 then saveFxRate(d); d.Rate = 0 end
 else
-d.Enabled = false
-d.Rate = 0
-if orig.emitCount ~= nil then d:SetAttribute("EmitCount", 0) end
+saveFxLife(d); d.Lifetime = ZERO_LIFETIME
+if d.Rate > 0 then saveFxRate(d); d.Rate = 0 end
+if d.Enabled then saveFxEn(d); d.Enabled = false end
 end
 elseif ec and ec > 0 then
-d:SetAttribute("EmitCount", math.max(math.floor(ec * 0.45 + 0.5), 1))
+saveFxEmit(d, ec)
+d:SetAttribute("EmitCount", math.max(math.floor(fb.fxOrigEmit[d] * 0.45 + 0.5), 1))
 end
 end)
+end
+if isUltra then
+for _, d in ipairs(explode:GetDescendants()) do
+if d:IsA("ParticleEmitter") and d:GetAttribute("VfxDrop") == true then
+pcall(function()
+saveFxLife(d); d.Lifetime = ZERO_LIFETIME
+if d.Rate > 0 then saveFxRate(d); d.Rate = 0 end
+if d.Enabled then saveFxEn(d); d.Enabled = false end
+end)
+end
+end
 end
 end
 for _, child in ipairs(dsM1:GetChildren()) do
@@ -14711,184 +14870,194 @@ local nLow = child.Name:lower()
 if nLow:find("muzzel", 1, true) ~= nil or nLow:find("muzzle", 1, true) ~= nil then
 local emitters, keep = pickKeepImpact(child)
 for _, d in ipairs(emitters) do
-local orig = saveDsOrig(savedMap, d)
-local ec = tonumber(orig.emitCount)
+local ec = tonumber(d:GetAttribute("EmitCount"))
 pcall(function()
 if isUltra then
-d.Enabled = false
-d.Rate = 0
+if d.Enabled then saveFxEn(d); d.Enabled = false end
+if d.Rate > 0 then saveFxRate(d); d.Rate = 0 end
 if d == keep then
-d:SetAttribute("EmitCount", 1)
-d.Lifetime = NumberRange.new(0.04, 0.08)
-elseif orig.emitCount ~= nil then
-d:SetAttribute("EmitCount", 0)
+if ec ~= nil then saveFxEmit(d, ec); d:SetAttribute("EmitCount", 1) end
+saveFxLife(d); d.Lifetime = NumberRange.new(0.04, 0.08)
+else
+saveFxLife(d); d.Lifetime = ZERO_LIFETIME
 end
 else
 local dn = d.Name
 if dn == "Fire" or dn == "Glow" or dn == "Impact" then
-if orig.rate and orig.rate > 0 then d.Rate = math.max(orig.rate * 0.4, 1) end
-if ec and ec > 0 then d:SetAttribute("EmitCount", math.max(math.floor(ec * 0.4 + 0.5), 1)) end
+if d.Rate > 0 then saveFxRate(d); d.Rate = math.max(fb.fxOrigRate[d] * 0.4, 1) end
+if ec and ec > 0 then saveFxEmit(d, ec); d:SetAttribute("EmitCount", math.max(math.floor(fb.fxOrigEmit[d] * 0.4 + 0.5), 1)) end
 else
-d.Enabled = false
-d.Rate = 0
-if orig.emitCount ~= nil then d:SetAttribute("EmitCount", 0) end
+if d.Enabled then saveFxEn(d); d.Enabled = false end
+if d.Rate > 0 then saveFxRate(d); d.Rate = 0 end
+if ec ~= nil then saveFxEmit(d, ec); d:SetAttribute("EmitCount", 0) end
 end
 end
 end)
 end
 for _, d in ipairs(child:GetDescendants()) do
 if d:GetAttribute("VfxDrop") == true and d:IsA("ParticleEmitter") then
-saveDsOrig(savedMap, d)
-pcall(function() d.Enabled = false; d.Rate = 0 end)
+pcall(function()
+if isUltra then saveFxLife(d); d.Lifetime = ZERO_LIFETIME end
+if d.Enabled then saveFxEn(d); d.Enabled = false end
+if d.Rate > 0 then saveFxRate(d); d.Rate = 0 end
+end)
 end
 end
 elseif nLow:find("crackle", 1, true) ~= nil then
 for _, d in ipairs(child:GetDescendants()) do
 if d:IsA("ParticleEmitter") then
 local isVfxDrop = (d:GetAttribute("VfxDrop") == true)
-local orig = saveDsOrig(savedMap, d)
-local ec = (not isVfxDrop) and tonumber(orig.emitCount) or nil
+local ec = (not isVfxDrop) and tonumber(d:GetAttribute("EmitCount")) or nil
 pcall(function()
 if isUltra then
-d.Enabled = false
-d.Rate = 0
-if not isVfxDrop and orig.emitCount ~= nil then d:SetAttribute("EmitCount", 0) end
+saveFxLife(d); d.Lifetime = ZERO_LIFETIME
+if d.Enabled then saveFxEn(d); d.Enabled = false end
+if d.Rate > 0 then saveFxRate(d); d.Rate = 0 end
 else
-if orig.rate and orig.rate > 0 then d.Rate = math.max(orig.rate * 0.35, 0.5) end
-if ec and ec > 0 then d:SetAttribute("EmitCount", math.max(math.floor(ec * 0.4 + 0.5), 1)) end
-local lt = orig.lifetime
-if lt and lt.Max > 0.25 then
-d.Lifetime = NumberRange.new(math.min(lt.Min, 0.15), 0.25)
+if d.Rate > 0 then saveFxRate(d); d.Rate = math.max(fb.fxOrigRate[d] * 0.35, 0.5) end
+if ec and ec > 0 then saveFxEmit(d, ec); d:SetAttribute("EmitCount", math.max(math.floor(fb.fxOrigEmit[d] * 0.4 + 0.5), 1)) end
+local lt = d.Lifetime
+if lt.Max > 0.25 then
+saveFxLife(d)
+local origL = fb.fxOrigLife[d]
+d.Lifetime = NumberRange.new(math.min(origL.Min, 0.15), 0.25)
 end
 end
 end)
 elseif isUltra and (d:IsA("Trail") or d:IsA("Beam")) then
-saveDsOrig(savedMap, d)
-pcall(function() d.Enabled = false end)
+if d.Enabled then saveFxEn(d); d.Enabled = false end
 end
 end
 elseif nLow:find("bullet", 1, true) ~= nil or nLow:find("projectile", 1, true) ~= nil then
 for _, d in ipairs(child:GetDescendants()) do
 if d:IsA("ParticleEmitter") then
 local isVfxDrop = (d:GetAttribute("VfxDrop") == true)
-local orig = saveDsOrig(savedMap, d)
-local ec = (not isVfxDrop) and tonumber(orig.emitCount) or nil
+local ec = (not isVfxDrop) and tonumber(d:GetAttribute("EmitCount")) or nil
 pcall(function()
 if isUltra then
-d.Enabled = false
-d.Rate = 0
-if not isVfxDrop and orig.emitCount ~= nil then d:SetAttribute("EmitCount", 0) end
+saveFxLife(d); d.Lifetime = ZERO_LIFETIME
+if d.Enabled then saveFxEn(d); d.Enabled = false end
+if d.Rate > 0 then saveFxRate(d); d.Rate = 0 end
 else
-if orig.rate and orig.rate > 0 then d.Rate = math.max(orig.rate * 0.45, 0.5) end
-if ec and ec > 0 then d:SetAttribute("EmitCount", math.max(math.floor(ec * 0.45 + 0.5), 1)) end
+if d.Rate > 0 then saveFxRate(d); d.Rate = math.max(fb.fxOrigRate[d] * 0.45, 0.5) end
+if ec and ec > 0 then saveFxEmit(d, ec); d:SetAttribute("EmitCount", math.max(math.floor(fb.fxOrigEmit[d] * 0.45 + 0.5), 1)) end
 end
 end)
 elseif isUltra and (d:IsA("Trail") or d:IsA("Beam")) then
-saveDsOrig(savedMap, d)
-pcall(function() d.Enabled = false end)
+if d.Enabled then saveFxEn(d); d.Enabled = false end
 end
 end
 elseif nLow:find("overheat", 1, true) ~= nil then
 for _, d in ipairs(child:GetDescendants()) do
 if d:IsA("ParticleEmitter") then
 local isVfxDrop = (d:GetAttribute("VfxDrop") == true)
-local orig = saveDsOrig(savedMap, d)
-local ec = (not isVfxDrop) and tonumber(orig.emitCount) or nil
+local ec = (not isVfxDrop) and tonumber(d:GetAttribute("EmitCount")) or nil
 pcall(function()
 if isUltra then
-d.Enabled = false
-d.Rate = 0
-if not isVfxDrop and orig.emitCount ~= nil then d:SetAttribute("EmitCount", 0) end
+saveFxLife(d); d.Lifetime = ZERO_LIFETIME
+if d.Enabled then saveFxEn(d); d.Enabled = false end
+if d.Rate > 0 then saveFxRate(d); d.Rate = 0 end
 else
-if orig.rate and orig.rate > 0 then d.Rate = math.min(orig.rate, 20) end
-if ec and ec > 0 then d:SetAttribute("EmitCount", math.min(ec, 3)) end
-d.Lifetime = NumberRange.new(0.4, 0.6)
+if d.Rate > 0 then saveFxRate(d); d.Rate = math.min(fb.fxOrigRate[d], 20) end
+if ec and ec > 0 then saveFxEmit(d, ec); d:SetAttribute("EmitCount", math.min(fb.fxOrigEmit[d], 3)) end
+saveFxLife(d); d.Lifetime = NumberRange.new(0.4, 0.6)
 end
 end)
 end
 end
 end
 end
+return true
 end
-if dsSkills then
-for _, d in ipairs(dsSkills:GetDescendants()) do
-if d:IsA("ParticleEmitter") then
-local isVfxDrop = (d:GetAttribute("VfxDrop") == true)
-local orig = saveDsOrig(savedMap, d)
-local ec = (not isVfxDrop) and tonumber(orig.emitCount) or nil
-pcall(function()
-if isUltra then
-if orig.rate and orig.rate > 0 then d.Rate = math.min(math.max(orig.rate * 0.25, 0.5), 4) end
-if ec and ec > 0 then d:SetAttribute("EmitCount", math.clamp(math.floor(ec * 0.25 + 0.5), 1, 2)) end
-local lt = orig.lifetime
-if lt and lt.Max > 0.25 then
-d.Lifetime = NumberRange.new(math.min(lt.Min, 0.15), 0.25)
-end
-else
-if orig.rate and orig.rate > 0 then d.Rate = math.max(orig.rate * 0.45, 0.5) end
-if ec and ec > 0 then d:SetAttribute("EmitCount", math.max(math.floor(ec * 0.45 + 0.5), 1)) end
-end
-end)
-elseif isUltra and (d:IsA("Trail") or d:IsA("Beam")) then
-local nm = d.Name:lower()
-if nm:find("spark", 1, true) or nm:find("smoke", 1, true) or nm:find("debris", 1, true) or nm:find("glow", 1, true) then
-saveDsOrig(savedMap, d)
-pcall(function() d.Enabled = false end)
-end
-end
-end
-end
-return dsM1 ~= nil
-end
-fb.fxOrigEn = fb.fxOrigEn or setmetatable({}, { __mode = "k" })
-fb.fxOrigRate = fb.fxOrigRate or setmetatable({}, { __mode = "k" })
-fb.fxOrigLife = fb.fxOrigLife or setmetatable({}, { __mode = "k" })
-fb.fxOrigEmit = fb.fxOrigEmit or setmetatable({}, { __mode = "k" })
 local function tuneFxInst(d)
 local cn = d.ClassName
-if FPS_BOOST_LIGHTS[cn] or FPS_LEGACY_FX[cn] then
+if FPS_BOOST_LIGHTS[cn] or FPS_LEGACY_FX[cn] or FX_POST_CLASSES[cn] then
 if d.Enabled then
-if fb.fxOrigEn[d] == nil then fb.fxOrigEn[d] = true end
+saveFxEn(d)
 d.Enabled = false
 end
 return
 end
 if cn == "ParticleEmitter" then
+if isUltra then
+local lt = d.Lifetime
+if lt.Max > 0 or lt.Min > 0 then
+saveFxLife(d)
+d.Lifetime = ZERO_LIFETIME
+end
+if d.Rate > 0 then
+saveFxRate(d)
+d.Rate = 0
+end
+else
 local r = d.Rate
-if r > 2 then
-if fb.fxOrigRate[d] == nil then fb.fxOrigRate[d] = r end
-local origR = fb.fxOrigRate[d]
-d.Rate = isUltra and math.min(math.max(origR * 0.22, 0.5), 2) or math.max(origR * 0.40, 1)
+if r > 1 then
+saveFxRate(d)
+d.Rate = math.max(fb.fxOrigRate[d] * 0.35, 0.5)
 end
 local lt = d.Lifetime
-local maxCap = isUltra and 0.20 or 0.45
-if lt.Max > maxCap then
-if fb.fxOrigLife[d] == nil then fb.fxOrigLife[d] = lt end
+if lt.Max > 0.40 then
+saveFxLife(d)
 local origL = fb.fxOrigLife[d]
-d.Lifetime = NumberRange.new(math.min(origL.Min, isUltra and 0.08 or 0.15), maxCap)
+d.Lifetime = NumberRange.new(math.min(origL.Min, 0.15), 0.40)
 end
 if d:GetAttribute("VfxDrop") ~= true then
 local ec = tonumber(d:GetAttribute("EmitCount"))
-local ecCap = isUltra and 1 or 2
-if ec and ec > ecCap then
-if fb.fxOrigEmit[d] == nil then fb.fxOrigEmit[d] = ec end
-local origE = fb.fxOrigEmit[d]
-d:SetAttribute("EmitCount", isUltra and 1 or math.max(math.floor(origE * 0.45 + 0.5), 1))
+if ec and ec > 1 then
+saveFxEmit(d, ec)
+d:SetAttribute("EmitCount", math.max(math.floor(fb.fxOrigEmit[d] * 0.40 + 0.5), 1))
 end
 end
-elseif isUltra and (cn == "Trail" or cn == "Beam") and d.Enabled then
+end
+elseif cn == "Beam" then
+local segCap = isUltra and 2 or 4
+if d.Segments > segCap then
+saveFxBeamSeg(d)
+d.Segments = segCap
+end
+if isUltra and d.Enabled then
 local nm = d.Name
 for i = 1, #VFX_SECONDARY_NAMES do
 if nm:find(VFX_SECONDARY_NAMES[i], 1, true) ~= nil then
-if fb.fxOrigEn[d] == nil then fb.fxOrigEn[d] = true end
+saveFxEn(d)
+d.Enabled = false
+break
+end
+end
+end
+elseif isUltra and cn == "Trail" and d.Enabled then
+local nm = d.Name
+for i = 1, #VFX_SECONDARY_NAMES do
+if nm:find(VFX_SECONDARY_NAMES[i], 1, true) ~= nil then
+saveFxEn(d)
 d.Enabled = false
 break
 end
 end
 end
 end
+local function tuneBoatEffects()
+local ctrls = ReplicatedStorage:FindFirstChild("Controllers")
+local bc = ctrls and ctrls:FindFirstChild("BoatController")
+local be = bc and bc:FindFirstChild("Effects")
+if not be then return end
+for _, d in ipairs(be:GetDescendants()) do
+if d:IsA("ParticleEmitter") then
+if isUltra then
+local lt = d.Lifetime
+if lt.Max > 0 or lt.Min > 0 then saveFxLife(d); d.Lifetime = ZERO_LIFETIME end
+if d.Rate > 0 then saveFxRate(d); d.Rate = 0 end
+if d.Enabled then saveFxEn(d); d.Enabled = false end
+elseif d.Rate > 1 then
+saveFxRate(d)
+d.Rate = math.max(fb.fxOrigRate[d] * 0.30, 0.5)
+end
+end
+end
+end
 local function tuneFxFolder(folder)
-if not folder or folder.Name == "Dragonstorm" then return end
+if not folder then return end
+tuneFxInst(folder)
 local list = nil
 if folder.Name == "Gun_M1" then
 local scanned = 0
@@ -14913,16 +15082,17 @@ tuneFxInst(list[i])
 if i % 500 == 0 then task.wait() end
 end
 end
+tuneBoatEffects()
 local fxRoot = ReplicatedStorage:FindFirstChild("FX")
 if fxRoot then
 if not fb.fxChildConn then
 fb.fxChildConn = fxRoot.ChildAdded:Connect(function(ch)
 if fb.active and state.alive and fb.token == myToken then
-if ch.Name == "Gun_M1" or ch.Name == "Dragonstorm" then
+if ch.Name == "Gun_M1" then
 task.delay(0.5, function()
 if fb.active and state.alive and fb.token == myToken then
-applyDragonstormFx()
-if ch.Name == "Gun_M1" then tuneFxFolder(ch) end
+applyDragonstormM1Fx()
+tuneFxFolder(ch)
 end
 end)
 else
@@ -14944,10 +15114,10 @@ task.wait()
 end
 end)
 end
-if not applyDragonstormFx() then
+if not applyDragonstormM1Fx() then
 task.delay(3, function()
 if fb.active and state.alive and fb.token == myToken then
-applyDragonstormFx()
+applyDragonstormM1Fx()
 end
 end)
 end
@@ -17917,12 +18087,14 @@ if Hub.pruneRuntimeCaches then Hub.pruneRuntimeCaches() end
 end
 end)
 local PVP_FLIP_180 = CFrame.Angles(0, math.pi, 0)
+local lastAimTool, lastAimMousePos, lastAimMpScanAt = nil, nil, 0
 trackConn(RunService.RenderStepped:Connect(function()
 if not state.alive then return end
 if not cfg.pvpAimEnabled and not cfg.pvpSpectateEnabled and not runtime.pvpEvading and not cfg.pvpShowFov then
 if not runtime.pvpIdleCleaned then
 runtime.pvpCachedTarget = nil; runtime.pvpCachedHRP = nil; runtime.pvpCachedHum = nil
 runtime.pvpLastTargetScan = 0; runtime.pvpLockedPlayer = nil
+lastAimTool = nil; lastAimMousePos = nil; lastAimMpScanAt = 0
 if runtime.pvpFovCircle then runtime.pvpFovCircle:SetVisible(false) end
 if _G.J4F_SILENT_STATE then
 _G.J4F_SILENT_STATE.active = false; _G.J4F_SILENT_STATE.pos = nil; _G.J4F_SILENT_STATE.part = nil; _G.J4F_SILENT_STATE.hitCF = nil
@@ -18011,9 +18183,26 @@ Hub.ensureSilentAimHook()
 local hitCF = cam and (CFrame.new(predPos, cam.CFrame.Position) * PVP_FLIP_180) or nil
 _G.J4F_SILENT_STATE.active = true; _G.J4F_SILENT_STATE.pos = predPos; _G.J4F_SILENT_STATE.part = tHRP; _G.J4F_SILENT_STATE.hitCF = hitCF
 local cNow = getChar()
-local tool = cNow and cNow:FindFirstChildOfClass("Tool")
-local mp = tool and tool:FindFirstChild("MousePos")
-if mp and mp:IsA("Vector3Value") then mp.Value = predPos end
+local tool = (lastAimTool and cNow and lastAimTool.Parent == cNow) and lastAimTool or nil
+if not tool and cNow then
+tool = cNow:FindFirstChildOfClass("Tool")
+lastAimTool = tool
+lastAimMousePos = nil
+lastAimMpScanAt = 0
+elseif not cNow then
+lastAimTool = nil; lastAimMousePos = nil; lastAimMpScanAt = 0
+end
+local mp = (lastAimMousePos and tool and lastAimMousePos.Parent == tool) and lastAimMousePos or nil
+if not mp and tool then
+local nowMp = os.clock()
+if (nowMp - lastAimMpScanAt) >= 0.25 then
+lastAimMpScanAt = nowMp
+local foundMp = tool:FindFirstChild("MousePos")
+mp = (foundMp and foundMp:IsA("Vector3Value")) and foundMp or nil
+lastAimMousePos = mp
+end
+end
+if mp then mp.Value = predPos end
 if cfg.pvpSkillAimEnabled and Hub.ensureSkillNamecallHook then
 Hub.ensureSkillNamecallHook()
 local nc = _G.J4F_SKILL_NAMECALL_ACTIVE
@@ -18162,6 +18351,7 @@ Hub.releaseSimRadius()
 for _, tt in ipairs({ "self", "others", "mob" }) do Hub.disableHitbox(tt) end
 Hub.clearBillboardMap(state.espBillboards)
 Hub.clearBillboardMap(state.islandEspBillboards)
+if Hub.cleanupFruitEspConns then Hub.cleanupFruitEspConns() end
 Hub.clearBillboardMap(state.fruitEspBillboards)
 Hub.clearBillboardMap(state.flowerEspBillboards)
 Hub.clearBillboardMap(state.gearEspBillboards)
